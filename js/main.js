@@ -1,0 +1,2180 @@
+// Точка входа «Золотая Жатва 3D» v1.4.0:
+// - Редкие полевые находки (сундуки с монетами в пшенице)
+// - Динамическая цена на хлеб (рыночный спрос)
+// - Настоящие 3D-тюки на поле при работе Комбайна (ручной подбор до 3 шт. и ручная сдача в Пекарню)
+// - Доска достижений в хабе + 8 наград
+// - Следы-колеи на земле от техники, волна среза колосьев, наполнение кузова, птицы, пух, цветы, лес по периметру
+
+import * as THREE from 'three';
+import {
+  GAME_VERSION,
+  GOLDEN_WHEAT_MULTIPLIER,
+  getToolById,
+  UPGRADES,
+  getUpgradeCost,
+  getRecipeById,
+  getRecipeSellPrice,
+  getRecipeBakeTime,
+  getArtifactBonus,
+  getMoveSpeed,
+  getHarvestYieldMultiplier,
+  getHarvestReachBonus,
+  getBakeryVisualTier,
+  getShopVisualTier,
+  WHEAT_PER_LOAF,
+  WHEAT_PER_BALE,
+  WHEAT_PER_TRACTOR_BALE,
+  WHEAT_PER_COMBINE_BALE,
+  SEASON_CLEAR_THRESHOLD,
+  getMaxCarriedBales
+} from './config/balance.js';
+import {
+  WHEAT_DENSITY_COUNTS,
+  detectIsTouchDevice,
+  sanitizeSettings
+} from './config/graphics.js';
+import { GameStateStore, SETTINGS_STORAGE_KEY } from './state/GameState.js';
+import { createRendererContext, isPerfOverlayEnabled } from './render/RendererFactory.js';
+import { createCartoonTextureSet } from './render/CartoonTextures.js';
+import { OutlineManager } from './render/OutlineHelper.js';
+import { SelectiveBloomPipeline } from './render/PostFX.js';
+import { FarmWorld, HUB_STATIONS, HUB_CLEAR_RADIUS } from './world/FarmWorld.js';
+import { WheatField } from './world/WheatField.js';
+import { ParticleSystem } from './world/ParticleSystem.js';
+import { FirstPersonRig } from './systems/FirstPersonRig.js';
+import { PlayerController } from './systems/PlayerController.js';
+import { SoundManager } from './systems/SoundManager.js';
+import { UIManager } from './ui/UIManager.js';
+import { RemotePlayerManager } from './world/RemotePlayerManager.js';
+import {
+  SupabaseRealtimeTransport,
+  CoopSession,
+  loadSavedCoopConfig,
+  saveCoopConfig,
+  generateRoomCode
+} from './net/SupabaseCoopClient.js';
+
+const _fwd = new THREE.Vector3();
+const _chimneyPos = new THREE.Vector3();
+  const _loafSteamPos = new THREE.Vector3();
+const _hopperPos = new THREE.Vector3();
+const _counterPos = new THREE.Vector3();
+const _playerHandPos = new THREE.Vector3();
+const _sunDir = new THREE.Vector3(0.48, 0.72, 0.50).normalize();
+
+function loadStoredSettings() {
+  try {
+    const raw = window.localStorage?.getItem(SETTINGS_STORAGE_KEY);
+    if (raw) return sanitizeSettings(JSON.parse(raw));
+  } catch (_) {}
+  return sanitizeSettings(null);
+}
+
+function saveStoredSettings(settings) {
+  try {
+    window.localStorage?.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch (_) {}
+}
+
+if ('serviceWorker' in navigator) {
+  const isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+  if (isLocal) {
+    navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
+  } else {
+    navigator.serviceWorker.register('./sw.js?v=2.6.2').catch(() => {});
+  }
+}
+
+async function boot() {
+  const settings = loadStoredSettings();
+  if (isPerfOverlayEnabled()) settings.showFps = true;
+  const sound = new SoundManager(settings);
+  sound.setMusicTracks([
+    './assets/audio/music/bgm_1.mp3',
+    './assets/audio/music/bgm_2.mp3',
+    './assets/audio/music/bgm_3.mp3'
+  ]);
+  const isTouchDevice = detectIsTouchDevice();
+
+  const store = new GameStateStore();
+  const loadRes = await store.loadFromBrowser();
+  const hasExistingSave = loadRes.loaded && (
+    store.state.stats.totalWheatHarvested > 0 || store.state.coins > 0 || store.state.ownedTools.length > 1
+  );
+
+  let screenState = 'menu';
+  let settingsReturnTarget = 'menu';
+  let coopReturnTarget = 'menu';
+  let coopConfig = loadSavedCoopConfig();
+  let coopTransport = null;
+  let coopSession = null;
+  let coopStatusText = 'Не подключено';
+  let remotePlayers = null;
+  let soloFarmBackup = null;
+  let pendingHostFieldCount = 0;
+  let rendererCtx = null;
+  let postFx = null;
+  let scene = null;
+  let camera = null;
+  let hemiLight = null;
+  let sunLight = null;
+  let textures = null;
+  let outlineMgr = null;
+  let farmWorld = null;
+  let wheatField = null;
+  let particles = null;
+  let fpRig = null;
+  let playerCtrl = null;
+  let nearStation = null;
+  let nearTreasure = null;
+  let nearBale = null;
+  let nearTrailer = null;
+  let lastPitchKick = 0;
+  let loafSteamTimer = 0;
+
+  let swingCooldownTimer = 0;
+  let pendingSwingCut = null;
+  let hitStopTimer = 0;
+  let steamTimer = 0;
+  let goldenSparkleTimer = 0;
+  let dustTimer = 0;
+  let trackTimer = 0;
+  let exhaustTimer = 0;
+  let autoSaveTimer = 0;
+  let achCheckTimer = 0;
+  const vehicleBaleAccum = { mini_tractor: 0, combine_harvester: 0 };
+  let elapsed = 0;
+  let lastFrameMs = performance.now();
+  let fpsSmooth = 60;
+  let lowFpsAccum = 0;
+  let lastAppliedFov = settings.fov;
+  let lastRollKick = 0;
+
+  let comboCount = 0;
+  let comboTimer = 0;
+
+  const goldenSector = {
+    active: false,
+    x: 0,
+    z: 0,
+    radius: 14,
+    timeLeft: 0,
+    cooldown: 22
+  };
+
+  // v2.3.0: инпут-буфер, счётчики перков инструментов, цикл дня и ночи (1 мин = 1 ч) и плавный возврат ПК
+  let mowBufferTimer = 0;
+  let footstepTimer = 0;
+  let prevGameHour = 10.5;
+  let steelSwingCount = 0;
+  let tractorBaleCount = 0;
+  let lastMoveMoving = false;
+  let gameHour = 9.5; // 09:30 ясное утро
+  let dayCycleTick = 0;
+  let resumeOverlayActive = false;
+
+  function formatGameClock(h) {
+    const norm = ((h % 24) + 24) % 24;
+    const hh = Math.floor(norm);
+    const mm = Math.floor((norm - hh) * 60);
+    return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  }
+
+  function triggerHaptic(pattern = 14) {
+    if (!settings.haptics || !isTouchDevice) return;
+    try { navigator.vibrate?.(pattern); } catch (_) {}
+  }
+
+  function setCruiseState(flag, notify = true) {
+    const next = Boolean(flag) && store.state.equippedToolId === 'combine_harvester';
+    if (playerCtrl) playerCtrl.cruiseControl = next;
+    if (notify) {
+      sound.play(next ? 'ui_success' : 'ui_cancel');
+      ui.showToast(next ? 'Круиз-контроль комбайна ВКЛ' : 'Круиз-контроль комбайна ВЫКЛ', next ? 'gold' : '', 'cruise');
+    }
+  }
+
+  function syncWorldProgressionVisuals() {
+    if (!farmWorld) return;
+    const paintId = store.state.cosmetics?.vehiclePaint || 'classic_red';
+    const outfitId = store.state.cosmetics?.farmerOutfit || 'classic';
+    farmWorld.setBuildingTiers(
+      getBakeryVisualTier(store.state.upgrades),
+      getShopVisualTier(store.state.ownedTools, store.state.upgrades)
+    );
+    farmWorld.setActiveRecipe(store.state.activeRecipeId || 'country_loaf');
+    farmWorld.setVehiclePaint(paintId);
+    farmWorld.setFoundArtifacts(store.state.foundArtifacts || []);
+    farmWorld.setHubDecor(store.state.cosmetics?.ownedDecor || []);
+    fpRig?.setVehiclePaint(paintId);
+    fpRig?.setFarmerOutfit(outfitId);
+    remotePlayers?.setVehiclePaint(paintId);
+    farmWorld.setParkedVehiclePose('mini_tractor', store.getParkedVehicleTransform('mini_tractor'));
+    farmWorld.setParkedVehiclePose('combine_harvester', store.getParkedVehicleTransform('combine_harvester'));
+    farmWorld.setParkedVehicles({
+      ownsTractor: store.state.ownedTools.includes('mini_tractor'),
+      ownsCombine: store.state.ownedTools.includes('combine_harvester'),
+      equippedToolId: store.state.equippedToolId,
+      vehicleLocks: coopSession?.connected ? coopSession.vehicleLocks : null
+    });
+  }
+
+  function exitVehicle() {
+    if (screenState !== 'playing' || !playerCtrl) return;
+    const curTool = getToolById(store.state.equippedToolId);
+    if (!curTool.isVehicle) return;
+
+    const px = playerCtrl.position.x;
+    const pz = playerCtrl.position.z;
+    const pyaw = playerCtrl.yaw;
+
+    store.setParkedVehicleTransform(curTool.id, { x: px, z: pz, yaw: pyaw });
+    const handToolId = store.getBestHandToolId();
+    if (playerCtrl) playerCtrl.cruiseControl = false;
+    store.state.equippedToolId = handToolId;
+    fpRig?.equip(handToolId);
+    syncWorldProgressionVisuals();
+
+    // Высаживаем игрока сбоку от припаркованной техники
+    const stepAside = curTool.id === 'combine_harvester' ? 3.4 : 2.6;
+    const rightX = Math.cos(pyaw);
+    const rightZ = -Math.sin(pyaw);
+    playerCtrl.position.x = px + rightX * stepAside;
+    playerCtrl.position.z = pz + rightZ * stepAside;
+    playerCtrl.velX = 0;
+    playerCtrl.velZ = 0;
+    farmWorld?.resolvePlayerCollision(playerCtrl.position, 0.72);
+
+    if (coopSession?.connected) {
+      coopSession.requestVehicleLock(curTool.id, false, { x: px, z: pz, yaw: pyaw });
+    }
+    persistFullSave();
+    sound.play('ui_wood_click');
+    ui.showToast('Вы вышли из техники — она осталась на этом месте', 'gold', 'veh_exit');
+  }
+
+  function refreshCoopBanner() {
+    const peersArr = coopSession ? Array.from(coopSession.peers.values()) : [];
+    ui.updateCoopUI({
+      connected: Boolean(coopSession?.connected),
+      isHost: Boolean(coopSession?.isHost),
+      roomCode: coopSession?.roomCode || '',
+      statusText: coopStatusText,
+      peers: peersArr
+    });
+  }
+
+  function buildSharedWorldSnapshot(includeFieldBitmask = false) {
+    const sharedVehicles = store.state.ownedTools.filter((t) => t === 'mini_tractor' || t === 'combine_harvester');
+    const activeBales = [];
+    if (farmWorld?.combineBales) {
+      for (const b of farmWorld.combineBales) {
+        if (!b.active) continue;
+        activeBales.push({
+          bid: b.baleId,
+          x: Number(b.x.toFixed(2)),
+          z: Number(b.z.toFixed(2)),
+          val: b.wheatValue || WHEAT_PER_TRACTOR_BALE,
+          h: b.isHeavy ? 1 : 0
+        });
+      }
+    }
+    const snap = {
+      season: store.state.season,
+      sharedVehicles,
+      parkedVehicles: store.state.parkedVehicles,
+      vehicleLocks: coopSession ? { ...coopSession.vehicleLocks } : { mini_tractor: null, combine_harvester: null },
+      baleTrailerLvl: store.state.upgrades.baleTrailer || 0,
+      trailerBales: store.state.trailerBales,
+      bakeryUpgrades: {
+        bakeSpeed: store.state.upgrades.bakeSpeed || 0,
+        breadValue: store.state.upgrades.breadValue || 0,
+        ovenBatch: store.state.upgrades.ovenBatch || 0
+      },
+      bakeryHopperWheat: Math.round(store.state.bakeryHopperWheat),
+      bakeryBakeProgress: Number(store.state.bakeryBakeProgress.toFixed(2)),
+      bakeryReadyLoaves: store.state.bakeryReadyLoaves,
+      activeRecipeId: store.state.activeRecipeId || 'country_loaf',
+      unlockedRecipes: store.state.unlockedRecipes || ['country_loaf'],
+      vehiclePaint: store.state.cosmetics?.vehiclePaint || 'classic_red',
+      ownedDecor: store.state.cosmetics?.ownedDecor || [],
+      market: {
+        label: store.market.label,
+        multiplier: store.market.multiplier,
+        timeLeft: Math.round(store.market.timeLeft)
+      },
+      goldenSector: {
+        active: goldenSector.active,
+        x: Math.round(goldenSector.x),
+        z: Math.round(goldenSector.z),
+        radius: goldenSector.radius,
+        timeLeft: Math.round(goldenSector.timeLeft)
+      },
+      timeOfDay: settings.timeOfDay,
+      gameHour: Number(gameHour.toFixed(3))
+    };
+    if (includeFieldBitmask) {
+      snap.activeBales = activeBales;
+      if (wheatField) {
+        const bm = wheatField.exportBitmask();
+        snap.bitmask = bm.bitmask;
+        snap.fieldCount = bm.count;
+      }
+    }
+    return snap;
+  }
+
+  function applySharedWorldDelta(d, isFullSnap = false) {
+    if (!d) return;
+    if (typeof d.season === 'number') store.state.season = d.season;
+
+    if (Array.isArray(d.sharedVehicles)) {
+      for (const vid of d.sharedVehicles) {
+        if (!store.state.ownedTools.includes(vid)) store.state.ownedTools.push(vid);
+      }
+    }
+    if (d.parkedVehicles) {
+      for (const vid of ['mini_tractor', 'combine_harvester']) {
+        if (d.parkedVehicles[vid]) store.setParkedVehicleTransform(vid, d.parkedVehicles[vid]);
+      }
+    }
+    if (typeof d.baleTrailerLvl === 'number') {
+      store.state.upgrades.baleTrailer = Math.max(store.state.upgrades.baleTrailer || 0, d.baleTrailerLvl);
+    }
+    if (d.trailerBales) {
+      store.state.trailerBales = {
+        mini_tractor: Array.isArray(d.trailerBales.mini_tractor) ? [...d.trailerBales.mini_tractor] : [],
+        combine_harvester: Array.isArray(d.trailerBales.combine_harvester) ? [...d.trailerBales.combine_harvester] : []
+      };
+    }
+    if (d.bakeryUpgrades) {
+      for (const k of ['bakeSpeed', 'breadValue', 'ovenBatch']) {
+        if (typeof d.bakeryUpgrades[k] === 'number') {
+          store.state.upgrades[k] = Math.max(store.state.upgrades[k] || 0, d.bakeryUpgrades[k]);
+        }
+      }
+    }
+    if (typeof d.activeRecipeId === 'string') store.state.activeRecipeId = d.activeRecipeId;
+    if (Array.isArray(d.unlockedRecipes)) {
+      store.state.unlockedRecipes = Array.from(new Set(['country_loaf', ...d.unlockedRecipes]));
+    }
+    if (typeof d.vehiclePaint === 'string' && store.state.cosmetics) {
+      store.state.cosmetics.vehiclePaint = d.vehiclePaint;
+      if (!store.state.cosmetics.ownedPaints.includes(d.vehiclePaint)) {
+        store.state.cosmetics.ownedPaints.push(d.vehiclePaint);
+      }
+    }
+    if (Array.isArray(d.ownedDecor) && store.state.cosmetics) {
+      store.state.cosmetics.ownedDecor = Array.from(new Set([...store.state.cosmetics.ownedDecor, ...d.ownedDecor]));
+    }
+    if (typeof d.bakeryHopperWheat === 'number') store.state.bakeryHopperWheat = d.bakeryHopperWheat;
+    if (typeof d.bakeryBakeProgress === 'number') store.state.bakeryBakeProgress = d.bakeryBakeProgress;
+    if (typeof d.bakeryReadyLoaves === 'number') {
+      const prevLoaves = store.state.bakeryReadyLoaves;
+      store.state.bakeryReadyLoaves = d.bakeryReadyLoaves;
+      if (!isFullSnap && d.bakeryReadyLoaves > prevLoaves) {
+        farmWorld?.triggerBakedLoafFlights(d.bakeryReadyLoaves - prevLoaves, d.bakeryReadyLoaves, particles);
+      }
+    }
+    if (d.market) {
+      store.market.label = d.market.label || store.market.label;
+      store.market.multiplier = typeof d.market.multiplier === 'number' ? d.market.multiplier : store.market.multiplier;
+      store.market.timeLeft = typeof d.market.timeLeft === 'number' ? d.market.timeLeft : store.market.timeLeft;
+    }
+    if (d.goldenSector) {
+      goldenSector.active = Boolean(d.goldenSector.active);
+      goldenSector.x = d.goldenSector.x || 0;
+      goldenSector.z = d.goldenSector.z || 0;
+      goldenSector.radius = d.goldenSector.radius || 14;
+      goldenSector.timeLeft = d.goldenSector.timeLeft || 0;
+    }
+    if (typeof d.gameHour === 'number' && Number.isFinite(d.gameHour)) {
+      gameHour = ((d.gameHour % 24) + 24) % 24;
+    }
+    if (d.timeOfDay && d.timeOfDay !== settings.timeOfDay) {
+      settings.timeOfDay = d.timeOfDay;
+      applyLiveGraphicsSettings(settings, false);
+    }
+    if (isFullSnap) {
+      // Перезаписываем общий список техники и апгрейдов пекарни строго по хосту (для гостя)
+      const personalTools = store.state.ownedTools.filter((id) => id !== 'mini_tractor' && id !== 'combine_harvester');
+      const hostVehicles = Array.isArray(d.sharedVehicles) ? d.sharedVehicles : [];
+      store.state.ownedTools = Array.from(new Set([...personalTools, ...hostVehicles]));
+      if (typeof d.baleTrailerLvl === 'number') store.state.upgrades.baleTrailer = d.baleTrailerLvl;
+      if (d.bakeryUpgrades) {
+        for (const k of ['bakeSpeed', 'breadValue', 'ovenBatch']) {
+          if (typeof d.bakeryUpgrades[k] === 'number') store.state.upgrades[k] = d.bakeryUpgrades[k];
+        }
+      }
+      const curTool = getToolById(store.state.equippedToolId);
+      if (curTool.isVehicle && (!store.state.ownedTools.includes(curTool.id) || coopSession?.isVehicleLockedByOther(curTool.id))) {
+        const handId = store.getBestHandToolId();
+        store.state.equippedToolId = handId;
+        fpRig?.equip(handId);
+      }
+      if (farmWorld) {
+        farmWorld.clearAllFieldBales();
+        if (Array.isArray(d.activeBales)) {
+          for (const b of d.activeBales) {
+            farmWorld.spawnFieldBale(b.x, b.z, 0, 0, {
+              baleId: b.bid,
+              wheatValue: b.val,
+              isHeavy: Boolean(b.h)
+            });
+          }
+        }
+      }
+    }
+    syncWorldProgressionVisuals();
+  }
+
+  function disconnectCoop(silent = false) {
+    if (coopSession?.connected) {
+      coopSession.sendBye();
+    }
+    if (coopTransport) {
+      coopTransport.disconnect();
+      coopTransport = null;
+    }
+    const wasGuest = Boolean(coopSession && !coopSession.isHost);
+    coopSession = null;
+    pendingHostFieldCount = 0;
+    remotePlayers?.clearAll();
+    if (wasGuest && soloFarmBackup) {
+      const backup = soloFarmBackup;
+      soloFarmBackup = null;
+      store.restoreSoloFarmBackup(backup);
+      farmWorld?.clearAllFieldBales();
+      const desiredCount = WHEAT_DENSITY_COUNTS[settings.wheatDensity] || 11000;
+      if (wheatField && wheatField.count !== desiredCount) {
+        wheatField.rebuild(desiredCount);
+      }
+      if (wheatField) {
+        if (backup.fieldBitmask && backup.fieldCount === wheatField.count) {
+          wheatField.applyBitmask(backup.fieldBitmask, backup.fieldCount);
+        } else {
+          wheatField.replantAll();
+        }
+      }
+      fpRig?.equip(store.state.equippedToolId);
+      store.saveToBrowser();
+    }
+    coopStatusText = 'Не подключено';
+    syncWorldProgressionVisuals();
+    refreshCoopBanner();
+    if (!silent) ui.showToast('Вы отключились от совместной игры');
+  }
+
+  function startCoopConnection({ isHost, url, anonKey, playerName, roomCode }) {
+    const cleanUrl = String(url || '').trim();
+    const cleanKey = String(anonKey || '').trim();
+    const cleanName = String(playerName || '').trim() || coopConfig.playerName || 'Фермер';
+    const cleanCode = String(roomCode || (isHost ? generateRoomCode(4) : '')).toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+    if (!cleanUrl || !cleanKey) {
+      coopStatusText = 'Укажи Supabase URL и Anon Key';
+      refreshCoopBanner();
+      ui.showToast('Укажи Supabase Project URL и Anon Key', 'warn');
+      return;
+    }
+    if (!cleanCode) {
+      coopStatusText = 'Введи код комнаты друга';
+      refreshCoopBanner();
+      ui.showToast('Введи 4-значный код комнаты', 'warn');
+      return;
+    }
+
+    coopConfig = { url: cleanUrl, anonKey: cleanKey, playerName: cleanName };
+    saveCoopConfig(coopConfig);
+    disconnectCoop(true);
+
+    const session = new CoopSession({
+      playerName: cleanName,
+      isHost,
+      roomCode: cleanCode,
+      handlers: {
+        onPeerJoined: (peer) => {
+          remotePlayers?.upsertPeer(peer);
+          refreshCoopBanner();
+          ui.showToast(`${peer.name} присоединился к ферме!`, 'gold');
+        },
+        onPeerPose: (peer) => {
+          remotePlayers?.upsertPeer(peer);
+        },
+        onPeerSwing: (pid, _toolId, dur) => {
+          remotePlayers?.triggerSwing(pid, dur);
+        },
+        onPeerLeft: (pid, name) => {
+          remotePlayers?.removePeer(pid);
+          syncWorldProgressionVisuals();
+          refreshCoopBanner();
+          ui.showToast(`${name} покинул ферму`);
+        },
+        onBuildFullSnapshot: () => buildSharedWorldSnapshot(true),
+        onApplyFullSnapshot: (data, fieldCount) => {
+          if (!soloFarmBackup) {
+            if (wheatField) {
+              const bm = wheatField.exportBitmask();
+              store.setFieldSnapshot(bm.bitmask, bm.count);
+            }
+            soloFarmBackup = store.captureSoloFarmBackup();
+          }
+          pendingHostFieldCount = fieldCount || 0;
+          if (wheatField && fieldCount > 0 && wheatField.count !== fieldCount) {
+            wheatField.rebuild(fieldCount);
+          }
+          applySharedWorldDelta(data, true);
+          ui.showToast('Ферма хоста синхронизирована (твоё одиночное сохранение защищено)', 'gold');
+        },
+        onApplyFieldBitmask: (bitmask) => {
+          if (wheatField && bitmask) {
+            const targetCount = pendingHostFieldCount || wheatField.count;
+            if (wheatField.count !== targetCount) wheatField.rebuild(targetCount);
+            wheatField.applyBitmask(bitmask, targetCount);
+          }
+        },
+        onApplyWorldDelta: (d) => applySharedWorldDelta(d, false),
+        onRemoteFieldCut: (indices) => {
+          if (!wheatField) return [];
+          const res = wheatField.applyRemoteCutIndices(indices);
+          if (res.applied.length > 0) {
+            particles?.spawnWheatBurst(res.sampleX, res.sampleZ, Math.min(18, 4 + res.applied.length * 2));
+            if (playerCtrl) sound.playAt('harvest_snip', res.sampleX, res.sampleZ, playerCtrl.position.x, playerCtrl.position.z, { volume: 0.7, listenerYaw: playerCtrl.yaw });
+          }
+          return res.applied;
+        },
+        onVehicleLock: ({ vid, ownerId, pose }) => {
+          if (pose) store.setParkedVehicleTransform(vid, pose);
+          if (ownerId && ownerId !== session.playerId && store.state.equippedToolId === vid) {
+            const handId = store.getBestHandToolId();
+            store.state.equippedToolId = handId;
+            fpRig?.equip(handId);
+            ui.showToast('Друг уже занял эту технику', 'warn');
+          }
+          syncWorldProgressionVisuals();
+        },
+        onRemoteBaleSpawn: (msg) => {
+          farmWorld?.spawnFieldBale(msg.x, msg.z, msg.bx || 0, msg.bz || 0, {
+            baleId: msg.bid,
+            wheatValue: msg.val || WHEAT_PER_TRACTOR_BALE,
+            isHeavy: Boolean(msg.h)
+          });
+          if (playerCtrl) sound.playAt('bale_pack', msg.x, msg.z, playerCtrl.position.x, playerCtrl.position.z, { volume: 0.75, listenerYaw: playerCtrl.yaw });
+        },
+        onRemoteBalePick: (baleId, byPid) => {
+          if (byPid !== session.playerId) {
+            const pos = farmWorld?.pickupBaleById(baleId);
+            if (pos) particles?.spawnStarBurst(pos.x, pos.y + 0.3, pos.z, 8);
+          }
+        },
+        onRemoteTrailerAdd: (vid, vals) => {
+          if (!Array.isArray(vals)) return;
+          const cap = store.getTrailerCapacity();
+          if (cap <= 0) return;
+          const arr = store.getTrailerBales(vid);
+          for (const v of vals) {
+            if (arr.length < cap) arr.push(v);
+          }
+        },
+        onRemoteBakeryDeposit: (wheatAmt, _balesCount, unloadVid) => {
+          if (unloadVid) {
+            store.unloadTrailerToBakery(unloadVid);
+          } else if (wheatAmt > 0) {
+            store.state.bakeryHopperWheat += wheatAmt;
+          }
+          farmWorld?.getBakeryHopperWorldPosition(_hopperPos);
+          particles?.spawnStarBurst(_hopperPos.x, _hopperPos.y + 0.3, _hopperPos.z, 8);
+        },
+        onRemoteBakerySellRequest: () => store.sellReadyBread(),
+        onSellGrant: (msg) => {
+          if (msg.coins > 0) {
+            store.state.coins += msg.coins;
+            store.state.stats.totalCoinsEarned += msg.coins;
+            store.state.stats.totalLoavesSold += msg.loaves || 0;
+            farmWorld?.getBakeryCounterWorldPosition(_counterPos);
+            _playerHandPos.set(playerCtrl.position.x, playerCtrl.position.y - 0.35, playerCtrl.position.z);
+            particles?.spawnArcTransfer('coin', _counterPos, _playerHandPos, Math.min(12, Math.max(4, (msg.loaves || 1) * 2)));
+            sound.play('ui_sell');
+            sound.play('coin_pouch', { volume: 0.8 });
+            ui.spawnFloatingNumber(`+${msg.coins}`, true);
+            handleOrderCompletion(store.recordOrderProgress('sell_bread', msg.loaves || 0));
+            ui.showToast(`Продано ${msg.loaves} хлеба (+${msg.coins} монет)`, 'gold');
+            persistFullSave();
+          }
+        },
+        onSharedUnlock: (kind, id, lvl) => {
+          if (kind === 'vehicle' && !store.state.ownedTools.includes(id)) {
+            store.state.ownedTools.push(id);
+            syncWorldProgressionVisuals();
+            ui.showToast(`Друг купил общую технику: ${getToolById(id).name}`, 'gold');
+          } else if (kind === 'trailer') {
+            store.state.upgrades.baleTrailer = Math.max(store.state.upgrades.baleTrailer || 0, lvl || 1);
+            syncWorldProgressionVisuals();
+            ui.showToast('Друг улучшил общий прицеп для тюков!', 'gold');
+          } else if (kind === 'bakery_upg' && ['bakeSpeed', 'breadValue', 'ovenBatch'].includes(id)) {
+            store.state.upgrades[id] = Math.max(store.state.upgrades[id] || 0, lvl || 1);
+            syncWorldProgressionVisuals();
+            ui.showToast('Друг улучшил общую Пекарню!', 'gold');
+          } else if (kind === 'recipe' && id) {
+            if (!store.state.unlockedRecipes.includes(id)) store.state.unlockedRecipes.push(id);
+            store.state.activeRecipeId = id;
+            syncWorldProgressionVisuals();
+            ui.showToast(`Друг переключил печь: ${getRecipeById(id).name}`, 'gold');
+          } else if (kind === 'paint' && id && store.state.cosmetics) {
+            if (!store.state.cosmetics.ownedPaints.includes(id)) store.state.cosmetics.ownedPaints.push(id);
+            store.state.cosmetics.vehiclePaint = id;
+            syncWorldProgressionVisuals();
+            ui.showToast('Друг перекрасил общую технику!', 'gold');
+          } else if (kind === 'decor' && id && store.state.cosmetics) {
+            if (!store.state.cosmetics.ownedDecor.includes(id)) store.state.cosmetics.ownedDecor.push(id);
+            syncWorldProgressionVisuals();
+            ui.showToast('Друг украсил хаб фермы!', 'gold');
+          }
+        },
+        onRemoteTreasureRequest: (idx) => {
+          const reward = farmWorld?.collectTreasureByIndex(idx);
+          return reward ? { ok: true, coins: reward.coins } : { ok: false };
+        },
+        onRemoteTreasurePick: (idx, byPid, coins) => {
+          const reward = farmWorld?.collectTreasureByIndex(idx);
+          if (byPid === session.playerId && coins > 0) {
+            store.collectFieldTreasure(coins);
+            if (reward) particles?.spawnStarBurst(reward.x, 0.9, reward.z, 18);
+            ui.spawnFloatingNumber(`+${coins}`, true);
+            ui.showToast(`Найден сундук в пшенице! +${coins} монет`, 'gold');
+            persistFullSave();
+          }
+        },
+        onRemoteSeasonResetRequest: () => {
+          const pct = wheatField ? wheatField.getClearedPercent() : 0;
+          const res = store.completeSeason(pct);
+          if (res.ok) {
+            wheatField?.replantAll();
+            persistFullSave();
+            ui.showToast(`Сезон ${res.newSeason}! Поле засеяно заново`, 'gold');
+          }
+          return res;
+        },
+        onRemoteSeasonReset: (newSeason) => {
+          store.state.season = newSeason;
+          wheatField?.replantAll();
+          persistFullSave();
+          ui.showToast(`Начался общий Сезон ${newSeason}!`, 'gold');
+        }
+      }
+    });
+
+    const transport = new SupabaseRealtimeTransport({
+      url: cleanUrl,
+      anonKey: cleanKey,
+      roomCode: cleanCode,
+      playerId: session.playerId,
+      onMessage: (msg) => session.handleMessage(msg),
+      onStatus: (status, text) => {
+        coopStatusText = text;
+        if (status === 'connected') {
+          session.markConnected();
+          ui.showToast(isHost ? `Комната ${cleanCode} открыта!` : `Подключено к комнате ${cleanCode}`, 'gold');
+        } else if (status === 'error') {
+          ui.showToast(text, 'warn');
+        }
+        refreshCoopBanner();
+      }
+    });
+
+    session.setTransport((payload) => transport.send(payload));
+    coopSession = session;
+    coopTransport = transport;
+    transport.connect();
+    refreshCoopBanner();
+  }
+
+  function persistFullSave() {
+    if (coopSession?.connected && !coopSession.isHost && soloFarmBackup) {
+      store.saveToBrowser(store.buildIsolatedSoloSave(soloFarmBackup));
+      return;
+    }
+    if (wheatField) {
+      const snap = wheatField.exportBitmask();
+      store.setFieldSnapshot(snap.bitmask, snap.count);
+    }
+    store.saveToBrowser();
+  }
+
+  function handleOrderCompletion(orderRes) {
+    if (!orderRes) return;
+    if (orderRes.completed) {
+      sound.play('order_complete');
+      ui.spawnFloatingNumber(`+${orderRes.reward}`, true);
+      triggerHaptic([18, 28, 22]);
+      ui.showToast(`Заказ выполнен! Награда +${orderRes.reward} монет`, 'gold');
+      particles?.spawnStarBurst(playerCtrl.position.x, playerCtrl.position.y + 0.3, playerCtrl.position.z - 1.2, 18);
+    }
+    if (orderRes.urgentCompleted) {
+      sound.play('order_complete');
+      sound.play('coin_pouch', { volume: 0.85 });
+      ui.spawnFloatingNumber(`+${orderRes.urgentReward}`, true);
+      const streakTxt = orderRes.streak > 1 ? ` (серия ×${orderRes.streak})` : '';
+      triggerHaptic([22, 32, 28]);
+      ui.showToast(`Срочный заказ выполнен${streakTxt}! +${orderRes.urgentReward} монет`, 'gold');
+      particles?.spawnStarBurst(playerCtrl.position.x, playerCtrl.position.y + 0.5, playerCtrl.position.z - 1.2, 24);
+    }
+  }
+
+  function runAchievementCheck() {
+    if (!wheatField) return;
+    const unlocked = store.checkAchievements(wheatField.getClearedPercent(), comboCount);
+    if (unlocked.length > 0) {
+      sound.play('level_up');
+      for (const ach of unlocked) {
+        ui.showToast(`Достижение: ${ach.title} (+${ach.reward} монет)`, 'gold');
+        ui.spawnFloatingNumber(`+${ach.reward}`, true);
+      }
+      particles?.spawnStarBurst(playerCtrl.position.x, playerCtrl.position.y + 0.3, playerCtrl.position.z - 1.2, 16);
+      persistFullSave();
+    }
+  }
+
+  const ui = new UIManager({
+    getSettings: () => settings,
+    onPlaySound: (key, opts) => sound.play(key, opts),
+    onStartGame: () => {
+      sound.unlock();
+      sound.play('ui_confirm');
+      screenState = 'playing';
+      ui.setScreen('playing');
+      playerCtrl?.setEnabled(true);
+      if (!isTouchDevice) playerCtrl?.requestPointerLock();
+    },
+    onResumeGame: () => {
+      sound.play('ui_unpause');
+      screenState = 'playing';
+      resumeOverlayActive = false;
+      ui.setResumeOverlayVisible(false);
+      ui.setScreen('playing');
+      playerCtrl?.setEnabled(true);
+      if (!isTouchDevice) playerCtrl?.requestPointerLock();
+    },
+    onOpenPause: () => {
+      if (screenState === 'playing') {
+        sound.play('ui_pause');
+        screenState = 'pause';
+        playerCtrl?.setEnabled(false);
+        ui.setScreen('pause');
+      }
+    },
+    onReturnMainMenu: () => {
+      sound.play('ui_cancel');
+      persistFullSave();
+      screenState = 'menu';
+      playerCtrl?.setEnabled(false);
+      ui.setReady({ backendLabel: rendererCtx?.backendLabel || '3D', hasSave: true });
+      ui.setScreen('menu');
+    },
+    onOpenShop: () => {
+      if (screenState === 'shop') {
+        sound.play('ui_menu_close');
+        screenState = 'playing';
+        resumeOverlayActive = false;
+        ui.setResumeOverlayVisible(false);
+        ui.setScreen('playing');
+        playerCtrl?.setEnabled(true);
+        if (!isTouchDevice) playerCtrl?.requestPointerLock();
+        return;
+      }
+      sound.play('shop_open');
+      screenState = 'shop';
+      playerCtrl?.setEnabled(false);
+      ui.renderShop(store.state);
+      ui.setScreen('shop');
+    },
+    onOpenAchievements: (tab = 'summary') => {
+      sound.play('journal_open');
+      screenState = 'achievements';
+      resumeOverlayActive = false;
+      ui.setResumeOverlayVisible(false);
+      playerCtrl?.setEnabled(false);
+      if (tab) ui.setJournalTab(tab);
+      ui.renderAchievements(store.state, {
+        clearedPercent: wheatField ? wheatField.getClearedPercent() : 0,
+        clockText: formatGameClock(gameHour)
+      });
+      ui.setScreen('achievements');
+    },
+    onResumeFromOverlay: () => {
+      resumeOverlayActive = false;
+      ui.setResumeOverlayVisible(false);
+      if (screenState === 'playing') {
+        playerCtrl?.setEnabled(true);
+        if (!isTouchDevice) playerCtrl?.requestPointerLock();
+      }
+    },
+    onToggleCruise: () => {
+      if (screenState !== 'playing') return;
+      if (store.state.equippedToolId === 'combine_harvester') {
+        setCruiseState(!playerCtrl?.cruiseControl, true);
+      }
+    },
+    onRefreshShop: () => ui.renderShop(store.state),
+    onCloseModals: () => {
+      sound.play('ui_menu_close');
+      screenState = 'playing';
+      resumeOverlayActive = false;
+      ui.setResumeOverlayVisible(false);
+      ui.setScreen('playing');
+      playerCtrl?.setEnabled(true);
+      if (!isTouchDevice) playerCtrl?.requestPointerLock();
+    },
+    onOpenSettings: (from) => {
+      sound.play('ui_menu_open');
+      settingsReturnTarget = from === 'main' ? 'menu' : 'pause';
+      screenState = 'settings';
+      playerCtrl?.setEnabled(false);
+      ui.syncSettingsControls(settings);
+      ui.setScreen('settings');
+    },
+    onCloseSettings: () => {
+      sound.play('ui_menu_close');
+      screenState = settingsReturnTarget;
+      ui.setScreen(settingsReturnTarget);
+    },
+    onOpenCoop: (from) => {
+      sound.play('ui_menu_open');
+      coopReturnTarget = from === 'main' ? 'menu' : 'pause';
+      screenState = 'coop';
+      playerCtrl?.setEnabled(false);
+      ui.syncCoopConfig(coopConfig);
+      refreshCoopBanner();
+      ui.setScreen('coop');
+    },
+    onCloseCoop: () => {
+      sound.play('ui_menu_close');
+      screenState = coopReturnTarget;
+      ui.setScreen(coopReturnTarget);
+    },
+    onCoopHost: (opts) => startCoopConnection({ ...opts, isHost: true }),
+    onCoopJoin: (opts) => startCoopConnection({ ...opts, isHost: false }),
+    onCoopLeave: () => disconnectCoop(false),
+    onSettingsChanged: (nextSettings, meta = {}) => {
+      const prevDensity = settings.wheatDensity;
+      Object.assign(settings, sanitizeSettings(nextSettings, isTouchDevice));
+      saveStoredSettings(settings);
+      sound.applySettings(settings);
+      if (meta.key === 'sfxVolume') sound.play('ui_wood_click');
+      applyLiveGraphicsSettings(settings, prevDensity !== settings.wheatDensity);
+      if (meta.presetChanged) ui.syncSettingsControls(settings);
+    },
+    onBuyOrEquipTool: (toolId) => {
+      const targetTool = getToolById(toolId);
+      if (targetTool.isVehicle && coopSession?.connected && coopSession.isVehicleLockedByOther(toolId)) {
+        ui.showToast('Этой техникой сейчас управляет друг', 'warn');
+        return;
+      }
+      const prevTool = getToolById(store.state.equippedToolId);
+      const res = store.buyOrEquipTool(toolId);
+      if (res.ok) {
+        if (coopSession?.connected) {
+          if (res.action === 'bought' && targetTool.isVehicle) {
+            coopSession.sendSharedUnlock('vehicle', toolId, 1);
+          }
+          if (prevTool.isVehicle && prevTool.id !== toolId) {
+            coopSession.requestVehicleLock(prevTool.id, false, store.getParkedVehicleTransform(prevTool.id));
+          }
+          if (targetTool.isVehicle) {
+            coopSession.requestVehicleLock(toolId, true, {
+              x: playerCtrl.position.x,
+              z: playerCtrl.position.z,
+              yaw: playerCtrl.yaw
+            });
+          }
+        }
+        fpRig?.equip(store.state.equippedToolId);
+        syncWorldProgressionVisuals();
+        persistFullSave();
+        ui.renderShop(store.state);
+        sound.play(res.action === 'bought' ? (targetTool.isVehicle ? 'level_up' : 'ui_purchase') : 'bag_zip');
+        ui.showToast(
+          res.action === 'bought' ? `Куплено: ${res.tool.name}` : `Выбрано: ${res.tool.name}`,
+          res.action === 'bought' ? 'gold' : ''
+        );
+      } else {
+        sound.play('ui_failure');
+      }
+    },
+    onBuyUpgrade: (upgradeId) => {
+      const res = store.buyUpgrade(upgradeId);
+      if (res.ok) {
+        if (coopSession?.connected) {
+          if (upgradeId === 'baleTrailer') {
+            coopSession.sendSharedUnlock('trailer', upgradeId, res.newLevel);
+          } else if (['bakeSpeed', 'breadValue', 'ovenBatch'].includes(upgradeId)) {
+            coopSession.sendSharedUnlock('bakery_upg', upgradeId, res.newLevel);
+          }
+        }
+        syncWorldProgressionVisuals();
+        persistFullSave();
+        ui.renderShop(store.state);
+        sound.play('ui_purchase');
+        ui.showToast(`Улучшено до уровня ${res.newLevel}`, 'gold');
+      } else {
+        sound.play('ui_failure');
+      }
+    },
+    onBuyOrSelectRecipe: (recipeId) => {
+      const res = store.buyOrSelectRecipe(recipeId);
+      if (res.ok) {
+        if (coopSession?.connected) coopSession.sendSharedUnlock('recipe', recipeId, 1);
+        syncWorldProgressionVisuals();
+        persistFullSave();
+        ui.renderShop(store.state);
+        sound.play(res.action === 'bought' ? 'recipe_unlock' : 'slot_tick');
+        ui.showToast(
+          res.action === 'bought' ? `Открыт рецепт: ${res.recipe.name}!` : `Печь переключена: ${res.recipe.name}`,
+          'gold'
+        );
+      } else {
+        sound.play('ui_failure');
+      }
+    },
+    onBuyOrEquipPaint: (paintId) => {
+      const res = store.buyOrEquipVehiclePaint(paintId);
+      if (res.ok) {
+        if (coopSession?.connected) coopSession.sendSharedUnlock('paint', paintId, 1);
+        syncWorldProgressionVisuals();
+        persistFullSave();
+        ui.renderShop(store.state);
+        sound.play(res.action === 'bought' ? 'ui_unlock' : 'slot_tick');
+        ui.showToast(`Покраска техники: ${res.paint.name}`, 'gold');
+      } else {
+        sound.play('ui_failure');
+      }
+    },
+    onBuyOrEquipOutfit: (outfitId) => {
+      const res = store.buyOrEquipFarmerOutfit(outfitId);
+      if (res.ok) {
+        syncWorldProgressionVisuals();
+        persistFullSave();
+        ui.renderShop(store.state);
+        sound.play(res.action === 'bought' ? 'ui_unlock' : 'slot_tick');
+        ui.showToast(`Образ фермера: ${res.outfit.name}`, 'gold');
+      } else {
+        sound.play('ui_failure');
+      }
+    },
+    onBuyHubDecor: (decorId) => {
+      const res = store.buyHubDecor(decorId);
+      if (res.ok) {
+        if (coopSession?.connected) coopSession.sendSharedUnlock('decor', decorId, 1);
+        syncWorldProgressionVisuals();
+        persistFullSave();
+        ui.renderShop(store.state);
+        sound.play('ui_unlock');
+        ui.showToast(`Установлен декор: ${res.decor.name}!`, 'gold');
+      } else {
+        sound.play('ui_failure');
+      }
+    },
+    onSelectToolId: (toolId) => {
+      if (!store.state.ownedTools.includes(toolId)) return;
+      const targetTool = getToolById(toolId);
+      if (targetTool.isVehicle && coopSession?.connected && coopSession.isVehicleLockedByOther(toolId)) {
+        ui.showToast('Этой техникой сейчас управляет друг', 'warn');
+        return;
+      }
+      const prevTool = getToolById(store.state.equippedToolId);
+      if (coopSession?.connected) {
+        if (prevTool.isVehicle && prevTool.id !== toolId) {
+          store.setParkedVehicleTransform(prevTool.id, {
+            x: playerCtrl.position.x,
+            z: playerCtrl.position.z,
+            yaw: playerCtrl.yaw
+          });
+          coopSession.requestVehicleLock(prevTool.id, false, store.getParkedVehicleTransform(prevTool.id));
+        }
+        if (targetTool.isVehicle && prevTool.id !== toolId) {
+          coopSession.requestVehicleLock(toolId, true, {
+            x: playerCtrl.position.x,
+            z: playerCtrl.position.z,
+            yaw: playerCtrl.yaw
+          });
+        }
+      }
+      sound.play('bag_zip');
+      store.state.equippedToolId = toolId;
+      fpRig?.equip(toolId);
+      syncWorldProgressionVisuals();
+      persistFullSave();
+    },
+    onInteract: () => handleInteract(),
+    onExitVehicle: () => exitVehicle(),
+    onReplantField: () => {
+      const pct = wheatField ? wheatField.getClearedPercent() : 0;
+      if (coopSession?.connected && !coopSession.isHost) {
+        if (pct < SEASON_CLEAR_THRESHOLD) {
+          ui.showToast(`Для Нового сезона нужно выкосить ${SEASON_CLEAR_THRESHOLD}% поля`, 'warn');
+          return;
+        }
+        coopSession.sendSeasonReset(store.state.season + 1);
+        ui.showToast('Запрос на Новый сезон отправлен хосту...', 'gold');
+        return;
+      }
+      const res = store.completeSeason(pct);
+      if (!res.ok) {
+        ui.showToast(`Для Нового сезона нужно выкосить ${SEASON_CLEAR_THRESHOLD}% поля`, 'warn');
+        return;
+      }
+      sound.play('level_up');
+      wheatField?.replantAll();
+      if (coopSession?.connected && coopSession.isHost) {
+        coopSession.sendSeasonReset(res.newSeason);
+      }
+      persistFullSave();
+      particles?.spawnStarBurst(playerCtrl.position.x, playerCtrl.position.y + 0.5, playerCtrl.position.z - 1.5, 22);
+      ui.spawnFloatingNumber(`+${res.reward}`, true);
+      ui.showToast(`Сезон ${res.newSeason}! +${res.reward} монет и +15% к урожаю навсегда`, 'gold');
+    },
+    onManualReplantField: () => {
+      if (coopSession?.connected && !coopSession.isHost) {
+        ui.showToast('В кооперативе засеять поле заново может только хост', 'warn');
+        return;
+      }
+      wheatField?.replantAll();
+      if (coopSession?.connected && coopSession.isHost) {
+        coopSession.sendSeasonReset(store.state.season);
+      }
+      persistFullSave();
+      sound.play('ui_confirm');
+      screenState = 'playing';
+      resumeOverlayActive = false;
+      ui.setResumeOverlayVisible(false);
+      ui.setScreen('playing');
+      playerCtrl?.setEnabled(true);
+      if (!isTouchDevice) playerCtrl?.requestPointerLock();
+      ui.showToast('Поле засеяно заново (без бонуса Нового сезона)');
+    },
+    onResetSave: () => {
+      if (coopSession) disconnectCoop(true);
+      soloFarmBackup = null;
+      store.reset();
+      vehicleBaleAccum.mini_tractor = 0;
+      vehicleBaleAccum.combine_harvester = 0;
+      pendingSwingCut = null;
+      setCruiseState(false, false);
+      farmWorld?.clearAllFieldBales();
+      wheatField?.replantAll();
+      fpRig?.equip(store.state.equippedToolId);
+      fpRig?.setCarriedBales(0);
+      syncWorldProgressionVisuals();
+      persistFullSave();
+      playerCtrl?.position.set(0, 1.72, 7.2);
+      if (playerCtrl) {
+        playerCtrl.yaw = 0;
+        playerCtrl.pitch = -0.06;
+      }
+      ui.setReady({ backendLabel: rendererCtx?.backendLabel || '3D', hasSave: false });
+      ui.showToast('Прогресс сброшен');
+    },
+    onExportSave: () => {
+      persistFullSave();
+      const blob = new Blob([store.exportJSON()], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `golden-harvest-save-v${GAME_VERSION}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      ui.showToast('Сохранение экспортировано');
+    },
+    onImportSave: (jsonStr) => {
+      if (coopSession) disconnectCoop(true);
+      soloFarmBackup = null;
+      const res = store.importJSON(jsonStr);
+      if (res.ok) {
+        farmWorld?.clearAllFieldBales();
+        setCruiseState(false, false);
+        fpRig?.equip(store.state.equippedToolId);
+        fpRig?.setCarriedBales(store.state.carriedBales || 0);
+        if (store.state.fieldBitmask) {
+          wheatField?.applyBitmask(store.state.fieldBitmask, store.state.fieldCount);
+        }
+        syncWorldProgressionVisuals();
+        store.saveToBrowser();
+        ui.showToast('Сохранение загружено', 'gold');
+      } else {
+        ui.showToast('Ошибка чтения файла сохранения', 'warn');
+      }
+    }
+  });
+
+  const container = document.getElementById('game-container');
+  rendererCtx = await createRendererContext({
+    mode: settings.rendererMode,
+    container,
+    shadowsEnabled: settings.shadows,
+    onDeviceLost: () => {
+      persistFullSave();
+      ui.showToast('Перезагрузка GPU — прогресс сохранён', 'warn');
+    }
+  });
+
+  scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0xfff0c8, 0.0052);
+
+  camera = new THREE.PerspectiveCamera(settings.fov, window.innerWidth / window.innerHeight, 0.12, 420);
+  scene.add(camera);
+
+  hemiLight = new THREE.HemisphereLight(0xbbe6ff, 0x8f693c, 0.85);
+  scene.add(hemiLight);
+
+  sunLight = new THREE.DirectionalLight(0xfff5d6, 1.85);
+  sunLight.position.set(46, 72, 48);
+  sunLight.castShadow = settings.shadows;
+  sunLight.shadow.mapSize.set(settings.shadowMapSize, settings.shadowMapSize);
+  sunLight.shadow.camera.near = 10;
+  sunLight.shadow.camera.far = 190;
+  const SHADOW_FRUSTUM_HALF = 42;
+  sunLight.shadow.camera.left = -SHADOW_FRUSTUM_HALF;
+  sunLight.shadow.camera.right = SHADOW_FRUSTUM_HALF;
+  sunLight.shadow.camera.top = SHADOW_FRUSTUM_HALF;
+  sunLight.shadow.camera.bottom = -SHADOW_FRUSTUM_HALF;
+  sunLight.shadow.bias = -0.0006;
+  sunLight.shadow.normalBias = 0.045;
+  scene.add(sunLight);
+  scene.add(sunLight.target);
+
+  postFx = new SelectiveBloomPipeline(rendererCtx, scene, camera);
+
+  if (document.fonts?.load) {
+    await Promise.race([
+      Promise.all([
+        document.fonts.load('900 48px "GoldenHarvestDisplay"'),
+        document.fonts.load('700 20px "GoldenHarvestUI"')
+      ]).catch(() => {}),
+      new Promise((r) => setTimeout(r, 600))
+    ]);
+  }
+  textures = createCartoonTextureSet(rendererCtx.maxAnisotropy);
+  outlineMgr = new OutlineManager(rendererCtx, {
+    enabled: settings.outlines,
+    thickness: settings.outlineThickness
+  });
+
+  farmWorld = new FarmWorld(scene, rendererCtx, textures, outlineMgr);
+  wheatField = new WheatField(
+    scene,
+    rendererCtx,
+    textures,
+    WHEAT_DENSITY_COUNTS[settings.wheatDensity] || 11000
+  );
+  if (store.state.fieldBitmask && store.state.fieldCount === wheatField.count) {
+    wheatField.applyBitmask(store.state.fieldBitmask, store.state.fieldCount);
+  }
+
+  particles = new ParticleSystem(scene, rendererCtx, textures);
+  remotePlayers = new RemotePlayerManager(scene, rendererCtx, textures, outlineMgr);
+  fpRig = new FirstPersonRig(camera, scene, rendererCtx, textures, outlineMgr);
+  fpRig.equip(store.state.equippedToolId);
+  syncWorldProgressionVisuals();
+
+  playerCtrl = new PlayerController({
+    camera,
+    domElement: rendererCtx.renderer.domElement,
+    onActionTrigger: () => tryMowNow(true),
+    onInteract: () => handleInteract(),
+    onExitVehicle: () => exitVehicle(),
+    onToggleShop: () => {
+      if (screenState === 'playing') ui.cb.onOpenShop();
+      else if (screenState === 'shop') ui.cb.onResumeGame();
+    },
+    onToggleJournal: () => {
+      if (screenState === 'playing') ui.cb.onOpenAchievements('summary');
+      else if (screenState === 'achievements') ui.cb.onResumeGame();
+    },
+    onToggleCruise: () => {
+      if (screenState === 'playing' && store.state.equippedToolId === 'combine_harvester') {
+        setCruiseState(!playerCtrl?.cruiseControl, true);
+      }
+    },
+    onToggleMute: () => {
+      settings.audioMuted = !settings.audioMuted;
+      saveStoredSettings(settings);
+      sound.applySettings(settings);
+      ui.syncSettingsControls(settings);
+      if (!settings.audioMuted) sound.play('ui_wood_click');
+      ui.showToast(settings.audioMuted ? 'Звук выключен [M]' : 'Звук включён [M]');
+    },
+    onPointerLockLost: () => {
+      if (screenState === 'playing' && !isTouchDevice) {
+        resumeOverlayActive = true;
+        ui.setResumeOverlayVisible(true);
+      }
+    },
+    onSelectToolIndex: (idx) => {
+      const id = store.state.ownedTools[idx];
+      if (id) ui.cb.onSelectToolId(id);
+    },
+    onTogglePause: () => {
+      if (screenState === 'playing') ui.cb.onOpenPause();
+      else if (screenState === 'pause' || screenState === 'shop' || screenState === 'achievements') ui.cb.onResumeGame();
+      else if (screenState === 'settings') ui.cb.onCloseSettings();
+      else if (screenState === 'coop') ui.cb.onCloseCoop();
+    }
+  });
+
+  const _shadowSunDir = new THREE.Vector3(0.48, 0.72, 0.50).normalize();
+  const _shadowRight = new THREE.Vector3();
+  const _shadowUp = new THREE.Vector3();
+  const _shadowWorldUp = new THREE.Vector3(0, 1, 0);
+  const _shadowTarget = new THREE.Vector3();
+
+  function updateSunShadowTransform(forceSunDir = false) {
+    if (!sunLight || !playerCtrl) return;
+    if (forceSunDir || (1 - _shadowSunDir.dot(_sunDir)) > 0.0006) {
+      _shadowSunDir.copy(_sunDir).normalize();
+    }
+    if (!sunLight.castShadow) {
+      sunLight.target.position.set(0, 0, 0);
+      sunLight.position.copy(_shadowSunDir).multiplyScalar(95);
+      return;
+    }
+    // Ортонормированный базис световой камеры для точного texel-snapping (убирает дрожание теней)
+    _shadowRight.crossVectors(_shadowWorldUp, _shadowSunDir);
+    if (_shadowRight.lengthSq() < 1e-5) _shadowRight.set(1, 0, 0);
+    else _shadowRight.normalize();
+    _shadowUp.crossVectors(_shadowSunDir, _shadowRight).normalize();
+
+    const mapSize = Math.max(256, sunLight.shadow.mapSize.x || settings.shadowMapSize || 1024);
+    const texelSize = (SHADOW_FRUSTUM_HALF * 2) / mapSize;
+    const px = playerCtrl.position.x;
+    const pz = playerCtrl.position.z;
+
+    const u = Math.round((px * _shadowRight.x + pz * _shadowRight.z) / texelSize) * texelSize;
+    const v = Math.round((px * _shadowUp.x + pz * _shadowUp.z) / texelSize) * texelSize;
+    const d = px * _shadowSunDir.x + pz * _shadowSunDir.z;
+
+    _shadowTarget.set(
+      _shadowRight.x * u + _shadowUp.x * v + _shadowSunDir.x * d,
+      _shadowRight.y * u + _shadowUp.y * v + _shadowSunDir.y * d,
+      _shadowRight.z * u + _shadowUp.z * v + _shadowSunDir.z * d
+    );
+    sunLight.target.position.copy(_shadowTarget);
+    sunLight.target.updateMatrixWorld();
+    sunLight.position.set(
+      _shadowTarget.x + _shadowSunDir.x * 95,
+      _shadowTarget.y + _shadowSunDir.y * 95,
+      _shadowTarget.z + _shadowSunDir.z * 95
+    );
+  }
+
+  function applyLiveGraphicsSettings(cfg, rebuildWheat = false) {
+    const dpr = Math.min(window.devicePixelRatio || 1, cfg.maxDpr) * cfg.renderScale;
+    rendererCtx.renderer.setPixelRatio(Math.max(0.5, dpr));
+    rendererCtx.renderer.setSize(window.innerWidth, window.innerHeight);
+
+    camera.fov = cfg.fov;
+    lastAppliedFov = cfg.fov;
+    camera.updateProjectionMatrix();
+
+    outlineMgr.setConfig({ enabled: cfg.outlines, thickness: cfg.outlineThickness });
+    wheatField.setOutlineEnabled(cfg.outlines, cfg.outlineThickness);
+    wheatField.setWindQuality(cfg.windQuality);
+    wheatField.setCloudShadowsEnabled(cfg.cloudShadows);
+    farmWorld.setCloudShadowsEnabled(cfg.cloudShadows);
+    farmWorld.setParallaxPbrEnabled(cfg.parallaxPbr);
+    particles.setQuality(cfg.particles);
+    farmWorld.setCloudsVisible(cfg.clouds);
+    postFx?.setEnabled(cfg.bloom);
+    playerCtrl.sensitivity = cfg.sensitivity;
+
+    const theme = cfg.timeOfDay === 'auto'
+      ? farmWorld.applyDayCycleHour(gameHour, sunLight, hemiLight, scene.fog)
+      : farmWorld.applyTimeOfDay(cfg.timeOfDay, sunLight, hemiLight, scene.fog);
+    _sunDir.copy(theme.sunDir).normalize();
+    updateSunShadowTransform(true);
+    wheatField.setLightingTheme(_sunDir, theme.sunsetWarmth);
+    fpRig?.setHeadlightsLevel(theme.eveningLevel || 0);
+
+    playerCtrl.joystickScale = cfg.joystickSize || 1.0;
+    playerCtrl.cameraShakeEnabled = cfg.cameraShake !== false;
+    ui.applyUiScale(cfg.uiScale ?? 1.0);
+    const enableMobile = cfg.mobileControlsMode === 'always' || (cfg.mobileControlsMode === 'auto' && isTouchDevice);
+    ui.setMobileMode(enableMobile);
+    ui.applyMobileControlTuning(cfg);
+
+    if (rebuildWheat) {
+      wheatField.rebuild(WHEAT_DENSITY_COUNTS[cfg.wheatDensity] || 11000);
+    }
+  }
+
+  function updateGoldenSectorEvent(dt) {
+    if (screenState !== 'playing') return;
+    if (coopSession?.connected && !coopSession.isHost) return;
+    if (goldenSector.active) {
+      goldenSector.timeLeft -= dt;
+      if (goldenSector.timeLeft <= 0) {
+        goldenSector.active = false;
+        goldenSector.cooldown = 52;
+        ui.showToast('Золотой сектор угас');
+      }
+    } else {
+      goldenSector.cooldown -= dt;
+      if (goldenSector.cooldown <= 0) {
+        const angle = Math.random() * Math.PI * 2;
+        const dist = 28 + Math.random() * 44;
+        goldenSector.x = Math.cos(angle) * dist;
+        goldenSector.z = Math.sin(angle) * dist;
+        goldenSector.active = true;
+        goldenSector.timeLeft = 38;
+        sound.play('ui_unlock');
+        ui.showToast(`В поле появился Золотой сектор (×${GOLDEN_WHEAT_MULTIPLIER})! Ищи золотые частички!`, 'gold');
+      }
+    }
+  }
+
+  function tryMowNow(fromManualTap = false) {
+    if (screenState !== 'playing') return;
+    if (swingCooldownTimer > 0) {
+      if (fromManualTap && swingCooldownTimer <= 0.17) mowBufferTimer = 0.17;
+      return;
+    }
+    mowBufferTimer = 0;
+    const tool = getToolById(store.state.equippedToolId);
+
+    // Пешком проверяем заполнение рюкзака; техника косит напрямую в физические тюки!
+    if (!tool.isVehicle && store.isBackpackFull()) {
+      if (tool.mode === 'swing') {
+        fpRig.triggerSwing(tool.swingCooldown);
+        swingCooldownTimer = tool.swingCooldown;
+      } else {
+        swingCooldownTimer = 0.6;
+      }
+      sound.play('ui_failure');
+      ui.showToast('Рюкзак полон — отнеси пшеницу в Пекарню', 'warn', 'bag_full');
+      return;
+    }
+
+    const feverActive = comboCount >= 12;
+    const feverCdMult = feverActive ? 0.80 : 1.0;
+    const goldenRhythmMult = (tool.id === 'golden_scythe' && comboCount >= 6) ? 0.90 : 1.0;
+    swingCooldownTimer = tool.swingCooldown * feverCdMult * goldenRhythmMult;
+    if (tool.mode === 'swing') {
+      const swingDur = swingCooldownTimer * 0.92;
+      fpRig.triggerSwing(swingDur);
+      sound.playMowSwing(tool.id);
+      if (coopSession?.connected) coopSession.sendSwing(tool.id, swingDur);
+      pendingSwingCut = { toolId: tool.id, feverActive };
+      return;
+    }
+
+    executeMowCut(tool, feverActive);
+  }
+
+  function executeMowCut(tool, feverActive = false) {
+    if (screenState !== 'playing') return;
+    if (!tool.isVehicle && store.isBackpackFull()) {
+      ui.showToast('Рюкзак полон — отнеси пшеницу в Пекарню', 'warn', 'bag_full');
+      return;
+    }
+
+    playerCtrl.getForwardXZ(_fwd);
+    const reachBonus = tool.isVehicle ? 0 : getHarvestReachBonus(store.state.upgrades);
+    let reach = tool.reach + reachBonus;
+    let halfW = tool.arcWidth * 0.5 + reachBonus * 0.5;
+
+    if (tool.id === 'steel_scythe') {
+      steelSwingCount = (steelSwingCount + 1) % 5;
+      if (steelSwingCount === 0) halfW *= 1.15;
+    } else {
+      steelSwingCount = 0;
+    }
+    if (tool.id === 'brushcutter' && lastMoveMoving) {
+      reach += 0.25;
+      halfW += 0.18;
+    }
+    const artYieldMult = 1 + getArtifactBonus(store.state.foundArtifacts, 'yield');
+    const yieldMult = getHarvestYieldMultiplier(store.state.upgrades, tool.id, store.state.season) * artYieldMult * (feverActive ? 1.2 : 1.0);
+
+    let maxTufts = 999;
+    if (!tool.isVehicle) {
+      const remainingSpace = store.getCapacity() - store.state.wheatInBackpack;
+      maxTufts = Math.max(1, Math.ceil(remainingSpace / Math.max(0.5, yieldMult)));
+    }
+
+    const res = wheatField.mowArea(
+      playerCtrl.position.x,
+      playerCtrl.position.z,
+      _fwd.x,
+      _fwd.z,
+      reach,
+      halfW,
+      maxTufts,
+      goldenSector
+    );
+
+    if (res.cutTufts > 0) {
+      sound.playMowHit({ toolId: tool.id, cutCount: res.cutTufts, goldenCount: res.goldenTufts });
+      comboCount = Math.min(99, comboCount + 1);
+      comboTimer = 3.2;
+
+      wheatField.triggerCutWave(res.sampleX, res.sampleZ, tool.isVehicle ? 1.25 : 1.0);
+
+      if (!tool.isVehicle && (res.cutTufts >= 4 || res.goldenTufts > 0)) {
+        hitStopTimer = 0.028;
+      }
+      if (coopSession?.connected && res.cutIndices?.length > 0) {
+        coopSession.sendFieldCut(res.cutIndices);
+      }
+      if (tool.isVehicle || tool.id === 'brushcutter') {
+        fpRig.triggerMowVibration();
+      } else {
+        fpRig.triggerCutImpact(Math.min(1.8, res.cutTufts * 0.28));
+      }
+
+      const extraStalk = (tool.id === 'brushcutter' && lastMoveMoving && Math.random() < 0.08) ? 1 : 0;
+      const rawGain = ((res.cutTufts - res.goldenTufts + extraStalk) + res.goldenTufts * GOLDEN_WHEAT_MULTIPLIER) * yieldMult;
+      particles.spawnWheatBurst(res.sampleX, res.sampleZ, Math.min(28, 7 + res.cutTufts * 2));
+
+      if (tool.isVehicle) {
+        // Вся пшеница с трактора и комбайна идёт строго в физические тюки (не в рюкзак)
+        store.recordVehicleWheatHarvested(rawGain);
+        handleOrderCompletion(store.recordOrderProgress('harvest_wheat', rawGain));
+
+        const baleSize = tool.baleSize || (tool.id === 'combine_harvester' ? WHEAT_PER_COMBINE_BALE : WHEAT_PER_TRACTOR_BALE);
+        vehicleBaleAccum[tool.id] = (vehicleBaleAccum[tool.id] || 0) + rawGain;
+        while (vehicleBaleAccum[tool.id] >= baleSize) {
+          vehicleBaleAccum[tool.id] -= baleSize;
+          const isHeavy = tool.id === 'combine_harvester';
+          let actualBaleVal = baleSize;
+          let denseTag = false;
+          if (tool.id === 'mini_tractor') {
+            tractorBaleCount = (tractorBaleCount + 1) % 4;
+            if (tractorBaleCount === 0) {
+              actualBaleVal = Math.round(baleSize * 1.15);
+              denseTag = true;
+            }
+          }
+          const baleId = coopSession?.connected ? coopSession.nextBaleId() : null;
+          farmWorld.spawnFieldBale(playerCtrl.position.x, playerCtrl.position.z, -_fwd.x, -_fwd.z, {
+            baleId,
+            wheatValue: actualBaleVal,
+            isHeavy
+          });
+          if (coopSession?.connected) {
+            coopSession.sendBaleSpawn({
+              baleId,
+              x: playerCtrl.position.x,
+              z: playerCtrl.position.z,
+              backX: -_fwd.x,
+              backZ: -_fwd.z,
+              wheatValue: actualBaleVal,
+              isHeavy
+            });
+          }
+          sound.play('tool_chop', { volume: 0.78 });
+          triggerHaptic(16);
+          ui.showToast(
+            isHeavy
+              ? `Комбайн сбросил тяжёлый тюк (${actualBaleVal} ед.)`
+              : denseTag
+                ? `Плотное прессование! Тюк на ${actualBaleVal} ед.`
+                : `Трактор спрессовал тюк (${actualBaleVal} ед.)`,
+            'gold',
+            'bale_drop'
+          );
+        }
+      } else {
+        const added = store.addWheat(rawGain);
+        if (added >= 1) {
+          ui.spawnFloatingNumber(`+${Math.round(added)}`, false);
+          handleOrderCompletion(store.recordOrderProgress('harvest_wheat', added));
+        }
+        if (store.isBackpackFull()) {
+          ui.showToast('Рюкзак полон — отнеси пшеницу в Пекарню', 'warn', 'bag_full');
+        }
+      }
+
+      if (res.goldenTufts > 0) {
+        store.recordGoldenHarvest(res.goldenTufts);
+        particles.spawnStarBurst(res.sampleX, 1.1, res.sampleZ, 12);
+        triggerHaptic(14);
+        ui.showToast(`Золотой колос ×${GOLDEN_WHEAT_MULTIPLIER} (+${Math.round(rawGain)})`, 'gold', 'gold_stalk');
+        handleOrderCompletion(store.recordOrderProgress('golden_wheat', res.goldenTufts));
+      }
+
+      // Редкая находка артефакта в пшенице (до 8 уникальных предметов на витрине в хабе)
+      if ((store.state.foundArtifacts?.length || 0) < 8) {
+        const artChance = Math.min(0.055, res.cutTufts * 0.0042 + res.goldenTufts * 0.015);
+        if (Math.random() < artChance) {
+          const artRes = store.unlockRandomArtifact();
+          if (artRes?.unlocked && artRes.artifact) {
+            const foundArt = artRes.artifact;
+            particles.spawnStarBurst(res.sampleX, 1.25, res.sampleZ, 22);
+            farmWorld.setFoundArtifacts(store.state.foundArtifacts);
+            sound.play('artifact_found');
+            triggerHaptic([24, 32, 30]);
+            ui.showToast(`Редкая находка: ${foundArt.name} (${foundArt.bonusText})!`, 'gold');
+            persistFullSave();
+          }
+        }
+      }
+    }
+  }
+
+  function handleInteract() {
+    if (screenState !== 'playing') return;
+
+    if (nearStation === 'achievements' || nearStation === 'artifacts') {
+      ui.cb.onOpenAchievements(nearStation === 'artifacts' ? 'artifacts' : 'summary');
+      return;
+    }
+
+    if (nearStation === 'field_treasure' && nearTreasure) {
+      if (coopSession?.connected && !coopSession.isHost) {
+        coopSession.requestTreasurePickup(nearTreasure.idx, nearTreasure.coins);
+        return;
+      }
+      const reward = farmWorld.collectTreasure(nearTreasure);
+      if (reward) {
+        if (coopSession?.connected && coopSession.isHost) {
+          coopSession.requestTreasurePickup(nearTreasure.idx, reward.coins);
+        }
+        store.collectFieldTreasure(reward.coins);
+        sound.play('coin_pouch');
+        sound.play('ui_success', { volume: 0.7 });
+        particles.spawnStarBurst(reward.x, 0.9, reward.z, 18);
+        ui.spawnFloatingNumber(`+${reward.coins}`, true);
+        ui.showToast(`Найден сундук в пшенице! +${reward.coins} монет`, 'gold');
+        runAchievementCheck();
+        persistFullSave();
+      }
+      return;
+    }
+
+    if (nearStation === 'field_bale' && nearBale) {
+      const curTool = getToolById(store.state.equippedToolId);
+      if (curTool.isVehicle) {
+        ui.showToast('Сначала выйди из техники [F], чтобы поднять тюк', 'warn', 'exit_for_bale');
+        return;
+      }
+      const baleVal = nearBale.wheatValue || WHEAT_PER_TRACTOR_BALE;
+      const res = store.pickupBale(baleVal);
+      const maxBales = getMaxCarriedBales(store.state.upgrades);
+      if (res.ok) {
+        const pickedId = nearBale.baleId;
+        const pos = farmWorld.pickupBale(nearBale);
+        if (coopSession?.connected && pickedId) {
+          coopSession.requestBalePickup(pickedId, baleVal);
+        }
+        if (pos) particles.spawnStarBurst(pos.x, pos.y + 0.3, pos.z, 10);
+        sound.play('harvest_soft');
+        fpRig?.setCarriedBales(store.state.carriedBales);
+        ui.showToast(`Поднят тюк на ${baleVal} ед. (${res.carriedBales}/${maxBales})`, 'gold');
+        persistFullSave();
+      } else {
+        sound.play('ui_failure');
+        ui.showToast(`Можно нести не больше ${maxBales} тюков за раз!`, 'warn');
+      }
+      return;
+    }
+
+    if (nearStation === 'vehicle_trailer' && nearTrailer) {
+      const beforeLen = store.getTrailerBales(nearTrailer.vehicleId).length;
+      const res = store.loadCarriedBalesToTrailer(nearTrailer.vehicleId);
+      if (res.ok) {
+        if (coopSession?.connected) {
+          const addedVals = store.getTrailerBales(nearTrailer.vehicleId).slice(beforeLen);
+          coopSession.sendTrailerLoad(nearTrailer.vehicleId, addedVals);
+        }
+        sound.play('bale_pack');
+        fpRig?.setCarriedBales(store.state.carriedBales);
+        particles.spawnStarBurst(nearTrailer.x, 1.35, nearTrailer.z, 12);
+        ui.showToast(`Погружено ${res.moved} тюк. в прицеп (${res.trailerCount}/${res.trailerCap})`, 'gold');
+        persistFullSave();
+      } else if (res.reason === 'trailer_full') {
+        ui.showToast(`Прицеп полон (${res.trailerCount}/${res.trailerCap} тюк.) — вези в Пекарню!`, 'warn');
+      } else {
+        ui.showToast('Сначала подбери тюки с поля, чтобы погрузить в прицеп', 'warn');
+      }
+      return;
+    }
+
+    if (nearStation === 'parked_tractor' || nearStation === 'parked_combine') {
+      const targetToolId = nearStation === 'parked_tractor' ? 'mini_tractor' : 'combine_harvester';
+      if (coopSession?.connected && coopSession.isVehicleLockedByOther(targetToolId)) {
+        ui.showToast('Этой техникой сейчас управляет друг', 'warn');
+        return;
+      }
+      if (store.state.ownedTools.includes(targetToolId)) {
+        const curTool = getToolById(store.state.equippedToolId);
+        if (coopSession?.connected && curTool.isVehicle && curTool.id !== targetToolId) {
+          coopSession.requestVehicleLock(curTool.id, false, {
+            x: playerCtrl.position.x,
+            z: playerCtrl.position.z,
+            yaw: playerCtrl.yaw
+          });
+        }
+        if (curTool.isVehicle && curTool.id !== targetToolId) {
+          store.setParkedVehicleTransform(curTool.id, {
+            x: playerCtrl.position.x,
+            z: playerCtrl.position.z,
+            yaw: playerCtrl.yaw
+          });
+        }
+        const vPos = farmWorld.getParkedVehicleWorldPos(targetToolId);
+        if (vPos) {
+          playerCtrl.position.x = vPos.x;
+          playerCtrl.position.z = vPos.z;
+          playerCtrl.yaw = vPos.yaw;
+          playerCtrl.velX = 0;
+          playerCtrl.velZ = 0;
+        }
+        store.state.equippedToolId = targetToolId;
+        if (coopSession?.connected) {
+          coopSession.requestVehicleLock(targetToolId, true, {
+            x: playerCtrl.position.x,
+            z: playerCtrl.position.z,
+            yaw: playerCtrl.yaw
+          });
+        }
+        sound.play('bag_zip');
+        fpRig?.equip(targetToolId);
+        syncWorldProgressionVisuals();
+        persistFullSave();
+        ui.showToast(`Вы сели за руль: ${getToolById(targetToolId).name}`, 'gold');
+      }
+      return;
+    }
+
+    if (nearStation === 'bakery') {
+      const isCoopGuest = Boolean(coopSession?.connected && !coopSession.isHost);
+      const depositedWheat = store.depositWheatToBakery();
+      const depositedBales = store.depositBalesToBakery();
+      const curToolForBakery = getToolById(store.state.equippedToolId);
+      const unloadedTrailer = curToolForBakery.isVehicle
+        ? store.unloadTrailerToBakery(curToolForBakery.id)
+        : { bales: 0, wheatAdded: 0 };
+      const totalDeposited = depositedWheat + depositedBales.wheatAdded + unloadedTrailer.wheatAdded;
+
+      if (isCoopGuest) {
+        if (depositedWheat + depositedBales.wheatAdded > 0) {
+          coopSession.sendBakeryDeposit(depositedWheat + depositedBales.wheatAdded, depositedBales.bales, null);
+        }
+        if (unloadedTrailer.bales > 0) {
+          coopSession.sendBakeryDeposit(unloadedTrailer.wheatAdded, unloadedTrailer.bales, curToolForBakery.id);
+        }
+      }
+
+      const guestRequestedSell = Boolean(isCoopGuest && store.state.bakeryReadyLoaves > 0);
+      const sold = isCoopGuest ? { loaves: 0, coins: 0, priceEach: 0 } : store.sellReadyBread();
+      if (guestRequestedSell) {
+        coopSession.requestBakerySell();
+      }
+
+      _playerHandPos.set(playerCtrl.position.x, playerCtrl.position.y - 0.35, playerCtrl.position.z);
+
+      if (totalDeposited > 0) {
+        sound.play('craft_tap');
+        farmWorld.getBakeryHopperWorldPosition(_hopperPos);
+        particles.spawnArcTransfer('wheat', _playerHandPos, _hopperPos, Math.min(12, Math.max(4, Math.ceil(totalDeposited / 6))));
+      }
+
+      if (sold.coins > 0) {
+        sound.play('ui_sell');
+        sound.play('coin_pouch', { volume: 0.8 });
+        farmWorld.getBakeryCounterWorldPosition(_counterPos);
+        particles.spawnArcTransfer('coin', _counterPos, _playerHandPos, Math.min(12, Math.max(4, sold.loaves * 2)));
+        particles.spawnStarBurst(_counterPos.x, _counterPos.y, _counterPos.z, 16);
+        ui.spawnFloatingNumber(`+${sold.coins}`, true);
+        handleOrderCompletion(store.recordOrderProgress('sell_bread', sold.loaves));
+      }
+
+      if (totalDeposited > 0 && sold.coins > 0) {
+        ui.showToast(`Засыпано ${totalDeposited} · Продано ${sold.loaves} (+${sold.coins} монет)`, 'gold');
+      } else if (totalDeposited > 0) {
+        const allBalesDep = depositedBales.bales + unloadedTrailer.bales;
+        const bTxt = allBalesDep > 0 ? ` (${allBalesDep} тюк.)` : '';
+        ui.showToast(`Засыпано ${totalDeposited}${bTxt} в печь`, 'gold');
+      } else if (sold.coins > 0) {
+        ui.showToast(`Продано ${sold.loaves} хлеба по ${sold.priceEach}/шт (+${sold.coins} монет)`, 'gold');
+      } else if (!guestRequestedSell) {
+        sound.play('ui_failure');
+        ui.showToast(`Принеси пшеницу или тюки с поля (от ${WHEAT_PER_LOAF} ед.)`, 'warn');
+      }
+      runAchievementCheck();
+      persistFullSave();
+    } else if (nearStation === 'shop') {
+      ui.cb.onOpenShop();
+    }
+  }
+
+  applyLiveGraphicsSettings(settings, false);
+  ui.syncSettingsControls(settings);
+  ui.setReady({ backendLabel: rendererCtx.backendLabel, hasSave: hasExistingSave });
+  ui.setScreen('menu');
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    const dpr = Math.min(window.devicePixelRatio || 1, settings.maxDpr) * settings.renderScale;
+    rendererCtx.renderer.setPixelRatio(Math.max(0.5, dpr));
+    rendererCtx.renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  const handleAppExit = () => {
+    if (coopSession?.connected) coopSession.sendBye();
+    persistFullSave();
+  };
+  window.addEventListener('beforeunload', handleAppExit);
+  window.addEventListener('pagehide', handleAppExit);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') persistFullSave();
+  });
+
+  rendererCtx.setAnimationLoop((nowMs) => {
+    const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+    lastFrameMs = nowMs;
+
+    const instFps = 1 / rawDt;
+    fpsSmooth = fpsSmooth * 0.92 + instFps * 0.08;
+    // Не сбрасываем выбранный игроком масштаб разрешения автоматически
+
+    let dt = rawDt;
+    if (hitStopTimer > 0) {
+      hitStopTimer = Math.max(0, hitStopTimer - rawDt);
+      dt = rawDt * 0.18;
+    }
+
+    elapsed += dt;
+
+    // Хост (или одиночная игра) тикает общую пекарню и рынок; гость получает их в world_delta
+    if (!coopSession?.connected || coopSession.isHost) {
+      const marketStep = store.stepMarket(rawDt);
+      if (marketStep.changed && screenState === 'playing') {
+        const pct = Math.round((marketStep.market.multiplier - 1) * 100);
+        const sign = pct > 0 ? `+${pct}%` : pct < 0 ? `${pct}%` : 'обычная';
+        ui.showToast(`Рынок: ${marketStep.market.label} (${sign})`, pct > 0 ? 'gold' : '');
+      }
+
+      const bakeRes = store.stepBakery(rawDt);
+      if (bakeRes.loavesBaked > 0) {
+        farmWorld.triggerBakedLoafFlights(bakeRes.loavesBaked, store.state.bakeryReadyLoaves, particles);
+        if (screenState === 'playing' && playerCtrl) {
+          farmWorld.getBakeryCounterWorldPosition(_counterPos);
+          sound.playAt('oven_ready', _counterPos.x, _counterPos.z, playerCtrl.position.x, playerCtrl.position.z, { volume: 0.72, maxDist: 38, listenerYaw: playerCtrl.yaw });
+        }
+      }
+    }
+
+    if (screenState === 'playing') {
+      const urgRes = store.stepUrgentOrder(rawDt);
+      if (urgRes.spawned && urgRes.order) {
+        sound.play('ui_warning');
+        ui.showToast(`Срочный заказ ярмарки: ${urgRes.order.title} (+${urgRes.order.reward})`, 'gold');
+      } else if (urgRes.expired) {
+        sound.play('ui_failure');
+        ui.showToast('Срочный заказ истёк — серия сброшена', 'warn');
+      }
+    }
+
+    const activeRecCost = getRecipeById(store.state.activeRecipeId || 'country_loaf').wheatCost || WHEAT_PER_LOAF;
+    const isBaking = store.state.bakeryHopperWheat >= activeRecCost;
+    if (isBaking) {
+      steamTimer += rawDt;
+      if (steamTimer > 0.22) {
+        steamTimer = 0;
+        farmWorld.getChimneyWorldPosition(_chimneyPos);
+        particles.spawnSteamPuff(_chimneyPos.x, _chimneyPos.y, _chimneyPos.z);
+      }
+    }
+    if (store.state.bakeryReadyLoaves > 0) {
+      loafSteamTimer += rawDt;
+      if (loafSteamTimer > 0.65) {
+        loafSteamTimer = 0;
+        farmWorld.getBakeryLoafSteamPosition(_loafSteamPos);
+        particles.spawnSteamPuff(_loafSteamPos.x, _loafSteamPos.y, _loafSteamPos.z);
+      }
+    }
+
+    // Золотые частички вокруг золотой пшеницы, Золотого сектора и редких сундуков
+    goldenSparkleTimer += rawDt;
+    if (goldenSparkleTimer >= 0.11) {
+      goldenSparkleTimer = 0;
+      const nearbyGold = wheatField.sampleNearbyGoldenPositions(playerCtrl.position, 32, 2);
+      for (let i = 0; i < nearbyGold.length; i++) {
+        particles.spawnAmbientGoldenSparkle(nearbyGold[i].x, nearbyGold[i].z, 0.7, 1.0);
+      }
+      if (goldenSector.active) {
+        for (let k = 0; k < 2; k++) {
+          const ang = Math.random() * Math.PI * 2;
+          const rad = Math.sqrt(Math.random()) * goldenSector.radius;
+          particles.spawnAmbientGoldenSparkle(
+            goldenSector.x + Math.cos(ang) * rad,
+            goldenSector.z + Math.sin(ang) * rad,
+            1.2,
+            1.25
+          );
+        }
+      }
+      const activeChests = farmWorld.getActiveTreasurePositions();
+      for (let i = 0; i < activeChests.length; i++) {
+        const ch = activeChests[i];
+        const dx = ch.x - playerCtrl.position.x;
+        const dz = ch.z - playerCtrl.position.z;
+        if (dx * dx + dz * dz < 26 * 26 && Math.random() < 0.35) {
+          particles.spawnAmbientGoldenSparkle(ch.x, ch.z, 0.45, 0.9);
+        }
+      }
+    }
+
+    if (comboTimer > 0) {
+      comboTimer -= rawDt;
+      if (comboTimer <= 0) comboCount = 0;
+    }
+    const feverActive = comboCount >= 12;
+
+    updateGoldenSectorEvent(rawDt);
+
+    if (screenState === 'menu' || screenState === 'coop') {
+      const sway = Math.sin(elapsed * 0.16) * 0.24;
+      camera.position.set(
+        -8.5 + Math.sin(sway) * 5.2,
+        6.8 + Math.sin(elapsed * 0.35) * 0.55,
+        17.5 + Math.cos(sway) * 2.4
+      );
+      // Смещаем точку взгляда чуть влево от центра хаба, чтобы Пекарня, Магазин и Колодец
+      // красиво располагались справа от левой панели стартового меню
+      camera.lookAt(-3.6, 2.4, -3.5);
+      fpRig.updateCutArcIndicator(false);
+    } else {
+      const tool = getToolById(store.state.equippedToolId);
+      const artSpeedMult = 1 + getArtifactBonus(store.state.foundArtifacts, 'speed');
+      const lightStepMult = (tool.id === 'rusty_scythe' && swingCooldownTimer > 0) ? 1.06 : 1.0;
+      const speed = getMoveSpeed(store.state.upgrades, tool.id) * artSpeedMult * lightStepMult * (feverActive ? 1.25 : 1.0);
+      const moveState = playerCtrl.update(
+        dt,
+        speed,
+        fpRig.getEyeHeight(),
+        (pos) => farmWorld.resolvePlayerCollision(pos, tool.isVehicle ? 1.35 : 0.72),
+        { isVehicle: tool.isVehicle, extraRoll: lastRollKick, extraPitch: lastPitchKick }
+      );
+
+      updateSunShadowTransform(false);
+
+      lastMoveMoving = moveState.isMoving;
+      if (swingCooldownTimer > 0) swingCooldownTimer = Math.max(0, swingCooldownTimer - rawDt);
+      if (mowBufferTimer > 0) mowBufferTimer = Math.max(0, mowBufferTimer - rawDt);
+
+      if (screenState === 'playing') {
+        if (tool.mode === 'vehicle' && (moveState.isMoving || playerCtrl.isActionHeld)) {
+          tryMowNow();
+        } else if ((playerCtrl.isActionHeld || mowBufferTimer > 0) && swingCooldownTimer <= 0) {
+          tryMowNow(false);
+        }
+      }
+
+      const distFromHub = Math.hypot(playerCtrl.position.x, playerCtrl.position.z);
+
+      if (!tool.isVehicle && screenState === 'playing' && moveState.isMoving) {
+        const strideInterval = Math.max(0.28, 0.50 - moveState.speedRatio * 0.14);
+        footstepTimer += rawDt;
+        if (footstepTimer >= strideInterval) {
+          footstepTimer = 0;
+          const surface = distFromHub > HUB_CLEAR_RADIUS + 1.2 ? 'grass' : 'dirt';
+          sound.playFootstep(surface, moveState.speedRatio > 0.85 || feverActive);
+        }
+      } else {
+        footstepTimer = Math.min(footstepTimer, 0.18);
+      }
+
+      if (tool.isVehicle && screenState === 'playing') {
+        playerCtrl.getForwardXZ(_fwd);
+        if (moveState.isMoving) {
+          dustTimer += rawDt;
+          if (dustTimer > 0.085) {
+            dustTimer = 0;
+            const sideX = Math.cos(playerCtrl.yaw) * 0.75;
+            const sideZ = -Math.sin(playerCtrl.yaw) * 0.75;
+            particles.spawnDustPuff(playerCtrl.position.x - _fwd.x * 1.4 + sideX, playerCtrl.position.z - _fwd.z * 1.4 + sideZ);
+            particles.spawnDustPuff(playerCtrl.position.x - _fwd.x * 1.4 - sideX, playerCtrl.position.z - _fwd.z * 1.4 - sideZ);
+          }
+          // Следы-колеи на грунте поля
+          if (distFromHub > HUB_CLEAR_RADIUS - 1.2) {
+            trackTimer += rawDt;
+            if (trackTimer > 0.14) {
+              trackTimer = 0;
+              const isComb = tool.id === 'combine_harvester';
+              particles.spawnTireTrack(
+                playerCtrl.position.x - _fwd.x * 0.9,
+                playerCtrl.position.z - _fwd.z * 0.9,
+                playerCtrl.yaw,
+                isComb ? 1.25 : 0.78,
+                isComb ? 1.35 : 0.95
+              );
+            }
+          }
+        }
+        exhaustTimer += rawDt;
+        if (exhaustTimer > (moveState.isMoving ? 0.16 : 0.42)) {
+          exhaustTimer = 0;
+          particles.spawnExhaustPuff(
+            playerCtrl.position.x + _fwd.x * 0.8 + 0.35,
+            playerCtrl.position.y + 0.3,
+            playerCtrl.position.z + _fwd.z * 0.8
+          );
+        }
+      }
+
+      // Обновляем 3D-наполнение бункера пресса в кабине и 3D-стопку тюков в руках
+      if (tool.isVehicle) {
+        const bSize = tool.baleSize || WHEAT_PER_TRACTOR_BALE;
+        fpRig.setFillRatio((vehicleBaleAccum[tool.id] || 0) / Math.max(1, bSize));
+      } else {
+        fpRig.setFillRatio(store.state.wheatInBackpack / Math.max(1, store.getCapacity()));
+      }
+      fpRig.setCarriedBales(store.state.carriedBales || 0);
+
+      const rigRes = fpRig.update(dt, {
+        isMoving: moveState.isMoving,
+        speedRatio: moveState.speedRatio,
+        isActionHeld: playerCtrl.isActionHeld,
+        steerInput: moveState.steerInput
+      });
+      lastRollKick = rigRes.rollKick || 0;
+      lastPitchKick = rigRes.pitchKick || 0;
+
+      if (screenState !== 'playing') {
+        pendingSwingCut = null;
+      } else if (rigRes.swingHitFrame && pendingSwingCut) {
+        const pending = pendingSwingCut;
+        pendingSwingCut = null;
+        if (store.state.equippedToolId === pending.toolId) {
+          executeMowCut(getToolById(pending.toolId), pending.feverActive);
+        }
+      }
+
+      const reachBonus = getHarvestReachBonus(store.state.upgrades);
+      fpRig.updateCutArcIndicator(
+        screenState === 'playing' && distFromHub > HUB_CLEAR_RADIUS - 2.0,
+        playerCtrl.position,
+        playerCtrl.yaw,
+        tool.reach + reachBonus,
+        tool.arcWidth * 0.5 + reachBonus * 0.5,
+        feverActive
+      );
+
+      const fovKick = settings.cameraShake !== false ? ((rigRes.fovKick || 0) + (feverActive ? 3.5 : 0)) : 0;
+      const targetFov = settings.fov + fovKick;
+      if (Math.abs(targetFov - lastAppliedFov) > 0.05) {
+        camera.fov = targetFov;
+        lastAppliedFov = targetFov;
+        camera.updateProjectionMatrix();
+      }
+
+      const bPos = HUB_STATIONS.bakery.interactPos;
+      const sPos = HUB_STATIONS.shop.interactPos;
+      const aPos = HUB_STATIONS.achievements.interactPos;
+      const artPos = HUB_STATIONS.artifacts.interactPos;
+      const bakeryDist = Math.hypot(playerCtrl.position.x - bPos.x, playerCtrl.position.z - bPos.z);
+      const shopDist = Math.hypot(playerCtrl.position.x - sPos.x, playerCtrl.position.z - sPos.z);
+      const achDist = Math.hypot(playerCtrl.position.x - aPos.x, playerCtrl.position.z - aPos.z);
+      const artDist = Math.hypot(playerCtrl.position.x - artPos.x, playerCtrl.position.z - artPos.z);
+
+      let remoteDrivers = null;
+      if (coopSession?.connected && remotePlayers) {
+        for (const vid of ['mini_tractor', 'combine_harvester']) {
+          const ow = coopSession.getVehicleOwner(vid);
+          if (ow && ow !== coopSession.playerId) {
+            const av = remotePlayers.avatars.get(ow);
+            if (av) {
+              if (!remoteDrivers) remoteDrivers = {};
+              remoteDrivers[vid] = {
+                x: av.root.position.x,
+                z: av.root.position.z,
+                yaw: av.curYaw - Math.PI
+              };
+            }
+          }
+        }
+      }
+      farmWorld.updateBaleTrailers(dt, {
+        hasTrailer: store.getTrailerCapacity() > 0,
+        ownedTools: store.state.ownedTools,
+        equippedToolId: store.state.equippedToolId,
+        playerPos: playerCtrl.position,
+        playerYaw: playerCtrl.yaw,
+        remoteDrivers,
+        trailerBales: store.state.trailerBales
+      });
+      farmWorld.checkDandelionTriggers(dt, playerCtrl.position, particles);
+
+      nearStation = null;
+      nearTreasure = null;
+      nearBale = null;
+      nearTrailer = null;
+
+      if (bakeryDist <= HUB_STATIONS.bakery.interactRadius) {
+        nearStation = 'bakery';
+      } else if (shopDist <= HUB_STATIONS.shop.interactRadius) {
+        nearStation = 'shop';
+      } else if (achDist <= HUB_STATIONS.achievements.interactRadius) {
+        nearStation = 'achievements';
+      } else if (artDist <= HUB_STATIONS.artifacts.interactRadius) {
+        nearStation = 'artifacts';
+      }
+      if (!nearStation) {
+        const trPos = farmWorld.getParkedVehicleWorldPos('mini_tractor');
+        if (trPos) {
+          const td = Math.hypot(playerCtrl.position.x - trPos.x, playerCtrl.position.z - trPos.z);
+          if (td <= HUB_STATIONS.parkedTractor.interactRadius) nearStation = 'parked_tractor';
+        }
+      }
+      if (!nearStation) {
+        const cbPos = farmWorld.getParkedVehicleWorldPos('combine_harvester');
+        if (cbPos) {
+          const cd = Math.hypot(playerCtrl.position.x - cbPos.x, playerCtrl.position.z - cbPos.z);
+          if (cd <= HUB_STATIONS.parkedCombine.interactRadius) nearStation = 'parked_combine';
+        }
+      }
+      if (!nearStation && !tool.isVehicle && store.getTrailerCapacity() > 0) {
+        nearTrailer = farmWorld.findNearestParkedTrailer(playerCtrl.position, 4.8);
+        if (nearTrailer) nearStation = 'vehicle_trailer';
+      }
+      if (!nearStation) {
+        nearTreasure = farmWorld.findNearestTreasure(playerCtrl.position, 3.2);
+        if (nearTreasure) {
+          nearStation = 'field_treasure';
+        } else {
+          nearBale = farmWorld.findNearestBale(playerCtrl.position, 3.6);
+          if (nearBale) nearStation = 'field_bale';
+        }
+      }
+
+      let fieldBalesCount = 0;
+      let nearestBaleDist = null;
+      for (let i = 0; i < farmWorld.combineBales.length; i++) {
+        const b = farmWorld.combineBales[i];
+        if (!b.active) continue;
+        fieldBalesCount++;
+        const d = Math.hypot(b.x - playerCtrl.position.x, b.z - playerCtrl.position.z);
+        if (nearestBaleDist === null || d < nearestBaleDist) nearestBaleDist = d;
+      }
+
+      ui.updateHUD({
+        state: store.state,
+        market: store.market,
+        clearedPercent: wheatField.getClearedPercent(),
+        bakeryDist,
+        shopDist,
+        nearStation,
+        nearTreasure,
+        nearTrailer,
+        isDrivingVehicle: Boolean(tool.isVehicle),
+        isDrivingCombine: tool.id === 'combine_harvester',
+        cruiseActive: Boolean(playerCtrl.cruiseControl && tool.id === 'combine_harvester'),
+        fieldBalesCount,
+        nearestBaleDist,
+        comboCount,
+        feverActive,
+        goldenSector,
+        fps: fpsSmooth,
+        backendLabel: rendererCtx.backendLabel,
+        showFps: settings.showFps
+      });
+
+      achCheckTimer += rawDt;
+      if (achCheckTimer >= 2.0) {
+        achCheckTimer = 0;
+        runAchievementCheck();
+      }
+    }
+
+    const activeTool = getToolById(store.state.equippedToolId);
+    const pushR = activeTool.id === 'combine_harvester' ? 4.4 : activeTool.id === 'mini_tractor' ? 2.9 : 1.75;
+
+    wheatField.update(dt, playerCtrl.position, pushR);
+    if (settings.timeOfDay === 'auto') {
+      if (!coopSession?.connected || coopSession.isHost) {
+        prevGameHour = gameHour;
+        gameHour = (gameHour + rawDt / 60) % 24;
+        if (screenState === 'playing' && prevGameHour < 6.0 && gameHour >= 6.0) {
+          sound.play('sunrise_stinger');
+        }
+      }
+      dayCycleTick += rawDt;
+      if (dayCycleTick >= 0.08) {
+        dayCycleTick = 0;
+        const theme = farmWorld.applyDayCycleHour(gameHour, sunLight, hemiLight, scene.fog);
+        _sunDir.copy(theme.sunDir).normalize();
+        wheatField.setLightingTheme(_sunDir, theme.sunsetWarmth);
+        fpRig?.setHeadlightsLevel(theme.eveningLevel || 0);
+      }
+    }
+
+    if (screenState === 'playing') {
+      const rec = getRecipeById(store.state.activeRecipeId || 'country_loaf');
+      const bakeSec = getRecipeBakeTime(store.state.upgrades, rec.id, store.state.foundArtifacts);
+      const bPrice = getRecipeSellPrice(store.state.upgrades, rec.id, store.market?.multiplier || 1, store.state.foundArtifacts);
+      const mPct = Math.round(((store.market?.multiplier || 1) - 1) * 100);
+      const canBuySomething = Object.values(UPGRADES).some((u) => {
+        const l = store.state.upgrades[u.id] || 0;
+        return l < u.maxLevel && store.state.coins >= getUpgradeCost(u.id, l);
+      });
+      const yB = Math.round(getArtifactBonus(store.state.foundArtifacts, 'yield') * 100);
+      const bB = Math.round(getArtifactBonus(store.state.foundArtifacts, 'breadValue') * 100);
+      farmWorld.updateDiegeticSigns(rawDt, playerCtrl.position, camera, {
+        recipeShort: rec.shortName,
+        breadPrice: bPrice,
+        marketPct: mPct,
+        readyLoaves: store.state.bakeryReadyLoaves,
+        hopperWheat: Math.floor(store.state.bakeryHopperWheat),
+        isBaking,
+        bakeProgress: Math.min(1, store.state.bakeryBakeProgress / Math.max(0.2, bakeSec)),
+        coins: store.state.coins,
+        canBuySomething,
+        artifactsCount: (store.state.foundArtifacts || []).length,
+        artifactsBonusText: `+${yB}% урожай · +${bB}% выпечка`,
+        achCount: (store.state.unlockedAchievements || []).length,
+        clockText: formatGameClock(gameHour)
+      });
+    }
+
+    farmWorld.update(dt, elapsed, {
+      isBaking,
+      hopperFillRatio: Math.min(1, store.state.bakeryHopperWheat / 60),
+      readyLoaves: store.state.bakeryReadyLoaves
+    });
+    particles.update(dt, camera, elapsed, playerCtrl.position);
+    remotePlayers?.update(rawDt);
+    if (coopSession?.connected) {
+      const localPose = screenState === 'playing' ? {
+        x: playerCtrl.position.x,
+        y: playerCtrl.position.y,
+        z: playerCtrl.position.z,
+        yaw: playerCtrl.yaw,
+        toolId: store.state.equippedToolId,
+        carriedBales: store.state.carriedBales || 0,
+        outfitId: store.state.cosmetics?.farmerOutfit || 'classic',
+        isMoving: Math.hypot(playerCtrl.velX || 0, playerCtrl.velZ || 0) > 0.25
+      } : null;
+      coopSession.step(
+        rawDt,
+        localPose,
+        coopSession.isHost ? () => buildSharedWorldSnapshot(false) : null
+      );
+    }
+
+    autoSaveTimer += rawDt;
+    if (autoSaveTimer >= 15) {
+      autoSaveTimer = 0;
+      persistFullSave();
+    }
+
+    postFx.render();
+  });
+}
+
+boot().catch((err) => {
+  console.error('[GoldenHarvest3D] Fatal boot error:', err);
+  const badge = document.getElementById('menu-backend-badge');
+  if (badge) badge.textContent = `Ошибка запуска 3D: ${err.message}`;
+});

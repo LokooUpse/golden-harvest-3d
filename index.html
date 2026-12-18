@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#f5b82e" />
+  <meta name="description" content="Золотая Жатва 3D — мультяшная 3D-ферма: коси пшеницу, пеки хлеб, катайся на тракторе и комбайне в одиночку или с другом." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta property="og:title" content="Золотая Жатва 3D" />
+  <meta property="og:description" content="Мультяшная 3D-ферма с кооперативом: косы, трактор, комбайн с прицепом, пекарня и огромное поле пшеницы." />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="manifest" href="./manifest.json" />
+  <title>Золотая Жатва 3D — Мультяшная ферма</title>
+  <link rel="stylesheet" href="./css/style.css?v=2.3.0" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/webgpu": "./vendor/three/three.webgpu.js",
+        "three/tsl": "./vendor/three/three.tsl.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="game-container"></div>
+
+  <!-- Мультяшные линии скорости по краям экрана во время «Золотого вихря» -->
+  <div id="speedlines-overlay" class="hidden"></div>
+
+  <!-- Мобильная зона обзора -->
+  <div id="mobile-look-zone" class="hidden"></div>
+
+  <!-- Компактный игровой HUD v2.2.0 без наложений -->
+  <div id="hud" class="hidden">
+    <div class="hud-top-bar">
+      <div class="hud-row-primary">
+        <div class="hud-primary-left">
+          <div class="hud-pill coin-pill">
+            <span class="ico-slot sm" data-icon="coin"></span>
+            <span id="hud-coins">0</span>
+          </div>
+          <div class="hud-pill backpack-pill" id="hud-backpack-pill">
+            <span class="ico-slot sm" data-icon="wheat"></span>
+            <div class="bar-wrap">
+              <div class="bar-text" id="hud-wheat">0 / 30</div>
+              <div class="bar-track"><div class="bar-fill" id="hud-wheat-fill"></div></div>
+            </div>
+          </div>
+          <div class="hud-pill field-pill">
+            <span class="ico-slot sm" data-icon="field"></span>
+            <span id="hud-cleared">0.0%</span>
+            <button id="btn-replant" class="mini-btn season-ready hidden">Новый сезон!</button>
+          </div>
+          <div class="hud-pill bales-pill hidden" id="hud-bales-pill">
+            <span class="ico-slot sm" data-icon="wheat"></span>
+            <span id="hud-bales">0/2</span>
+          </div>
+        </div>
+
+        <div class="hud-primary-right">
+          <div class="compass-pill" id="hud-compass">
+            <span class="compass-item"><span class="ico-slot sm" data-icon="bread"></span><span id="badge-bakery">12м</span></span>
+            <span class="compass-sep">·</span>
+            <span class="compass-item"><span class="ico-slot sm" data-icon="shop"></span><span id="badge-shop">12м</span></span>
+          </div>
+          <button class="icon-btn" id="btn-hud-journal" title="Дневник фермера (J)" aria-label="Дневник">
+            <span class="ico-slot" data-icon="check"></span>
+          </button>
+          <button class="icon-btn" id="btn-hud-shop" title="Магазин и инструменты (B)" aria-label="Магазин">
+            <span class="ico-slot" data-icon="shop"></span>
+          </button>
+          <button class="icon-btn" id="btn-hud-pause" title="Меню и настройки (Esc)" aria-label="Настройки">
+            <span class="ico-slot" data-icon="gear"></span>
+          </button>
+        </div>
+      </div>
+
+      <div class="hud-row-secondary">
+        <div class="hud-sub-left">
+          <div id="goal-pill" class="goal-pill hidden"></div>
+          <div id="order-pill" class="order-pill hidden"></div>
+          <div id="urgent-order-pill" class="urgent-order-pill hidden"></div>
+        </div>
+        <div class="hud-sub-right">
+          <div class="market-pill" id="hud-market-pill">
+            <span class="ico-slot sm" data-icon="coin"></span>
+            <span id="hud-market-text">Хлеб: 5</span>
+          </div>
+          <div class="bakery-status-pill hidden" id="hud-bakery-status">
+            <span class="ico-slot sm" data-icon="bread"></span>
+            <span id="hud-bakery-text">Готово: 0</span>
+          </div>
+          <div class="coop-hud-pill hidden" id="hud-coop-pill">Кооп · 2</div>
+          <div class="combo-pill hidden" id="combo-pill">×3</div>
+          <div class="sector-pill hidden" id="sector-pill">Золотой ×2</div>
+          <div class="perf-chip hidden" id="hud-perf">-- FPS</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="crosshair"></div>
+    <div id="popups-layer"></div>
+    <div id="toast-container"></div>
+
+    <div id="interact-prompt" class="interact-prompt hidden"></div>
+
+    <div id="mobile-controls" class="hidden">
+      <div id="mobile-joystick-base" class="joystick-base">
+        <div id="mobile-joystick-knob" class="joystick-knob"></div>
+      </div>
+      <div class="mobile-actions">
+        <button id="mobile-cruise-btn" class="mobile-btn cruise-btn hidden">Круиз</button>
+        <button id="mobile-exit-btn" class="mobile-btn exit-btn hidden">Выйти</button>
+        <button id="mobile-interact-btn" class="mobile-btn interact-btn hidden"></button>
+        <button id="mobile-mow-btn" class="mobile-btn mow-btn">
+          <span class="ico-slot lg" data-icon="wheat"></span>
+          <span>КОСИТЬ</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Плавный возврат в игру на ПК при потере захвата курсора -->
+    <div id="resume-overlay" class="resume-overlay hidden">
+      <div class="resume-pill">
+        <div class="resume-title">Кликни по экрану, чтобы продолжить</div>
+        <div class="resume-actions">
+          <button id="btn-resume-from-overlay" class="cartoon-btn primary-btn small-btn">Продолжить</button>
+          <button id="btn-pause-from-overlay" class="cartoon-btn secondary-btn small-btn">Пауза (Esc)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Главное меню v2.0.0: левая витрина без затемнения живого хаба -->
+  <div id="main-menu" class="main-menu-showcase">
+    <div class="menu-left-panel">
+      <div class="menu-brand">
+        <div class="menu-badge" id="menu-backend-badge">Инициализация 3D...</div>
+        <h1 class="game-title showcase-title">ЗОЛОТАЯ<br/><span>ЖАТВА 3D</span></h1>
+        <p class="menu-subtitle showcase-subtitle">Гигантское пшеничное поле, уютная пекарня, тяжёлая техника с прицепом и кооператив с друзьями.</p>
+      </div>
+
+      <div class="menu-buttons showcase-buttons">
+        <button id="btn-play" class="cartoon-btn primary-btn hero-play-btn" disabled>Загрузка...</button>
+        <button id="btn-open-coop" class="cartoon-btn coop-btn">Совместная игра (Кооп)</button>
+        <div class="menu-row-split">
+          <button id="btn-open-settings" class="cartoon-btn secondary-btn">Настройки</button>
+          <button id="btn-new-game" class="cartoon-btn danger-btn hidden">Заново</button>
+        </div>
+      </div>
+
+      <div class="controls-hint showcase-hint">
+        <span><b>ПК:</b> WASD · Мышь · ЛКМ / Пробел — косить · E — действие · F — выйти · B — магазин · J — дневник · C — круиз</span>
+        <span><b>Телефон:</b> Джойстик · Обзор свайпом · Кнопка «Косить»</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Меню паузы -->
+  <div id="pause-menu" class="modal-backdrop hidden">
+    <div class="cartoon-card menu-card">
+      <h2 class="modal-title">Пауза</h2>
+      <div class="menu-buttons">
+        <button id="btn-resume" class="cartoon-btn primary-btn">Продолжить</button>
+        <button id="btn-pause-shop" class="cartoon-btn secondary-btn">Открыть магазин</button>
+        <button id="btn-pause-coop" class="cartoon-btn coop-btn">Совместная игра (Кооп)</button>
+        <button id="btn-pause-achievements" class="cartoon-btn">Дневник фермера</button>
+        <button id="btn-pause-settings" class="cartoon-btn secondary-btn">Настройки графики</button>
+        <button id="btn-pause-replant" class="cartoon-btn">Засеять поле заново</button>
+        <button id="btn-to-main-menu" class="cartoon-btn">В главное меню</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно Магазина -->
+  <div id="shop-modal" class="modal-backdrop hidden">
+    <div class="cartoon-card wide-card shop-card">
+      <div class="shop-sticky-top">
+        <div class="modal-header">
+          <div class="shop-title-group">
+            <h2 class="modal-title">Магазин фермера</h2>
+            <div class="shop-balance">
+              <span class="ico-slot sm" data-icon="coin"></span>
+              <b id="shop-coins">0</b>
+            </div>
+          </div>
+          <button class="icon-btn close-btn" id="btn-close-shop" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="tabs-bar">
+          <button class="tab-btn active" data-tab="tools">Инструменты</button>
+          <button class="tab-btn" data-tab="player">Навыки</button>
+          <button class="tab-btn" data-tab="bakery">Пекарня</button>
+          <button class="tab-btn" data-tab="recipes">Выпечка</button>
+          <button class="tab-btn" data-tab="style">Стиль</button>
+        </div>
+      </div>
+      <div id="shop-content" class="shop-grid"></div>
+    </div>
+  </div>
+
+  <!-- Модальное окно Дневника фермера -->
+  <div id="achievements-modal" class="modal-backdrop hidden">
+    <div class="cartoon-card wide-card shop-card journal-card">
+      <div class="shop-sticky-top">
+        <div class="modal-header">
+          <div class="shop-title-group">
+            <h2 class="modal-title">Дневник фермера</h2>
+            <div class="shop-balance">
+              <span id="ach-counter">0 / 8</span>
+            </div>
+          </div>
+          <button class="icon-btn close-btn" id="btn-close-achievements" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="tabs-bar journal-tabs">
+          <button class="jtab-btn active" data-jtab="summary">Сводка</button>
+          <button class="jtab-btn" data-jtab="artifacts">Артефакты</button>
+          <button class="jtab-btn" data-jtab="achievements">Достижения</button>
+        </div>
+      </div>
+      <div id="ach-content" class="ach-grid"></div>
+    </div>
+  </div>
+
+  <!-- Модальное окно Совместной игры (Supabase Realtime) -->
+  <div id="coop-modal" class="modal-backdrop hidden">
+    <div class="cartoon-card menu-card coop-card">
+      <div class="modal-header">
+        <h2 class="modal-title">Кооператив (Supabase)</h2>
+        <button class="icon-btn close-btn" id="btn-close-coop" aria-label="Закрыть">✕</button>
+      </div>
+
+      <div class="coop-status-banner" id="coop-status-text">Не подключено · Личный кошелёк и косы, общие поле, пекарня и техника</div>
+
+      <div class="coop-form">
+        <label class="setting-item">
+          <span>Твой ник в игре</span>
+          <input type="text" id="coop-player-name" maxlength="16" placeholder="Фермер" />
+        </label>
+
+        <details class="coop-sb-details" id="coop-sb-details">
+          <summary>Настройки Supabase Realtime (сохраняются автоматически)</summary>
+          <div class="coop-sb-fields">
+            <label class="setting-item">
+              <span>Supabase Project URL</span>
+              <input type="url" id="coop-sb-url" value="https://gqemvnnnmeursuuzlcac.supabase.co" placeholder="https://xxxxx.supabase.co" />
+            </label>
+            <label class="setting-item">
+              <span>Supabase Publishable / Anon Key</span>
+              <input type="password" id="coop-sb-key" value="sb_publishable_ewekLpUguBNw4Yw3oSF5eg_3H9L4ZWK" placeholder="sb_publishable_..." />
+            </label>
+          </div>
+        </details>
+
+        <div id="coop-lobby-controls" class="coop-lobby-controls">
+          <button id="btn-coop-host" class="cartoon-btn primary-btn">Создать комнату (я Хост)</button>
+          <div class="coop-join-row">
+            <input type="text" id="coop-room-input" maxlength="6" placeholder="КОД КОМНАТЫ" />
+            <button id="btn-coop-join" class="cartoon-btn secondary-btn small-btn">Войти</button>
+          </div>
+        </div>
+
+        <div id="coop-active-box" class="coop-active-box hidden">
+          <div class="coop-room-badge">
+            <span>Код комнаты: <b id="coop-room-display">----</b></span>
+            <button id="btn-coop-copy" class="mini-btn">Скопировать</button>
+          </div>
+          <div class="coop-peers-list" id="coop-peers-list">Ожидание друзей...</div>
+          <div class="menu-row-split">
+            <button id="btn-coop-play" class="cartoon-btn primary-btn small-btn">В игру</button>
+            <button id="btn-coop-leave" class="cartoon-btn danger-btn small-btn">Отключиться</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно Настроек -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="cartoon-card wide-card">
+      <div class="modal-header">
+        <h2 class="modal-title">Настройки графики и управления</h2>
+        <button class="icon-btn close-btn" id="btn-close-settings" aria-label="Закрыть">✕</button>
+      </div>
+
+      <div class="settings-body">
+        <div class="preset-row">
+          <span>Быстрый пресет:</span>
+          <div class="preset-buttons">
+            <button class="preset-btn" data-preset="low">Низкие</button>
+            <button class="preset-btn" data-preset="medium">Средние</button>
+            <button class="preset-btn" data-preset="high">Высокие</button>
+            <button class="preset-btn" data-preset="ultra">Ультра</button>
+          </div>
+        </div>
+
+        <div class="settings-grid">
+          <label class="setting-item">
+            <span>Время суток</span>
+            <select id="set-timeOfDay">
+              <option value="auto">Динамический цикл (1 мин = 1 ч)</option>
+              <option value="day">Ясный полдень</option>
+              <option value="sunset">Золотой закат (фонари)</option>
+              <option value="evening">Тёплый вечер (фонари и фары)</option>
+            </select>
+          </label>
+
+          <label class="setting-item">
+            <span>3D-рендерер (после перезапуска)</span>
+            <select id="set-renderer">
+              <option value="auto">Авто (WebGPU → WebGL2 TSL → Legacy)</option>
+              <option value="webgpu">WebGPU (TSL)</option>
+              <option value="webgl2">WebGL2 (Node/TSL)</option>
+              <option value="legacy">Legacy WebGL</option>
+            </select>
+          </label>
+
+          <label class="setting-item">
+            <span>Масштаб разрешения: <b id="val-renderScale">100%</b></span>
+            <input type="range" id="set-renderScale" min="0.5" max="1.25" step="0.05" />
+          </label>
+
+          <label class="setting-item">
+            <span>Плотность пшеничного поля (LOD)</span>
+            <select id="set-wheatDensity">
+              <option value="low">Низкая (~6 500 кустов)</option>
+              <option value="medium">Средняя (~11 000 кустов)</option>
+              <option value="high">Высокая (~16 500 кустов)</option>
+              <option value="ultra">Ультра (~23 000 кустов)</option>
+            </select>
+          </label>
+
+          <label class="setting-item">
+            <span>Шейдер ветра (TSL)</span>
+            <select id="set-windQuality">
+              <option value="full">Полный (волны + нормали + раздвигание)</option>
+              <option value="simple">Упрощённый</option>
+              <option value="off">Выключен</option>
+            </select>
+          </label>
+
+          <label class="setting-item">
+            <span>Частицы и эффекты</span>
+            <select id="set-particles">
+              <option value="high">Высокие (+ бабочки, птицы, пух)</option>
+              <option value="medium">Средние</option>
+              <option value="low">Низкие</option>
+              <option value="off">Выкл</option>
+            </select>
+          </label>
+
+          <label class="setting-item">
+            <span>Чёрная обводка (толщина: <b id="val-outlineThickness">1.0x</b>)</span>
+            <div class="inline-control">
+              <input type="checkbox" id="set-outlines" />
+              <input type="range" id="set-outlineThickness" min="0.5" max="1.8" step="0.1" />
+            </div>
+          </label>
+
+          <label class="setting-item toggle-item">
+            <span>Объём и параллакс текстур (PBR/POM)</span>
+            <input type="checkbox" id="set-parallaxPbr" />
+          </label>
+
+          <label class="setting-item toggle-item">
+            <span>Селективный Bloom (MRT свечение)</span>
+            <input type="checkbox" id="set-bloom" />
+          </label>
+
+          <label class="setting-item toggle-item">
+            <span>Плывущие тени облаков на поле</span>
+            <input type="checkbox" id="set-cloudShadows" />
+          </label>
+
+          <label class="setting-item toggle-item">
+            <span>Динамические тени (перезапуск)</span>
+            <input type="checkbox" id="set-shadows" />
+          </label>
+
+          <label class="setting-item toggle-item">
+            <span>3D-облака на небе</span>
+            <input type="checkbox" id="set-clouds" />
+          </label>
+
+          <label class="setting-item">
+            <span>Угол обзора (FOV): <b id="val-fov">68°</b></span>
+            <input type="range" id="set-fov" min="55" max="95" step="1" />
+          </label>
+
+          <label class="setting-item">
+            <span>Чувствительность камеры: <b id="val-sensitivity">1.0</b></span>
+            <input type="range" id="set-sensitivity" min="0.3" max="2.5" step="0.05" />
+          </label>
+
+          <label class="setting-item">
+            <span>Мобильное управление</span>
+            <select id="set-mobileControls">
+              <option value="auto">Авто (на сенсорных экранах)</option>
+              <option value="always">Всегда показывать</option>
+              <option value="off">Скрыть</option>
+            </select>
+          </label>
+
+          <label class="setting-item">
+            <span>Размер джойстика: <b id="val-joystickSize">100%</b></span>
+            <input type="range" id="set-joystickSize" min="0.75" max="1.35" step="0.05" />
+          </label>
+
+          <label class="setting-item">
+            <span>Прозрачность джойстика: <b id="val-joystickOpacity">85%</b></span>
+            <input type="range" id="set-joystickOpacity" min="0.35" max="1.0" step="0.05" />
+          </label>
+
+          <label class="setting-item toggle-item">
+            <span>Поменять руки (джойстик справа)</span>
+            <input type="checkbox" id="set-swapMobileHands" />
+          </label>
+
+          <label class="setting-item">
+            <span>Масштаб интерфейса: <b id="val-uiScale">100%</b></span>
+            <input type="range" id="set-uiScale" min="0.85" max="1.15" step="0.05" />
+          </label>
+
+          <label class="setting-item toggle-item">
+            <span>Тряска и покачивание камеры</span>
+            <input type="checkbox" id="set-cameraShake" />
+          </label>
+
+          <label class="setting-item">
+            <span>Громкость эффектов: <b id="val-sfxVolume">85%</b></span>
+            <input type="range" id="set-sfxVolume" min="0" max="1" step="0.05" />
+          </label>
+
+          <label class="setting-item">
+            <span>Громкость музыки: <b id="val-musicVolume">45%</b></span>
+            <input type="range" id="set-musicVolume" min="0" max="1" step="0.05" />
+          </label>
+
+          <label class="setting-item toggle-item">
+            <span>Отключить весь звук [M]</span>
+            <input type="checkbox" id="set-audioMuted" />
+          </label>
+
+          <label class="setting-item toggle-item">
+            <span>Вибрация на телефоне</span>
+            <input type="checkbox" id="set-haptics" />
+          </label>
+
+          <label class="setting-item toggle-item">
+            <span>Счётчик FPS и рендерера</span>
+            <input type="checkbox" id="set-showFps" />
+          </label>
+        </div>
+
+        <div class="settings-footer">
+          <button id="btn-export-save" class="cartoon-btn small-btn">Экспорт сохранения</button>
+          <button id="btn-import-save" class="cartoon-btn small-btn">Импорт сохранения</button>
+          <input type="file" id="import-save-file" accept=".json" class="hidden" />
+          <button id="btn-apply-reload" class="cartoon-btn primary-btn small-btn hidden">Применить и перезапустить</button>
+        </div>
+        <div class="settings-credits">Звуки: One Shelf Studio · Case Portman Audio · nebula audio</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="rotate-hint" class="rotate-hint hidden">
+    <span>Поверните экран горизонтально для лучшего обзора</span>
+    <button id="btn-dismiss-rotate" class="mini-btn">Ок</button>
+  </div>
+
+  <script type="module" src="./js/main.js?v=2.6.2"></script>
+</body>
+</html>

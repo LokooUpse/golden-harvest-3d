@@ -1,0 +1,18 @@
+{
+  "name": "Золотая Жатва 3D",
+  "short_name": "Золотая Жатва",
+  "description": "Мультяшная 3D-ферма: коси пшеницу, пеки хлеб, катайся на тракторе и комбайне в одиночку или с другом.",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#fff6df",
+  "theme_color": "#f5b82e",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

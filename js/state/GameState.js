@@ -1,0 +1,886 @@
+// Состояние игры v1.4.0: безопасные сохранения (localStorage + IndexedDB),
+// динамическая цена хлеба (рыночный спрос), тюки от комбайна, находки и доска достижений.
+
+import {
+  CURRENT_SCHEMA_VERSION,
+  TOOLS,
+  UPGRADES,
+  WHEAT_PER_LOAF,
+  MAX_CARRIED_BALES,
+  WHEAT_PER_BALE,
+  WHEAT_PER_TRACTOR_BALE,
+  SEASON_CLEAR_THRESHOLD,
+  MARKET_STATES,
+  ACHIEVEMENTS,
+  getToolById,
+  getUpgradeCost,
+  getBackpackCapacity,
+  getMaxCarriedBales,
+  getTrailerBaleCapacity,
+  getSeasonRewardCoins,
+  getDynamicBreadSellPrice,
+  getBakeTimePerCycle,
+  getOvenBatchLoaves,
+  BAKERY_RECIPES,
+  ARTIFACTS,
+  VEHICLE_PAINTS,
+  FARMER_OUTFITS,
+  HUB_DECOR_ITEMS,
+  getRecipeById,
+  getRecipeSellPrice,
+  getRecipeBakeTime,
+  getVehiclePaintById,
+  getFarmerOutfitById,
+  isToolUnlockedToBuy,
+  generateBakeryOrder,
+  generateUrgentOrder
+} from '../config/balance.js';
+
+export const SAVE_STORAGE_KEY = 'golden_harvest_3d_save_v1';
+export const SETTINGS_STORAGE_KEY = 'golden_harvest_3d_settings_v1';
+const IDB_NAME = 'golden_harvest_3d_db';
+const IDB_STORE = 'saves';
+
+export function createInitialGameState() {
+  const upgrades = {
+    backpack: 0,
+    baleCarry: 0,
+    baleTrailer: 0,
+    speed: 0,
+    yield: 0,
+    magnet: 0,
+    bakeSpeed: 0,
+    breadValue: 0,
+    ovenBatch: 0
+  };
+  return {
+    version: CURRENT_SCHEMA_VERSION,
+    coins: 0,
+    season: 1,
+    wheatInBackpack: 0,
+    carriedBales: 0,
+    carriedBaleValues: [],
+    parkedVehicles: {
+      mini_tractor: null,
+      combine_harvester: null
+    },
+    trailerBales: {
+      mini_tractor: [],
+      combine_harvester: []
+    },
+    bakeryHopperWheat: 0,
+    bakeryBakeProgress: 0,
+    bakeryReadyLoaves: 0,
+    activeRecipeId: 'country_loaf',
+    unlockedRecipes: ['country_loaf'],
+    ownedTools: ['rusty_scythe'],
+    equippedToolId: 'rusty_scythe',
+    upgrades,
+    unlockedAchievements: [],
+    foundArtifacts: [],
+    cosmetics: {
+      vehiclePaint: 'classic_red',
+      farmerOutfit: 'classic',
+      ownedPaints: ['classic_red'],
+      ownedOutfits: ['classic'],
+      ownedDecor: []
+    },
+    urgentOrder: null,
+    urgentOrderCooldown: 120,
+    orderStreak: 0,
+    stats: {
+      totalWheatHarvested: 0,
+      totalGoldenHarvested: 0,
+      totalLoavesBaked: 0,
+      totalLoavesSold: 0,
+      totalCoinsEarned: 0,
+      fieldsCleared: 0,
+      ordersCompleted: 0,
+      treasuresFound: 0,
+      balesDelivered: 0,
+      maxCombo: 0,
+      maxClearedPercent: 0
+    },
+    onboarding: {
+      harvestedFirstWheat: false,
+      deliveredToBakery: false,
+      soldFirstBread: false,
+      boughtFirstUpgrade: false
+    },
+    activeOrder: generateBakeryOrder(0, upgrades, 'rusty_scythe'),
+    fieldBitmask: null,
+    fieldCount: 0,
+    savedAt: Date.now()
+  };
+}
+
+export function migrateSaveData(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, reason: 'invalid', state: createInitialGameState() };
+  }
+  const v = Number(raw.version || 0);
+  if (v > CURRENT_SCHEMA_VERSION) {
+    return {
+      ok: false,
+      reason: 'newer_schema',
+      state: createInitialGameState(),
+      foundVersion: v
+    };
+  }
+
+  const base = createInitialGameState();
+  const validToolIds = new Set(TOOLS.map((t) => t.id));
+  const ownedTools = Array.isArray(raw.ownedTools)
+    ? Array.from(new Set(['rusty_scythe', ...raw.ownedTools.filter((id) => validToolIds.has(id))]))
+    : ['rusty_scythe'];
+  const equippedToolId = ownedTools.includes(raw.equippedToolId) ? raw.equippedToolId : ownedTools[0];
+
+  const upgrades = { ...base.upgrades };
+  if (raw.upgrades && typeof raw.upgrades === 'object') {
+    for (const key of Object.keys(UPGRADES)) {
+      const val = Math.floor(Number(raw.upgrades[key]) || 0);
+      upgrades[key] = Math.max(0, Math.min(UPGRADES[key].maxLevel, val));
+    }
+  }
+
+  const validAchIds = new Set(ACHIEVEMENTS.map((a) => a.id));
+  const unlockedAchievements = Array.isArray(raw.unlockedAchievements)
+    ? Array.from(new Set(raw.unlockedAchievements.filter((id) => validAchIds.has(id))))
+    : [];
+
+  const ordersCompleted = Math.max(0, Math.floor(Number(raw.stats?.ordersCompleted) || 0));
+  let activeOrder = null;
+  if (raw.activeOrder && typeof raw.activeOrder === 'object' && raw.activeOrder.target > 0) {
+    activeOrder = {
+      id: String(raw.activeOrder.id || `order_${ordersCompleted}`),
+      type: ['sell_bread', 'harvest_wheat', 'golden_wheat'].includes(raw.activeOrder.type)
+        ? raw.activeOrder.type
+        : 'harvest_wheat',
+      title: String(raw.activeOrder.title || 'Заказ пекаря'),
+      target: Math.max(1, Math.floor(Number(raw.activeOrder.target) || 10)),
+      progress: Math.max(0, Number(raw.activeOrder.progress) || 0),
+      reward: Math.max(10, Math.floor(Number(raw.activeOrder.reward) || 30))
+    };
+  } else {
+    activeOrder = generateBakeryOrder(ordersCompleted, upgrades, equippedToolId);
+  }
+
+  const maxCap = getBackpackCapacity(upgrades, equippedToolId);
+  const state = {
+    version: CURRENT_SCHEMA_VERSION,
+    coins: Math.max(0, Math.floor(Number(raw.coins) || 0)),
+    season: Math.max(1, Math.floor(Number(raw.season) || 1)),
+    wheatInBackpack: Math.max(0, Math.min(maxCap, Number(raw.wheatInBackpack) || 0)),
+    carriedBaleValues: Array.isArray(raw.carriedBaleValues)
+      ? raw.carriedBaleValues.slice(0, MAX_CARRIED_BALES).map((v) => Math.max(10, Math.round(Number(v) || WHEAT_PER_BALE)))
+      : Array.from({ length: Math.max(0, Math.min(MAX_CARRIED_BALES, Math.floor(Number(raw.carriedBales) || 0))) }, () => WHEAT_PER_BALE),
+    carriedBales: Array.isArray(raw.carriedBaleValues)
+      ? Math.min(MAX_CARRIED_BALES, raw.carriedBaleValues.length)
+      : Math.max(0, Math.min(MAX_CARRIED_BALES, Math.floor(Number(raw.carriedBales) || 0))),
+    parkedVehicles: {
+      mini_tractor: raw.parkedVehicles?.mini_tractor && Number.isFinite(raw.parkedVehicles.mini_tractor.x)
+        ? { x: Number(raw.parkedVehicles.mini_tractor.x), z: Number(raw.parkedVehicles.mini_tractor.z), yaw: Number(raw.parkedVehicles.mini_tractor.yaw) || 0 }
+        : null,
+      combine_harvester: raw.parkedVehicles?.combine_harvester && Number.isFinite(raw.parkedVehicles.combine_harvester.x)
+        ? { x: Number(raw.parkedVehicles.combine_harvester.x), z: Number(raw.parkedVehicles.combine_harvester.z), yaw: Number(raw.parkedVehicles.combine_harvester.yaw) || 0 }
+        : null
+    },
+    trailerBales: {
+      mini_tractor: Array.isArray(raw.trailerBales?.mini_tractor)
+        ? raw.trailerBales.mini_tractor.slice(0, 12).map((v) => Math.max(10, Math.round(Number(v) || WHEAT_PER_BALE)))
+        : [],
+      combine_harvester: Array.isArray(raw.trailerBales?.combine_harvester)
+        ? raw.trailerBales.combine_harvester.slice(0, 12).map((v) => Math.max(10, Math.round(Number(v) || WHEAT_PER_BALE)))
+        : []
+    },
+    bakeryHopperWheat: Math.max(0, Number(raw.bakeryHopperWheat) || 0),
+    bakeryBakeProgress: Math.max(0, Number(raw.bakeryBakeProgress) || 0),
+    bakeryReadyLoaves: Math.max(0, Math.floor(Number(raw.bakeryReadyLoaves) || 0)),
+    ownedTools,
+    equippedToolId,
+    upgrades,
+    unlockedAchievements,
+    stats: {
+      totalWheatHarvested: Math.max(0, Math.floor(Number(raw.stats?.totalWheatHarvested) || 0)),
+      totalGoldenHarvested: Math.max(0, Math.floor(Number(raw.stats?.totalGoldenHarvested) || 0)),
+      totalLoavesBaked: Math.max(0, Math.floor(Number(raw.stats?.totalLoavesBaked) || 0)),
+      totalLoavesSold: Math.max(0, Math.floor(Number(raw.stats?.totalLoavesSold ?? raw.stats?.totalLoavesBaked) || 0)),
+      totalCoinsEarned: Math.max(0, Math.floor(Number(raw.stats?.totalCoinsEarned) || 0)),
+      fieldsCleared: Math.max(0, Math.floor(Number(raw.stats?.fieldsCleared) || 0)),
+      ordersCompleted,
+      treasuresFound: Math.max(0, Math.floor(Number(raw.stats?.treasuresFound) || 0)),
+      balesDelivered: Math.max(0, Math.floor(Number(raw.stats?.balesDelivered) || 0)),
+      maxCombo: Math.max(0, Math.floor(Number(raw.stats?.maxCombo) || 0)),
+      maxClearedPercent: Math.max(0, Number(raw.stats?.maxClearedPercent) || 0)
+    },
+    onboarding: {
+      harvestedFirstWheat: Boolean(raw.onboarding?.harvestedFirstWheat),
+      deliveredToBakery: Boolean(raw.onboarding?.deliveredToBakery),
+      soldFirstBread: Boolean(raw.onboarding?.soldFirstBread),
+      boughtFirstUpgrade: Boolean(raw.onboarding?.boughtFirstUpgrade)
+    },
+    activeRecipeId: BAKERY_RECIPES.some((r) => r.id === raw.activeRecipeId) ? raw.activeRecipeId : 'country_loaf',
+    unlockedRecipes: Array.isArray(raw.unlockedRecipes)
+      ? Array.from(new Set(['country_loaf', ...raw.unlockedRecipes.filter((id) => BAKERY_RECIPES.some((r) => r.id === id))]))
+      : ['country_loaf'],
+    foundArtifacts: Array.isArray(raw.foundArtifacts)
+      ? Array.from(new Set(raw.foundArtifacts.filter((id) => ARTIFACTS.some((a) => a.id === id))))
+      : [],
+    cosmetics: {
+      vehiclePaint: VEHICLE_PAINTS.some((p) => p.id === raw.cosmetics?.vehiclePaint) ? raw.cosmetics.vehiclePaint : 'classic_red',
+      farmerOutfit: FARMER_OUTFITS.some((o) => o.id === raw.cosmetics?.farmerOutfit) ? raw.cosmetics.farmerOutfit : 'classic',
+      ownedPaints: Array.isArray(raw.cosmetics?.ownedPaints)
+        ? Array.from(new Set(['classic_red', ...raw.cosmetics.ownedPaints.filter((id) => VEHICLE_PAINTS.some((p) => p.id === id))]))
+        : ['classic_red'],
+      ownedOutfits: Array.isArray(raw.cosmetics?.ownedOutfits)
+        ? Array.from(new Set(['classic', ...raw.cosmetics.ownedOutfits.filter((id) => FARMER_OUTFITS.some((o) => o.id === id))]))
+        : ['classic'],
+      ownedDecor: Array.isArray(raw.cosmetics?.ownedDecor)
+        ? Array.from(new Set(raw.cosmetics.ownedDecor.filter((id) => HUB_DECOR_ITEMS.some((d) => d.id === id))))
+        : []
+    },
+    urgentOrder: raw.urgentOrder && typeof raw.urgentOrder === 'object' && raw.urgentOrder.timeLeft > 0 ? raw.urgentOrder : null,
+    urgentOrderCooldown: Math.max(0, Number(raw.urgentOrderCooldown) || 120),
+    orderStreak: Math.max(0, Math.floor(Number(raw.orderStreak) || 0)),
+    activeOrder,
+    fieldBitmask: typeof raw.fieldBitmask === 'string' && raw.fieldBitmask.length > 0 ? raw.fieldBitmask : null,
+    fieldCount: Math.max(0, Math.floor(Number(raw.fieldCount) || 0)),
+    savedAt: Number(raw.savedAt) || Date.now()
+  };
+
+  return { ok: true, state };
+}
+
+export class GameStateStore {
+  constructor(initialState = createInitialGameState()) {
+    this.state = initialState;
+    this._blockedOverwrite = false;
+
+    // Динамический рыночный спрос на хлеб
+    const normalState = MARKET_STATES.find((m) => m.id === 'normal') || MARKET_STATES[2];
+    this.market = {
+      ...normalState,
+      timeLeft: 45,
+      recentLoavesSold: 0
+    };
+  }
+
+  getCapacity() {
+    return getBackpackCapacity(this.state.upgrades, this.state.equippedToolId);
+  }
+
+  isBackpackFull() {
+    return this.state.wheatInBackpack >= this.getCapacity();
+  }
+
+  getCurrentBreadPrice() {
+    return getRecipeSellPrice(
+      this.state.upgrades,
+      this.state.activeRecipeId || 'country_loaf',
+      this.market.multiplier,
+      this.state.foundArtifacts
+    );
+  }
+
+  /**
+   * Плавно обновляет динамическую цену хлеба (смена рыночного спроса каждые ~45-55 сек).
+   */
+  stepMarket(dt) {
+    this.market.timeLeft -= dt;
+    if (this.market.timeLeft > 0) return { changed: false, market: this.market };
+
+    // Выбираем следующее состояние рынка с учётом того, сколько недавно продали
+    let pool = MARKET_STATES.filter((m) => m.id !== this.market.id);
+    if (this.market.recentLoavesSold >= 16) {
+      // Если игрок недавно завалил рынок хлебом — выше шанс просадки или нормализации
+      pool = MARKET_STATES.filter((m) => m.id === 'surplus' || m.id === 'normal');
+    } else if (this.market.id === 'surplus') {
+      // После переизбытка рынок восстанавливается к обычному или ярмарочному спросу
+      pool = MARKET_STATES.filter((m) => m.id === 'normal' || m.id === 'fair' || m.id === 'shortage');
+    }
+
+    const next = pool[Math.floor(Math.random() * pool.length)] || MARKET_STATES[2];
+    this.market.id = next.id;
+    this.market.label = next.label;
+    this.market.multiplier = next.multiplier;
+    this.market.trend = next.trend;
+    this.market.timeLeft = 45 + Math.random() * 15;
+    this.market.recentLoavesSold = Math.floor(this.market.recentLoavesSold * 0.35);
+    return { changed: true, market: this.market };
+  }
+
+  addWheat(amount) {
+    if (amount <= 0) return 0;
+    const cap = this.getCapacity();
+    const space = Math.max(0, cap - this.state.wheatInBackpack);
+    const added = Math.min(space, amount);
+    if (added > 0) {
+      this.state.wheatInBackpack += added;
+      this.state.stats.totalWheatHarvested += added;
+      this.state.onboarding.harvestedFirstWheat = true;
+    }
+    return added;
+  }
+
+  recordGoldenHarvest(count) {
+    if (count > 0) {
+      this.state.stats.totalGoldenHarvested = (this.state.stats.totalGoldenHarvested || 0) + count;
+    }
+  }
+
+  getMaxBales() {
+    return getMaxCarriedBales(this.state.upgrades);
+  }
+
+  getBestHandToolId() {
+    const owned = this.state.ownedTools || ['rusty_scythe'];
+    const handTools = TOOLS.filter((t) => !t.isVehicle && owned.includes(t.id));
+    if (handTools.length === 0) return 'rusty_scythe';
+    handTools.sort((a, b) => b.tier - a.tier);
+    return handTools[0].id;
+  }
+
+  setParkedVehicleTransform(toolId, posObj) {
+    if (!this.state.parkedVehicles) {
+      this.state.parkedVehicles = { mini_tractor: null, combine_harvester: null };
+    }
+    if (toolId === 'mini_tractor' || toolId === 'combine_harvester') {
+      this.state.parkedVehicles[toolId] = posObj
+        ? { x: Number(posObj.x), z: Number(posObj.z), yaw: Number(posObj.yaw) || 0 }
+        : null;
+    }
+  }
+
+  getParkedVehicleTransform(toolId) {
+    return this.state.parkedVehicles?.[toolId] || null;
+  }
+
+  recordVehicleWheatHarvested(amount) {
+    if (amount <= 0) return 0;
+    this.state.stats.totalWheatHarvested += amount;
+    this.state.onboarding.harvestedFirstWheat = true;
+    return amount;
+  }
+
+  pickupBale(wheatValue = WHEAT_PER_TRACTOR_BALE) {
+    if (!Array.isArray(this.state.carriedBaleValues)) {
+      this.state.carriedBaleValues = Array.from({ length: this.state.carriedBales || 0 }, () => WHEAT_PER_BALE);
+    }
+    const maxBales = this.getMaxBales();
+    if (this.state.carriedBaleValues.length >= maxBales) {
+      return { ok: false, reason: 'bales_full', maxBales };
+    }
+    const val = Math.max(10, Math.round(Number(wheatValue) || WHEAT_PER_TRACTOR_BALE));
+    this.state.carriedBaleValues.push(val);
+    this.state.carriedBales = this.state.carriedBaleValues.length;
+    return { ok: true, carriedBales: this.state.carriedBales, maxBales, wheatValue: val };
+  }
+
+  depositBalesToBakery() {
+    const vals = Array.isArray(this.state.carriedBaleValues) && this.state.carriedBaleValues.length > 0
+      ? this.state.carriedBaleValues
+      : Array.from({ length: this.state.carriedBales || 0 }, () => WHEAT_PER_BALE);
+    const count = vals.length;
+    if (count <= 0) return { bales: 0, wheatAdded: 0 };
+    const wheatAdded = vals.reduce((acc, v) => acc + v, 0);
+    this.state.carriedBaleValues = [];
+    this.state.carriedBales = 0;
+    this.state.bakeryHopperWheat += wheatAdded;
+    this.state.stats.balesDelivered = (this.state.stats.balesDelivered || 0) + count;
+    this.state.onboarding.deliveredToBakery = true;
+    return { bales: count, wheatAdded };
+  }
+
+  getTrailerCapacity() {
+    return getTrailerBaleCapacity(this.state.upgrades);
+  }
+
+  getTrailerBales(vehicleId) {
+    if (!this.state.trailerBales) {
+      this.state.trailerBales = { mini_tractor: [], combine_harvester: [] };
+    }
+    if (!Array.isArray(this.state.trailerBales[vehicleId])) {
+      this.state.trailerBales[vehicleId] = [];
+    }
+    return this.state.trailerBales[vehicleId];
+  }
+
+  loadCarriedBalesToTrailer(vehicleId) {
+    const cap = this.getTrailerCapacity();
+    if (cap <= 0 || !['mini_tractor', 'combine_harvester'].includes(vehicleId)) {
+      return { ok: false, reason: 'no_trailer', moved: 0, wheatMoved: 0, trailerCount: 0, trailerCap: cap };
+    }
+    const trailer = this.getTrailerBales(vehicleId);
+    const space = Math.max(0, cap - trailer.length);
+    const carried = Array.isArray(this.state.carriedBaleValues) ? this.state.carriedBaleValues : [];
+    if (carried.length <= 0) {
+      return { ok: false, reason: 'no_carried_bales', moved: 0, wheatMoved: 0, trailerCount: trailer.length, trailerCap: cap };
+    }
+    if (space <= 0) {
+      return { ok: false, reason: 'trailer_full', moved: 0, wheatMoved: 0, trailerCount: trailer.length, trailerCap: cap };
+    }
+    const toMove = carried.splice(0, space);
+    let wheatMoved = 0;
+    for (const v of toMove) {
+      trailer.push(v);
+      wheatMoved += v;
+    }
+    this.state.carriedBales = carried.length;
+    return { ok: true, moved: toMove.length, wheatMoved, trailerCount: trailer.length, trailerCap: cap };
+  }
+
+  unloadTrailerToBakery(vehicleId) {
+    if (!['mini_tractor', 'combine_harvester'].includes(vehicleId)) return { bales: 0, wheatAdded: 0 };
+    const trailer = this.getTrailerBales(vehicleId);
+    const count = trailer.length;
+    if (count <= 0) return { bales: 0, wheatAdded: 0 };
+    const wheatAdded = trailer.reduce((acc, v) => acc + v, 0);
+    this.state.trailerBales[vehicleId] = [];
+    this.state.bakeryHopperWheat += wheatAdded;
+    this.state.stats.balesDelivered = (this.state.stats.balesDelivered || 0) + count;
+    this.state.onboarding.deliveredToBakery = true;
+    return { bales: count, wheatAdded };
+  }
+
+  completeSeason(clearedPercent) {
+    if (clearedPercent < SEASON_CLEAR_THRESHOLD) {
+      return { ok: false, reason: 'not_cleared_enough' };
+    }
+    const curSeason = Math.max(1, this.state.season || 1);
+    const reward = getSeasonRewardCoins(curSeason);
+    this.state.coins += reward;
+    this.state.stats.totalCoinsEarned += reward;
+    this.state.stats.fieldsCleared = (this.state.stats.fieldsCleared || 0) + 1;
+    this.state.season = curSeason + 1;
+    this.state.fieldBitmask = null;
+    this.state.fieldCount = 0;
+    return { ok: true, reward, newSeason: this.state.season };
+  }
+
+  collectFieldTreasure(coins) {
+    const gain = Math.max(1, Math.floor(coins));
+    this.state.coins += gain;
+    this.state.stats.totalCoinsEarned += gain;
+    this.state.stats.treasuresFound = (this.state.stats.treasuresFound || 0) + 1;
+    return gain;
+  }
+
+  /**
+   * Проверяет и разблокирует новые достижения на доске в хабе.
+   */
+  checkAchievements(clearedPercent = 0, comboCount = 0) {
+    if (clearedPercent > (this.state.stats.maxClearedPercent || 0)) {
+      this.state.stats.maxClearedPercent = clearedPercent;
+    }
+    if (comboCount > (this.state.stats.maxCombo || 0)) {
+      this.state.stats.maxCombo = comboCount;
+    }
+
+    const newlyUnlocked = [];
+    for (const ach of ACHIEVEMENTS) {
+      if (this.state.unlockedAchievements.includes(ach.id)) continue;
+      if (ach.check(this.state)) {
+        this.state.unlockedAchievements.push(ach.id);
+        this.state.coins += ach.reward;
+        this.state.stats.totalCoinsEarned += ach.reward;
+        newlyUnlocked.push(ach);
+      }
+    }
+    return newlyUnlocked;
+  }
+
+  stepUrgentOrder(dt) {
+    const s = this.state;
+    if (s.urgentOrder) {
+      s.urgentOrder.timeLeft -= dt;
+      if (s.urgentOrder.timeLeft <= 0) {
+        const expiredTitle = s.urgentOrder.title;
+        s.urgentOrder = null;
+        s.orderStreak = 0;
+        s.urgentOrderCooldown = 180;
+        return { expired: true, expiredTitle };
+      }
+      return { active: true };
+    }
+    s.urgentOrderCooldown = Math.max(0, (s.urgentOrderCooldown || 0) - dt);
+    if (s.urgentOrderCooldown <= 0 && (s.stats?.totalWheatHarvested || 0) >= 80) {
+      s.urgentOrder = generateUrgentOrder(s.orderStreak || 0, s.upgrades, s.equippedToolId);
+      return { spawned: true, urgentOrder: s.urgentOrder };
+    }
+    return { active: false };
+  }
+
+  recordOrderProgress(type, amount) {
+    if (amount <= 0) return { completed: false };
+    let completed = false;
+    let totalReward = 0;
+    let completedTitle = '';
+    let urgentCompleted = false;
+    let urgentReward = 0;
+
+    const order = this.state.activeOrder;
+    if (order && order.type === type) {
+      order.progress = Math.min(order.target, order.progress + amount);
+      if (order.progress >= order.target) {
+        totalReward += order.reward;
+        this.state.coins += order.reward;
+        this.state.stats.totalCoinsEarned += order.reward;
+        this.state.stats.ordersCompleted += 1;
+        completedTitle = order.title;
+        this.state.activeOrder = generateBakeryOrder(
+          this.state.stats.ordersCompleted,
+          this.state.upgrades,
+          this.state.equippedToolId
+        );
+        completed = true;
+      }
+    }
+
+    const uo = this.state.urgentOrder;
+    if (uo && uo.type === type) {
+      uo.progress = Math.min(uo.target, uo.progress + amount);
+      if (uo.progress >= uo.target) {
+        totalReward += uo.reward;
+        urgentReward = uo.reward;
+        this.state.coins += uo.reward;
+        this.state.stats.totalCoinsEarned += uo.reward;
+        this.state.orderStreak = (this.state.orderStreak || 0) + 1;
+        this.state.stats.bestOrderStreak = Math.max(this.state.stats.bestOrderStreak || 0, this.state.orderStreak);
+        completedTitle = completedTitle || uo.title;
+        this.state.urgentOrder = null;
+        this.state.urgentOrderCooldown = 160;
+        completed = true;
+        urgentCompleted = true;
+      }
+    }
+
+    return completed
+      ? { completed: true, reward: totalReward, urgentReward, completedTitle, urgentCompleted, streak: this.state.orderStreak || 0 }
+      : { completed: false };
+  }
+
+  unlockRandomArtifact() {
+    const unowned = ARTIFACTS.filter((a) => !(this.state.foundArtifacts || []).includes(a.id));
+    if (unowned.length === 0) return { unlocked: false };
+    const chosen = unowned[Math.floor(Math.random() * unowned.length)];
+    this.state.foundArtifacts.push(chosen.id);
+    return { unlocked: true, artifact: chosen, count: this.state.foundArtifacts.length, total: ARTIFACTS.length };
+  }
+
+  buyOrSelectRecipe(recipeId) {
+    const recipe = getRecipeById(recipeId);
+    if (!recipe || recipe.id !== recipeId) return { ok: false, reason: 'unknown_recipe' };
+    if (this.state.unlockedRecipes.includes(recipeId)) {
+      this.state.activeRecipeId = recipeId;
+      return { ok: true, action: 'selected', recipe };
+    }
+    if (this.state.coins < recipe.unlockCost) return { ok: false, reason: 'insufficient_coins' };
+    this.state.coins -= recipe.unlockCost;
+    this.state.unlockedRecipes.push(recipeId);
+    this.state.activeRecipeId = recipeId;
+    return { ok: true, action: 'bought', recipe };
+  }
+
+  buyOrEquipVehiclePaint(paintId) {
+    const paint = getVehiclePaintById(paintId);
+    if (!paint || paint.id !== paintId) return { ok: false };
+    const c = this.state.cosmetics;
+    if (c.ownedPaints.includes(paintId)) {
+      c.vehiclePaint = paintId;
+      return { ok: true, action: 'equipped', paint };
+    }
+    if (this.state.coins < paint.price) return { ok: false, reason: 'insufficient_coins' };
+    this.state.coins -= paint.price;
+    c.ownedPaints.push(paintId);
+    c.vehiclePaint = paintId;
+    return { ok: true, action: 'bought', paint };
+  }
+
+  buyOrEquipFarmerOutfit(outfitId) {
+    const outfit = getFarmerOutfitById(outfitId);
+    if (!outfit || outfit.id !== outfitId) return { ok: false };
+    const c = this.state.cosmetics;
+    if (c.ownedOutfits.includes(outfitId)) {
+      c.farmerOutfit = outfitId;
+      return { ok: true, action: 'equipped', outfit };
+    }
+    if (this.state.coins < outfit.price) return { ok: false, reason: 'insufficient_coins' };
+    this.state.coins -= outfit.price;
+    c.ownedOutfits.push(outfitId);
+    c.farmerOutfit = outfitId;
+    return { ok: true, action: 'bought', outfit };
+  }
+
+  buyHubDecor(decorId) {
+    const item = HUB_DECOR_ITEMS.find((d) => d.id === decorId);
+    if (!item) return { ok: false };
+    const c = this.state.cosmetics;
+    if (c.ownedDecor.includes(decorId)) return { ok: false, reason: 'already_owned' };
+    if (this.state.coins < item.price) return { ok: false, reason: 'insufficient_coins' };
+    this.state.coins -= item.price;
+    c.ownedDecor.push(decorId);
+    return { ok: true, item };
+  }
+
+  setFieldSnapshot(bitmask, count) {
+    this.state.fieldBitmask = bitmask || null;
+    this.state.fieldCount = count || 0;
+  }
+
+  depositWheatToBakery() {
+    const amount = Math.floor(this.state.wheatInBackpack);
+    if (amount <= 0) return 0;
+    this.state.wheatInBackpack = Math.max(0, this.state.wheatInBackpack - amount);
+    this.state.bakeryHopperWheat += amount;
+    this.state.onboarding.deliveredToBakery = true;
+    return amount;
+  }
+
+  stepBakery(dt) {
+    const s = this.state;
+    const result = { loavesBaked: 0, coinsAutoSold: 0 };
+    const recipe = getRecipeById(s.activeRecipeId || 'country_loaf');
+    const wheatCost = recipe.wheatCost || WHEAT_PER_LOAF;
+    if (s.bakeryHopperWheat < wheatCost) {
+      s.bakeryBakeProgress = 0;
+      return result;
+    }
+
+    const cycleTime = getRecipeBakeTime(s.upgrades, recipe.id, s.foundArtifacts);
+    const maxBatch = getOvenBatchLoaves(s.upgrades);
+    s.bakeryBakeProgress += dt;
+
+    while (s.bakeryBakeProgress >= cycleTime && s.bakeryHopperWheat >= wheatCost) {
+      s.bakeryBakeProgress -= cycleTime;
+      const possibleLoaves = Math.floor(s.bakeryHopperWheat / wheatCost);
+      const baked = Math.min(maxBatch, possibleLoaves);
+      if (baked <= 0) break;
+
+      s.bakeryHopperWheat -= baked * wheatCost;
+      s.bakeryReadyLoaves += baked;
+      s.stats.totalLoavesBaked += baked;
+      result.loavesBaked += baked;
+    }
+
+    return result;
+  }
+
+  sellReadyBread() {
+    const s = this.state;
+    const loaves = s.bakeryReadyLoaves;
+    if (loaves <= 0) return { loaves: 0, coins: 0, priceEach: this.getCurrentBreadPrice() };
+    const priceEach = this.getCurrentBreadPrice();
+    const earned = loaves * priceEach;
+    s.bakeryReadyLoaves = 0;
+    s.coins += earned;
+    s.stats.totalCoinsEarned += earned;
+    s.onboarding.soldFirstBread = true;
+    s.stats.totalLoavesSold = (s.stats.totalLoavesSold || 0) + loaves;
+    this.market.recentLoavesSold += loaves;
+    return { loaves, coins: earned, priceEach };
+  }
+
+  buyUpgrade(upgradeId) {
+    const def = UPGRADES[upgradeId];
+    if (!def) return { ok: false, reason: 'unknown_upgrade' };
+    const currentLvl = this.state.upgrades[upgradeId] || 0;
+    if (currentLvl >= def.maxLevel) return { ok: false, reason: 'max_level' };
+    const cost = getUpgradeCost(upgradeId, currentLvl);
+    if (this.state.coins < cost) return { ok: false, reason: 'insufficient_coins', cost };
+
+    this.state.coins -= cost;
+    this.state.upgrades[upgradeId] = currentLvl + 1;
+    this.state.onboarding.boughtFirstUpgrade = true;
+    return { ok: true, newLevel: currentLvl + 1, cost };
+  }
+
+  buyOrEquipTool(toolId) {
+    const tool = getToolById(toolId);
+    if (!tool || tool.id !== toolId) return { ok: false, reason: 'unknown_tool' };
+
+    if (this.state.ownedTools.includes(toolId)) {
+      this.state.equippedToolId = toolId;
+      return { ok: true, action: 'equipped', tool };
+    }
+
+    if (!isToolUnlockedToBuy(toolId, this.state.ownedTools)) {
+      return { ok: false, reason: 'locked_previous_tier' };
+    }
+
+    if (this.state.coins < tool.price) {
+      return { ok: false, reason: 'insufficient_coins', cost: tool.price };
+    }
+
+    this.state.coins -= tool.price;
+    this.state.ownedTools.push(toolId);
+    this.state.equippedToolId = toolId;
+    this.state.onboarding.boughtFirstUpgrade = true;
+    return { ok: true, action: 'bought', tool, cost: tool.price };
+  }
+
+  reset() {
+    this.state = createInitialGameState();
+    this._blockedOverwrite = false;
+  }
+
+  exportJSON() {
+    this.state.savedAt = Date.now();
+    return JSON.stringify(this.state, null, 2);
+  }
+
+  importJSON(jsonStr) {
+    try {
+      const parsed = JSON.parse(jsonStr);
+      const res = migrateSaveData(parsed);
+      if (!res.ok) return res;
+      this.state = res.state;
+      this._blockedOverwrite = false;
+      return { ok: true, state: this.state };
+    } catch (e) {
+      return { ok: false, reason: 'parse_error', error: e.message };
+    }
+  }
+
+  captureSoloFarmBackup() {
+    const s = this.state;
+    return {
+      sharedVehicles: s.ownedTools.filter((id) => id === 'mini_tractor' || id === 'combine_harvester'),
+      parkedVehicles: JSON.parse(JSON.stringify(s.parkedVehicles || { mini_tractor: null, combine_harvester: null })),
+      baleTrailerLvl: s.upgrades.baleTrailer || 0,
+      trailerBales: JSON.parse(JSON.stringify(s.trailerBales || { mini_tractor: [], combine_harvester: [] })),
+      bakeryUpgrades: {
+        bakeSpeed: s.upgrades.bakeSpeed || 0,
+        breadValue: s.upgrades.breadValue || 0,
+        ovenBatch: s.upgrades.ovenBatch || 0
+      },
+      bakeryHopperWheat: s.bakeryHopperWheat || 0,
+      bakeryBakeProgress: s.bakeryBakeProgress || 0,
+      bakeryReadyLoaves: s.bakeryReadyLoaves || 0,
+      activeRecipeId: s.activeRecipeId || 'country_loaf',
+      unlockedRecipes: [...(s.unlockedRecipes || ['country_loaf'])],
+      vehiclePaint: s.cosmetics?.vehiclePaint || 'classic_red',
+      ownedPaints: [...(s.cosmetics?.ownedPaints || ['classic_red'])],
+      ownedDecor: [...(s.cosmetics?.ownedDecor || [])],
+      season: s.season || 1,
+      fieldBitmask: s.fieldBitmask || null,
+      fieldCount: s.fieldCount || 0
+    };
+  }
+
+  buildIsolatedSoloSave(soloBackup) {
+    const clone = JSON.parse(JSON.stringify(this.state));
+    if (!soloBackup) return clone;
+    const personalTools = clone.ownedTools.filter((id) => id !== 'mini_tractor' && id !== 'combine_harvester');
+    clone.ownedTools = Array.from(new Set([...personalTools, ...(soloBackup.sharedVehicles || [])]));
+    if (!clone.ownedTools.includes(clone.equippedToolId)) {
+      clone.equippedToolId = this.getBestHandToolId();
+    }
+    clone.parkedVehicles = JSON.parse(JSON.stringify(soloBackup.parkedVehicles || { mini_tractor: null, combine_harvester: null }));
+    clone.upgrades.baleTrailer = soloBackup.baleTrailerLvl || 0;
+    clone.trailerBales = JSON.parse(JSON.stringify(soloBackup.trailerBales || { mini_tractor: [], combine_harvester: [] }));
+    if (soloBackup.bakeryUpgrades) {
+      clone.upgrades.bakeSpeed = soloBackup.bakeryUpgrades.bakeSpeed || 0;
+      clone.upgrades.breadValue = soloBackup.bakeryUpgrades.breadValue || 0;
+      clone.upgrades.ovenBatch = soloBackup.bakeryUpgrades.ovenBatch || 0;
+    }
+    clone.bakeryHopperWheat = soloBackup.bakeryHopperWheat || 0;
+    clone.bakeryBakeProgress = soloBackup.bakeryBakeProgress || 0;
+    clone.bakeryReadyLoaves = soloBackup.bakeryReadyLoaves || 0;
+    clone.activeRecipeId = soloBackup.activeRecipeId || 'country_loaf';
+    clone.unlockedRecipes = [...(soloBackup.unlockedRecipes || ['country_loaf'])];
+    if (clone.cosmetics) {
+      clone.cosmetics.vehiclePaint = soloBackup.vehiclePaint || 'classic_red';
+      clone.cosmetics.ownedPaints = [...(soloBackup.ownedPaints || ['classic_red'])];
+      clone.cosmetics.ownedDecor = [...(soloBackup.ownedDecor || [])];
+    }
+    clone.season = soloBackup.season || 1;
+    clone.fieldBitmask = soloBackup.fieldBitmask || null;
+    clone.fieldCount = soloBackup.fieldCount || 0;
+    return clone;
+  }
+
+  restoreSoloFarmBackup(soloBackup) {
+    if (!soloBackup) return;
+    this.state = this.buildIsolatedSoloSave(soloBackup);
+  }
+
+  saveToBrowser(overrideState = null) {
+    if (this._blockedOverwrite || typeof window === 'undefined') return false;
+    const target = overrideState || this.state;
+    target.savedAt = Date.now();
+    const payload = JSON.stringify(target);
+    try {
+      window.localStorage?.setItem(SAVE_STORAGE_KEY, payload);
+    } catch (err) {
+      console.warn('[GameState] localStorage недоступен или переполнен, используем IndexedDB:', err);
+    }
+    mirrorToIndexedDB(SAVE_STORAGE_KEY, payload).catch(() => {});
+    return true;
+  }
+
+  async loadFromBrowser() {
+    if (typeof window === 'undefined') return { loaded: false };
+    let rawStr = null;
+    try {
+      rawStr = window.localStorage?.getItem(SAVE_STORAGE_KEY) || null;
+    } catch (_) {}
+
+    if (!rawStr) {
+      try {
+        rawStr = await readFromIndexedDB(SAVE_STORAGE_KEY);
+      } catch (_) {}
+    }
+
+    if (!rawStr) return { loaded: false };
+    try {
+      const parsed = JSON.parse(rawStr);
+      const res = migrateSaveData(parsed);
+      if (res.reason === 'newer_schema') {
+        this._blockedOverwrite = true;
+        return { loaded: false, reason: 'newer_schema', foundVersion: res.foundVersion };
+      }
+      if (res.ok) {
+        this.state = res.state;
+        return { loaded: true, state: this.state };
+      }
+    } catch (err) {
+      console.warn('[GameState] Повреждённое сохранение:', err);
+    }
+    return { loaded: false };
+  }
+}
+
+function openIDB() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') return reject(new Error('No IndexedDB'));
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) {
+        db.createObjectStore(IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function mirrorToIndexedDB(key, val) {
+  const db = await openIDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, 'readwrite');
+    tx.objectStore(IDB_STORE).put(val, key);
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function readFromIndexedDB(key) {
+  const db = await openIDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, 'readonly');
+    const req = tx.objectStore(IDB_STORE).get(key);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
+}

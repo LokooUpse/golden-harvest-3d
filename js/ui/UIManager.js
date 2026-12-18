@@ -1,0 +1,1200 @@
+// UIManager v1.4.0:
+// - Динамическая цена хлеба (рыночный спрос) на HUD и в Пекарне
+// - Индикатор переносимых тюков комбайна (до 3 шт.)
+// - Модальное окно «Доска достижений» с 8 наградами
+// - Контекстные подсказки для сундуков в пшенице, тюков, Доски достижений, Пекарни и Магазина
+
+import {
+  TOOLS,
+  UPGRADES,
+  ACHIEVEMENTS,
+  BAKERY_RECIPES,
+  ARTIFACTS,
+  VEHICLE_PAINTS,
+  FARMER_OUTFITS,
+  HUB_DECOR_ITEMS,
+  GOLDEN_WHEAT_MULTIPLIER,
+  WHEAT_PER_LOAF,
+  WHEAT_PER_BALE,
+  SEASON_CLEAR_THRESHOLD,
+  getUpgradeCost,
+  getBackpackCapacity,
+  getMaxCarriedBales,
+  getTrailerBaleCapacity,
+  getSeasonRewardCoins,
+  getBreadSellPrice,
+  getBreadTierInfo,
+  getBakeTimePerCycle,
+  getOvenBatchLoaves,
+  getToolById,
+  getRecipeById,
+  getRecipeSellPrice,
+  getRecipeBakeTime,
+  getArtifactBonus,
+  isToolUnlockedToBuy
+} from '../config/balance.js';
+import { applyPresetToSettings } from '../config/graphics.js';
+import { iconHtml } from './CartoonIcons.js';
+
+function iconSlot(name, size = 'sm') {
+  return `<span class="ico-slot ${size}">${iconHtml(name)}</span>`;
+}
+
+export class UIManager {
+  constructor(callbacks) {
+    this.cb = callbacks;
+    this.shopTab = 'tools';
+    this.journalTab = 'summary';
+    this._displayCoins = null;
+    this._lastJournalCtx = null;
+    this._cache = {};
+    this._resetArmedUntil = 0;
+    this._rotateDismissed = false;
+    this.isTouchUI = false;
+
+    this.el = {
+      hud: document.getElementById('hud'),
+      speedlines: document.getElementById('speedlines-overlay'),
+      coins: document.getElementById('hud-coins'),
+      wheat: document.getElementById('hud-wheat'),
+      wheatFill: document.getElementById('hud-wheat-fill'),
+      backpackPill: document.getElementById('hud-backpack-pill'),
+      balesPill: document.getElementById('hud-bales-pill'),
+      balesText: document.getElementById('hud-bales'),
+      cleared: document.getElementById('hud-cleared'),
+      btnReplant: document.getElementById('btn-replant'),
+      goalPill: document.getElementById('goal-pill'),
+      orderPill: document.getElementById('order-pill'),
+      urgentOrderPill: document.getElementById('urgent-order-pill'),
+      badgeBakery: document.getElementById('badge-bakery'),
+      badgeShop: document.getElementById('badge-shop'),
+      marketPill: document.getElementById('hud-market-pill'),
+      marketText: document.getElementById('hud-market-text'),
+      bakeryStatus: document.getElementById('hud-bakery-status'),
+      bakeryText: document.getElementById('hud-bakery-text'),
+      comboPill: document.getElementById('combo-pill'),
+      sectorPill: document.getElementById('sector-pill'),
+      perf: document.getElementById('hud-perf'),
+      interactPrompt: document.getElementById('interact-prompt'),
+      popupsLayer: document.getElementById('popups-layer'),
+      toastContainer: document.getElementById('toast-container'),
+      mobileControls: document.getElementById('mobile-controls'),
+      mobileLookZone: document.getElementById('mobile-look-zone'),
+      mobileInteractBtn: document.getElementById('mobile-interact-btn'),
+      mobileExitBtn: document.getElementById('mobile-exit-btn'),
+      mobileCruiseBtn: document.getElementById('mobile-cruise-btn'),
+      resumeOverlay: document.getElementById('resume-overlay'),
+      coinPill: document.querySelector('.coin-pill'),
+      mainMenu: document.getElementById('main-menu'),
+      menuBadge: document.getElementById('menu-backend-badge'),
+      btnPlay: document.getElementById('btn-play'),
+      btnNewGame: document.getElementById('btn-new-game'),
+      pauseMenu: document.getElementById('pause-menu'),
+      shopModal: document.getElementById('shop-modal'),
+      shopCoins: document.getElementById('shop-coins'),
+      shopContent: document.getElementById('shop-content'),
+      achievementsModal: document.getElementById('achievements-modal'),
+      achCounter: document.getElementById('ach-counter'),
+      achContent: document.getElementById('ach-content'),
+      settingsModal: document.getElementById('settings-modal'),
+      coopModal: document.getElementById('coop-modal'),
+      coopHudPill: document.getElementById('hud-coop-pill'),
+      coopStatusText: document.getElementById('coop-status-text'),
+      coopPlayerName: document.getElementById('coop-player-name'),
+      coopSbUrl: document.getElementById('coop-sb-url'),
+      coopSbKey: document.getElementById('coop-sb-key'),
+      coopSbDetails: document.getElementById('coop-sb-details'),
+      coopLobbyControls: document.getElementById('coop-lobby-controls'),
+      coopActiveBox: document.getElementById('coop-active-box'),
+      coopRoomInput: document.getElementById('coop-room-input'),
+      coopRoomDisplay: document.getElementById('coop-room-display'),
+      coopPeersList: document.getElementById('coop-peers-list'),
+      btnApplyReload: document.getElementById('btn-apply-reload'),
+      rotateHint: document.getElementById('rotate-hint')
+    };
+
+    this._activeToasts = new Map();
+    this._hydrateStaticIcons();
+    this._bindEvents();
+  }
+
+  _hydrateStaticIcons() {
+    document.querySelectorAll('.ico-slot[data-icon]').forEach((slot) => {
+      slot.innerHTML = iconHtml(slot.dataset.icon);
+    });
+  }
+
+  _bindEvents() {
+    this.el.btnPlay?.addEventListener('click', () => this.cb.onStartGame?.());
+    document.getElementById('btn-open-settings')?.addEventListener('click', () => this.cb.onOpenSettings?.('main'));
+    document.getElementById('btn-open-coop')?.addEventListener('click', () => this.cb.onOpenCoop?.('main'));
+    document.getElementById('btn-pause-coop')?.addEventListener('click', () => this.cb.onOpenCoop?.('pause'));
+    document.getElementById('btn-close-coop')?.addEventListener('click', () => this.cb.onCloseCoop?.());
+    document.getElementById('btn-coop-host')?.addEventListener('click', () => {
+      this.cb.onCoopHost?.({
+        playerName: this.el.coopPlayerName?.value || '',
+        url: this.el.coopSbUrl?.value || '',
+        anonKey: this.el.coopSbKey?.value || ''
+      });
+    });
+    document.getElementById('btn-coop-join')?.addEventListener('click', () => {
+      this.cb.onCoopJoin?.({
+        playerName: this.el.coopPlayerName?.value || '',
+        url: this.el.coopSbUrl?.value || '',
+        anonKey: this.el.coopSbKey?.value || '',
+        roomCode: this.el.coopRoomInput?.value || ''
+      });
+    });
+    document.getElementById('btn-coop-leave')?.addEventListener('click', () => this.cb.onCoopLeave?.());
+    document.getElementById('btn-coop-play')?.addEventListener('click', () => this.cb.onStartGame?.());
+    document.getElementById('btn-coop-copy')?.addEventListener('click', () => {
+      const code = this.el.coopRoomDisplay?.textContent || '';
+      if (code && navigator.clipboard) {
+        navigator.clipboard.writeText(code).catch(() => {});
+        this.showToast(`Код комнаты ${code} скопирован`, 'gold');
+      }
+    });
+    this.el.btnNewGame?.addEventListener('click', () => this._handleResetClick());
+
+    document.getElementById('btn-resume')?.addEventListener('click', () => this.cb.onResumeGame?.());
+    document.getElementById('btn-pause-shop')?.addEventListener('click', () => this.cb.onOpenShop?.());
+    document.getElementById('btn-pause-achievements')?.addEventListener('click', () => this.cb.onOpenAchievements?.());
+    document.getElementById('btn-pause-settings')?.addEventListener('click', () => this.cb.onOpenSettings?.('pause'));
+    document.getElementById('btn-pause-replant')?.addEventListener('click', () => this.cb.onManualReplantField?.());
+    document.getElementById('btn-to-main-menu')?.addEventListener('click', () => this.cb.onReturnMainMenu?.());
+
+    document.getElementById('btn-hud-journal')?.addEventListener('click', () => this.cb.onOpenAchievements?.('summary'));
+    document.getElementById('btn-hud-shop')?.addEventListener('click', () => this.cb.onOpenShop?.());
+    document.getElementById('btn-hud-pause')?.addEventListener('click', () => this.cb.onOpenPause?.());
+    this.el.btnReplant?.addEventListener('click', () => this.cb.onReplantField?.());
+
+    document.getElementById('btn-close-shop')?.addEventListener('click', () => this.cb.onCloseModals?.());
+    document.getElementById('btn-close-achievements')?.addEventListener('click', () => this.cb.onCloseModals?.());
+    document.getElementById('btn-close-settings')?.addEventListener('click', () => this.cb.onCloseSettings?.());
+
+    this.el.mobileInteractBtn?.addEventListener('click', () => this.cb.onInteract?.());
+    this.el.mobileExitBtn?.addEventListener('click', () => this.cb.onExitVehicle?.());
+    this.el.mobileCruiseBtn?.addEventListener('click', () => this.cb.onToggleCruise?.());
+
+    this.el.resumeOverlay?.addEventListener('click', (e) => {
+      if (e.target.closest('#btn-pause-from-overlay')) return;
+      this.cb.onResumeFromOverlay?.();
+    });
+    document.getElementById('btn-resume-from-overlay')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.cb.onResumeFromOverlay?.();
+    });
+    document.getElementById('btn-pause-from-overlay')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.cb.onOpenPause?.();
+    });
+
+    document.querySelectorAll('.jtab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.cb.onPlaySound?.('slot_tick');
+        this.setJournalTab(btn.dataset.jtab || 'summary');
+        if (this._lastJournalCtx) this.renderAchievements(this._lastJournalCtx.state, this._lastJournalCtx.meta);
+      });
+    });
+
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.cb.onPlaySound?.('slot_tick');
+        this.shopTab = btn.dataset.tab;
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        this.cb.onRefreshShop?.();
+      });
+    });
+
+    document.querySelectorAll('.preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.cb.onPlaySound?.('ui_btn');
+        const presetId = btn.dataset.preset;
+        const next = applyPresetToSettings(this.cb.getSettings(), presetId);
+        this.syncSettingsControls(next);
+        this.cb.onSettingsChanged?.(next, { presetChanged: true });
+      });
+    });
+
+    const bindSetting = (id, key, parseFn, requiresReload = false) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const evt = el.type === 'range' ? 'input' : 'change';
+      el.addEventListener(evt, () => {
+        const cur = { ...this.cb.getSettings() };
+        cur[key] = parseFn(el);
+        this._updateSettingValueLabels(cur);
+        if (requiresReload) this.el.btnApplyReload?.classList.remove('hidden');
+        this.cb.onSettingsChanged?.(cur, { key, requiresReload });
+      });
+    };
+
+    bindSetting('set-timeOfDay', 'timeOfDay', (e) => e.value);
+    bindSetting('set-renderer', 'rendererMode', (e) => e.value, true);
+    bindSetting('set-renderScale', 'renderScale', (e) => parseFloat(e.value));
+    bindSetting('set-wheatDensity', 'wheatDensity', (e) => e.value);
+    bindSetting('set-windQuality', 'windQuality', (e) => e.value);
+    bindSetting('set-particles', 'particles', (e) => e.value);
+    bindSetting('set-outlines', 'outlines', (e) => e.checked);
+    bindSetting('set-outlineThickness', 'outlineThickness', (e) => parseFloat(e.value));
+    bindSetting('set-parallaxPbr', 'parallaxPbr', (e) => e.checked);
+    bindSetting('set-bloom', 'bloom', (e) => e.checked);
+    bindSetting('set-cloudShadows', 'cloudShadows', (e) => e.checked);
+    bindSetting('set-shadows', 'shadows', (e) => e.checked, true);
+    bindSetting('set-clouds', 'clouds', (e) => e.checked);
+    bindSetting('set-fov', 'fov', (e) => parseInt(e.value, 10));
+    bindSetting('set-sensitivity', 'sensitivity', (e) => parseFloat(e.value));
+    bindSetting('set-mobileControls', 'mobileControlsMode', (e) => e.value);
+    bindSetting('set-joystickSize', 'joystickSize', (e) => parseFloat(e.value));
+    bindSetting('set-joystickOpacity', 'joystickOpacity', (e) => parseFloat(e.value));
+    bindSetting('set-swapMobileHands', 'swapMobileHands', (e) => e.checked);
+    bindSetting('set-uiScale', 'uiScale', (e) => parseFloat(e.value));
+    bindSetting('set-cameraShake', 'cameraShake', (e) => e.checked);
+    bindSetting('set-sfxVolume', 'sfxVolume', (e) => parseFloat(e.value));
+    bindSetting('set-musicVolume', 'musicVolume', (e) => parseFloat(e.value));
+    bindSetting('set-audioMuted', 'audioMuted', (e) => e.checked);
+    bindSetting('set-haptics', 'haptics', (e) => e.checked);
+    bindSetting('set-showFps', 'showFps', (e) => e.checked);
+
+    this.el.btnApplyReload?.addEventListener('click', () => window.location.reload());
+
+    document.getElementById('btn-export-save')?.addEventListener('click', () => this.cb.onExportSave?.());
+    const fileInput = document.getElementById('import-save-file');
+    document.getElementById('btn-import-save')?.addEventListener('click', () => fileInput?.click());
+    fileInput?.addEventListener('change', (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => this.cb.onImportSave?.(String(reader.result || ''));
+      reader.readAsText(f);
+      fileInput.value = '';
+    });
+
+    document.getElementById('btn-dismiss-rotate')?.addEventListener('click', () => {
+      this._rotateDismissed = true;
+      this.el.rotateHint?.classList.add('hidden');
+    });
+
+    window.addEventListener('resize', () => this.updateOrientationHint());
+  }
+
+  _handleResetClick() {
+    const now = Date.now();
+    if (now < this._resetArmedUntil) {
+      this._resetArmedUntil = 0;
+      this.el.btnNewGame.textContent = 'Начать заново';
+      this.cb.onResetSave?.();
+      return;
+    }
+    this._resetArmedUntil = now + 3500;
+    this.el.btnNewGame.textContent = 'Точно удалить? Нажми ещё раз';
+    setTimeout(() => {
+      if (Date.now() >= this._resetArmedUntil && this.el.btnNewGame) {
+        this.el.btnNewGame.textContent = 'Начать заново';
+      }
+    }, 3600);
+  }
+
+  setReady({ backendLabel, hasSave }) {
+    if (this.el.menuBadge) this.el.menuBadge.textContent = `Рендерер: ${backendLabel}`;
+    if (this.el.btnPlay) {
+      this.el.btnPlay.disabled = false;
+      this.el.btnPlay.textContent = hasSave ? 'Продолжить игру' : 'Играть';
+    }
+    if (this.el.btnNewGame) {
+      this.el.btnNewGame.classList.toggle('hidden', !hasSave);
+    }
+  }
+
+  setScreen(screen) {
+    this.el.mainMenu?.classList.toggle('hidden', screen !== 'menu');
+    this.el.pauseMenu?.classList.toggle('hidden', screen !== 'pause');
+    this.el.shopModal?.classList.toggle('hidden', screen !== 'shop');
+    this.el.achievementsModal?.classList.toggle('hidden', screen !== 'achievements');
+    this.el.settingsModal?.classList.toggle('hidden', screen !== 'settings');
+    this.el.coopModal?.classList.toggle('hidden', screen !== 'coop');
+    this.el.hud?.classList.toggle('hidden', screen === 'menu' || screen === 'coop');
+    if (screen !== 'playing') this.el.speedlines?.classList.add('hidden');
+    this.updateMobileVisibility(screen === 'playing');
+  }
+
+  setMobileMode(enabled) {
+    this.isTouchUI = !!enabled;
+    this.updateMobileVisibility(!this.el.hud?.classList.contains('hidden'));
+    this.updateOrientationHint();
+  }
+
+  syncCoopConfig(cfg) {
+    if (!cfg) return;
+    if (this.el.coopPlayerName) this.el.coopPlayerName.value = cfg.playerName || '';
+    if (this.el.coopSbUrl) this.el.coopSbUrl.value = cfg.url || '';
+    if (this.el.coopSbKey) this.el.coopSbKey.value = cfg.anonKey || '';
+    if (this.el.coopSbDetails && cfg.url && cfg.anonKey) {
+      this.el.coopSbDetails.open = false;
+    }
+  }
+
+  updateCoopUI({ connected = false, isHost = false, roomCode = '', statusText = '', peers = [] } = {}) {
+    if (this.el.coopStatusText && statusText) {
+      this.el.coopStatusText.textContent = statusText;
+    }
+    this.el.coopLobbyControls?.classList.toggle('hidden', connected);
+    this.el.coopActiveBox?.classList.toggle('hidden', !connected);
+    if (this.el.coopRoomDisplay) this.el.coopRoomDisplay.textContent = roomCode || '----';
+    if (this.el.coopPeersList) {
+      if (peers.length === 0) {
+        this.el.coopPeersList.textContent = isHost
+          ? 'Ты Хост · Отправь код другу для подключения'
+          : 'Подключено к Хосту · Синхронизация мира...';
+      } else {
+        const names = peers.map((p) => p.name || 'Друг').join(', ');
+        this.el.coopPeersList.textContent = `${isHost ? 'Хост' : 'Гость'} · Друзья рядом: ${names}`;
+      }
+    }
+    if (this.el.coopHudPill) {
+      this.el.coopHudPill.classList.toggle('hidden', !connected);
+      if (connected) {
+        this.el.coopHudPill.textContent = `Кооп ${roomCode} · ${1 + peers.length} игр.`;
+      }
+    }
+  }
+
+  setJournalTab(tab = 'summary') {
+    this.journalTab = tab;
+    document.querySelectorAll('.jtab-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.jtab === tab);
+    });
+  }
+
+  applyUiScale(scale = 1.0) {
+    if (!this.el.hud) return;
+    this.el.hud.style.setProperty('--ui-scale', String(scale || 1.0));
+  }
+
+  setResumeOverlayVisible(visible) {
+    this.el.resumeOverlay?.classList.toggle('hidden', !visible);
+  }
+
+  _pulseEl(el) {
+    if (!el) return;
+    el.classList.remove('hud-pop');
+    void el.offsetWidth;
+    el.classList.add('hud-pop');
+  }
+
+  applyMobileControlTuning(settings) {
+    if (!this.el.mobileControls || !settings) return;
+    this.el.mobileControls.style.setProperty('--joy-scale', String(settings.joystickSize || 1.0));
+    this.el.mobileControls.style.setProperty('--joy-opacity', String(settings.joystickOpacity ?? 0.85));
+    this.el.mobileControls.classList.toggle('swap-hands', Boolean(settings.swapMobileHands));
+  }
+
+  updateMobileVisibility(isPlaying) {
+    const show = this.isTouchUI && isPlaying;
+    this.el.mobileControls?.classList.toggle('hidden', !show);
+    this.el.mobileLookZone?.classList.toggle('hidden', !show);
+  }
+
+  updateOrientationHint() {
+    if (!this.el.rotateHint) return;
+    const isNarrowPortrait = this.isTouchUI && window.innerHeight > window.innerWidth && window.innerWidth < 600;
+    this.el.rotateHint.classList.toggle('hidden', !isNarrowPortrait || this._rotateDismissed);
+  }
+
+  syncSettingsControls(settings) {
+    const setVal = (id, v) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (el.type === 'checkbox') el.checked = Boolean(v);
+      else el.value = String(v);
+    };
+    setVal('set-timeOfDay', settings.timeOfDay);
+    setVal('set-renderer', settings.rendererMode);
+    setVal('set-renderScale', settings.renderScale);
+    setVal('set-wheatDensity', settings.wheatDensity);
+    setVal('set-windQuality', settings.windQuality);
+    setVal('set-particles', settings.particles);
+    setVal('set-outlines', settings.outlines);
+    setVal('set-outlineThickness', settings.outlineThickness);
+    setVal('set-parallaxPbr', settings.parallaxPbr);
+    setVal('set-bloom', settings.bloom);
+    setVal('set-cloudShadows', settings.cloudShadows);
+    setVal('set-shadows', settings.shadows);
+    setVal('set-clouds', settings.clouds);
+    setVal('set-fov', settings.fov);
+    setVal('set-sensitivity', settings.sensitivity);
+    setVal('set-mobileControls', settings.mobileControlsMode);
+    setVal('set-joystickSize', settings.joystickSize ?? 1.0);
+    setVal('set-joystickOpacity', settings.joystickOpacity ?? 0.85);
+    setVal('set-swapMobileHands', settings.swapMobileHands ?? false);
+    setVal('set-uiScale', settings.uiScale ?? 1.0);
+    setVal('set-cameraShake', settings.cameraShake !== false);
+    setVal('set-sfxVolume', settings.sfxVolume ?? 0.85);
+    setVal('set-musicVolume', settings.musicVolume ?? 0.45);
+    setVal('set-audioMuted', Boolean(settings.audioMuted));
+    setVal('set-haptics', settings.haptics !== false);
+    setVal('set-showFps', settings.showFps);
+
+    document.querySelectorAll('.preset-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.preset === settings.preset);
+    });
+    this._updateSettingValueLabels(settings);
+  }
+
+  _updateSettingValueLabels(settings) {
+    const setText = (id, txt) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = txt;
+    };
+    setText('val-renderScale', `${Math.round(settings.renderScale * 100)}%`);
+    setText('val-outlineThickness', `${settings.outlineThickness.toFixed(1)}x`);
+    setText('val-fov', `${settings.fov}°`);
+    setText('val-sensitivity', `${settings.sensitivity.toFixed(2)}`);
+    setText('val-joystickSize', `${Math.round((settings.joystickSize || 1.0) * 100)}%`);
+    setText('val-joystickOpacity', `${Math.round((settings.joystickOpacity ?? 0.85) * 100)}%`);
+    setText('val-uiScale', `${Math.round((settings.uiScale ?? 1.0) * 100)}%`);
+    setText('val-sfxVolume', `${Math.round((settings.sfxVolume ?? 0.85) * 100)}%`);
+    setText('val-musicVolume', `${Math.round((settings.musicVolume ?? 0.45) * 100)}%`);
+  }
+
+  updateHUD({
+    state,
+    market,
+    clearedPercent,
+    bakeryDist,
+    shopDist,
+    nearStation,
+    nearTreasure = null,
+    nearTrailer = null,
+    isDrivingVehicle = false,
+    isDrivingCombine = false,
+    cruiseActive = false,
+    fieldBalesCount = 0,
+    nearestBaleDist = null,
+    comboCount = 0,
+    feverActive = false,
+    goldenSector = null,
+    fps,
+    backendLabel,
+    showFps
+  }) {
+    const cap = getBackpackCapacity(state.upgrades, state.equippedToolId);
+    const wheatFloor = Math.floor(state.wheatInBackpack);
+    const full = wheatFloor >= cap;
+    const bales = state.carriedBales || 0;
+    const maxBales = getMaxCarriedBales(state.upgrades);
+    const carriedBaleWheat = Array.isArray(state.carriedBaleValues) && state.carriedBaleValues.length > 0
+      ? state.carriedBaleValues.reduce((acc, v) => acc + v, 0)
+      : bales * WHEAT_PER_BALE;
+
+    if (this._displayCoins === null) this._displayCoins = state.coins;
+    if (this._cache.coins !== state.coins) {
+      if (this._cache.coins !== undefined && state.coins !== this._cache.coins) {
+        this._pulseEl(this.el.coinPill);
+      }
+      this._cache.coins = state.coins;
+    }
+    if (Math.abs(this._displayCoins - state.coins) > 0.4) {
+      this._displayCoins += (state.coins - this._displayCoins) * 0.24;
+      if (Math.abs(this._displayCoins - state.coins) < 0.8) this._displayCoins = state.coins;
+    } else {
+      this._displayCoins = state.coins;
+    }
+    const shownCoins = Math.round(this._displayCoins);
+    if (this._cache.shownCoins !== shownCoins) {
+      this._cache.shownCoins = shownCoins;
+      this.el.coins.textContent = shownCoins.toLocaleString('ru-RU');
+    }
+
+    const wheatTxt = full ? `${wheatFloor}/${cap} ПОЛОН` : `${wheatFloor} / ${cap}`;
+    if (this._cache.wheatTxt !== wheatTxt) {
+      if (this._cache.wheatFloor !== undefined && wheatFloor > this._cache.wheatFloor) {
+        this._pulseEl(this.el.backpackPill);
+      }
+      this._cache.wheatFloor = wheatFloor;
+      this._cache.wheatTxt = wheatTxt;
+      this.el.wheat.textContent = wheatTxt;
+      this.el.wheatFill.style.width = `${Math.min(100, (wheatFloor / Math.max(1, cap)) * 100)}%`;
+      this.el.backpackPill.classList.toggle('full', full);
+    }
+
+    const compactHud = this.isTouchUI || window.innerWidth <= 860 || window.innerHeight <= 460;
+    const activeRecipe = getRecipeById(state.activeRecipeId || 'country_loaf');
+    const recipeWheatCost = activeRecipe.wheatCost || WHEAT_PER_LOAF;
+
+    const showBales = bales > 0 || fieldBalesCount > 0 || isDrivingVehicle;
+    const distTag = nearestBaleDist != null ? ` (${Math.round(nearestBaleDist)}м)` : '';
+    const balesStr = compactHud
+      ? (fieldBalesCount > 0 ? `${bales}/${maxBales} · П:${fieldBalesCount}` : `${bales}/${maxBales}`)
+      : (fieldBalesCount > 0 ? `Тюки: ${bales}/${maxBales} · Поле: ${fieldBalesCount}${distTag}` : `Тюки: ${bales}/${maxBales}`);
+    if (this._cache.balesStr !== balesStr || this._cache.hasBales !== showBales) {
+      this._cache.balesStr = balesStr;
+      this._cache.hasBales = showBales;
+      if (this.el.balesPill) this.el.balesPill.classList.toggle('hidden', !showBales);
+      if (this.el.balesText) this.el.balesText.textContent = balesStr;
+    }
+
+    const seasonNum = Math.max(1, state.season || 1);
+    const clearedTxt = seasonNum > 1
+      ? `${clearedPercent.toFixed(1)}% · С${seasonNum}`
+      : `${clearedPercent.toFixed(1)}%`;
+    const seasonReady = clearedPercent >= SEASON_CLEAR_THRESHOLD;
+    const clearedKey = `${clearedTxt}|${seasonReady}`;
+    if (this._cache.clearedKey !== clearedKey) {
+      this._cache.clearedKey = clearedKey;
+      this.el.cleared.textContent = clearedTxt;
+      if (this.el.btnReplant) {
+        this.el.btnReplant.classList.toggle('hidden', !seasonReady);
+        if (seasonReady) {
+          this.el.btnReplant.textContent = compactHud ? `Сезон +${getSeasonRewardCoins(seasonNum)}` : `Новый сезон (+${getSeasonRewardCoins(seasonNum)})`;
+        }
+      }
+    }
+
+    const bTxt = compactHud ? `${Math.round(bakeryDist)}м` : `Пекарня ${Math.round(bakeryDist)}м`;
+    if (this._cache.bTxt !== bTxt) {
+      this._cache.bTxt = bTxt;
+      this.el.badgeBakery.textContent = bTxt;
+    }
+
+    const sTxt = compactHud ? `${Math.round(shopDist)}м` : `Магазин ${Math.round(shopDist)}м`;
+    if (this._cache.sTxt !== sTxt) {
+      this._cache.sTxt = sTxt;
+      this.el.badgeShop.textContent = sTxt;
+    }
+
+    // Динамическая цена текущей выпечки с учётом бонуса артефактов
+    const curPrice = getRecipeSellPrice(state.upgrades, activeRecipe.id, market?.multiplier || 1, state.foundArtifacts);
+    const pct = Math.round(((market?.multiplier || 1) - 1) * 100);
+    const pctSuffix = pct > 0 ? ` +${pct}%` : pct < 0 ? ` ${pct}%` : '';
+    const marketStr = compactHud
+      ? `${activeRecipe.shortName}: ${curPrice}${pctSuffix}`
+      : `${activeRecipe.shortName}: ${curPrice}/шт · ${market?.label || 'Спрос'}${pctSuffix}`;
+    if (this._cache.marketStr !== marketStr) {
+      this._cache.marketStr = marketStr;
+      if (this.el.marketText) this.el.marketText.textContent = marketStr;
+      if (this.el.marketPill) {
+        this.el.marketPill.classList.toggle('up', pct > 0);
+        this.el.marketPill.classList.toggle('down', pct < 0);
+      }
+    }
+
+    // Статус пекарни показывается на плавающей 3D-табличке над пекарней — не дублируем в HUD
+    if (this._cache.bakeryStatusStr !== '') {
+      this._cache.bakeryStatusStr = '';
+      this.el.bakeryStatus?.classList.add('hidden');
+    }
+
+    let goalTxt = '';
+    if (!state.onboarding.harvestedFirstWheat) goalTxt = 'Цель: Выйди в поле и скоси пшеницу';
+    else if (!state.onboarding.deliveredToBakery) goalTxt = 'Цель: Отнеси пшеницу в Пекарню';
+    else if (!state.onboarding.soldFirstBread) goalTxt = 'Цель: Продай свежий хлеб в Пекарне';
+    else if (!state.onboarding.boughtFirstUpgrade) goalTxt = 'Цель: Купи улучшение в Магазине';
+
+    if (this._cache.goalTxt !== goalTxt) {
+      this._cache.goalTxt = goalTxt;
+      this.el.goalPill.textContent = goalTxt;
+      this.el.goalPill.classList.toggle('hidden', !goalTxt);
+    }
+
+    const order = state.activeOrder;
+    const orderTxt = (!goalTxt && order)
+      ? `Заказ ${Math.floor(order.progress)}/${order.target}: ${order.title} (+${order.reward})`
+      : '';
+    if (this._cache.orderTxt !== orderTxt) {
+      this._cache.orderTxt = orderTxt;
+      this.el.orderPill.textContent = orderTxt;
+      this.el.orderPill.classList.toggle('hidden', !orderTxt);
+    }
+
+    const urg = state.urgentOrder;
+    let urgentTxt = '';
+    if (!goalTxt && urg) {
+      const tSec = Math.max(0, Math.ceil(urg.timeLeft || 0));
+      const mm = Math.floor(tSec / 60);
+      const ss = String(tSec % 60).padStart(2, '0');
+      const streakPart = (state.orderStreak || 0) > 0 ? ` · Серия ${state.orderStreak}` : '';
+      urgentTxt = `Срочно ${mm}:${ss} · ${Math.floor(urg.progress)}/${urg.target} (${urg.title}, +${urg.reward}${streakPart})`;
+    }
+    if (this._cache.urgentTxt !== urgentTxt) {
+      this._cache.urgentTxt = urgentTxt;
+      if (this.el.urgentOrderPill) {
+        this.el.urgentOrderPill.textContent = urgentTxt;
+        this.el.urgentOrderPill.classList.toggle('hidden', !urgentTxt);
+      }
+    }
+
+    const comboKey = `${comboCount >= 3 ? comboCount : 0}|${feverActive}`;
+    if (this._cache.comboKey !== comboKey) {
+      this._cache.comboKey = comboKey;
+      const showCombo = comboCount >= 3;
+      this.el.comboPill?.classList.toggle('hidden', !showCombo);
+      this.el.comboPill?.classList.toggle('fever', feverActive);
+      if (showCombo && this.el.comboPill) {
+        this.el.comboPill.textContent = feverActive
+          ? `ВИХРЬ ×${comboCount}`
+          : `Серия ×${comboCount}`;
+      }
+      this.el.speedlines?.classList.toggle('hidden', !feverActive);
+    }
+
+    const sectorStr = goldenSector?.active
+      ? `Золотой ×${GOLDEN_WHEAT_MULTIPLIER} · ${Math.ceil(goldenSector.timeLeft)}с`
+      : '';
+    if (this._cache.sectorStr !== sectorStr) {
+      this._cache.sectorStr = sectorStr;
+      this.el.sectorPill?.classList.toggle('hidden', !sectorStr);
+      if (sectorStr && this.el.sectorPill) this.el.sectorPill.textContent = sectorStr;
+    }
+
+    // Контекстное действие
+    let desktopPrompt = '';
+    let mobileBtnHtml = '';
+    if (nearStation === 'bakery') {
+      const payout = state.bakeryReadyLoaves * curPrice;
+      const activeTrailerArr = isDrivingVehicle ? (state.trailerBales?.[state.equippedToolId] || []) : [];
+      const trailerWheat = activeTrailerArr.reduce((a, v) => a + v, 0);
+      const totalDeposit = wheatFloor + carriedBaleWheat + trailerWheat;
+      if (totalDeposit > 0 && state.bakeryReadyLoaves > 0) {
+        desktopPrompt = `[E] Сдать ${totalDeposit} и продать ${state.bakeryReadyLoaves} (+${payout})`;
+        mobileBtnHtml = `${iconSlot('bread')}<span>Сдать и +${payout}</span>`;
+      } else if (totalDeposit > 0) {
+        const totalBalesCount = bales + activeTrailerArr.length;
+        const balePart = totalBalesCount > 0 ? ` (${totalBalesCount} тюк.)` : '';
+        desktopPrompt = `[E] Засыпать ${totalDeposit}${balePart} в печь`;
+        mobileBtnHtml = `${iconSlot('wheat')}<span>Засыпать ${totalDeposit}</span>`;
+      } else if (state.bakeryReadyLoaves > 0) {
+        desktopPrompt = `[E] Продать ${state.bakeryReadyLoaves} (${activeRecipe.shortName}, +${payout} по ${curPrice}/шт)`;
+        mobileBtnHtml = `${iconSlot('coin')}<span>Продать +${payout}</span>`;
+      } else if (state.bakeryHopperWheat >= recipeWheatCost) {
+        desktopPrompt = `${activeRecipe.name} печётся в печи...`;
+      } else {
+        desktopPrompt = `Принеси пшеницу или тюки (от ${recipeWheatCost} ед. на «${activeRecipe.shortName}»)`;
+      }
+    } else if (nearStation === 'shop') {
+      desktopPrompt = '[E] Открыть магазин фермера';
+      mobileBtnHtml = `${iconSlot('shop')}<span>Магазин</span>`;
+    } else if (nearStation === 'achievements') {
+      desktopPrompt = '[E] Открыть Доску достижений и коллекцию';
+      mobileBtnHtml = `${iconSlot('check')}<span>Достижения</span>`;
+    } else if (nearStation === 'artifacts') {
+      const foundCnt = (state.foundArtifacts || []).length;
+      desktopPrompt = `[E] Витрина коллекционера (${foundCnt}/${ARTIFACTS.length} артефактов)`;
+      mobileBtnHtml = `${iconSlot('check')}<span>Коллекция</span>`;
+    } else if (nearStation === 'parked_tractor') {
+      desktopPrompt = '[E] Сесть в Мини-трактор';
+      mobileBtnHtml = `${iconSlot('mini_tractor')}<span>Сесть в трактор</span>`;
+    } else if (nearStation === 'parked_combine') {
+      desktopPrompt = '[E] Сесть в Комбайн';
+      mobileBtnHtml = `${iconSlot('combine_harvester')}<span>Сесть в комбайн</span>`;
+    } else if (nearStation === 'vehicle_trailer' && nearTrailer) {
+      const trCap = getTrailerBaleCapacity(state.upgrades);
+      const trCount = (state.trailerBales?.[nearTrailer.vehicleId] || []).length;
+      if (bales > 0 && trCount < trCap) {
+        desktopPrompt = `[E] Погрузить тюки в прицеп (${trCount}/${trCap})`;
+        mobileBtnHtml = `${iconSlot('wheat')}<span>В прицеп (${trCount}/${trCap})</span>`;
+      } else if (trCount >= trCap) {
+        desktopPrompt = `Прицеп полон (${trCount}/${trCap} тюк.) — садись в технику и вези в Пекарню`;
+      } else {
+        desktopPrompt = `Прицеп (${trCount}/${trCap} тюк.) — принеси тюки с поля`;
+      }
+    } else if (nearStation === 'field_treasure' && nearTreasure) {
+      desktopPrompt = '[E] Открыть редкий сундук в пшенице';
+      mobileBtnHtml = `${iconSlot('coin')}<span>Сундук</span>`;
+    } else if (nearStation === 'field_bale') {
+      if (isDrivingVehicle) {
+        desktopPrompt = '[F] Выйди из техники, чтобы подобрать тюк';
+      } else if (bales < maxBales) {
+        desktopPrompt = `[E] Подобрать тюк сена (${bales}/${maxBales})`;
+        mobileBtnHtml = `${iconSlot('wheat')}<span>Взять тюк</span>`;
+      } else {
+        desktopPrompt = `Руки заняты (${maxBales}/${maxBales} тюк.) — отнеси в Пекарню`;
+      }
+    } else if (isDrivingVehicle) {
+      desktopPrompt = isDrivingCombine
+        ? (cruiseActive ? '[C] Выключить круиз-контроль · [F] Выйти из комбайна' : '[C] Круиз-контроль · [F] Выйти из комбайна')
+        : '[F] Выйти из техники (останется на этом месте)';
+    }
+
+    const promptKey = `${this.isTouchUI}|${isDrivingVehicle}|${isDrivingCombine}|${cruiseActive}|${desktopPrompt}|${mobileBtnHtml}`;
+    if (this._cache.promptKey !== promptKey) {
+      this._cache.promptKey = promptKey;
+      const showDesktop = !this.isTouchUI && Boolean(desktopPrompt);
+      this.el.interactPrompt.textContent = desktopPrompt;
+      this.el.interactPrompt.classList.toggle('hidden', !showDesktop);
+
+      if (this.el.mobileInteractBtn) {
+        const showMob = this.isTouchUI && Boolean(mobileBtnHtml);
+        this.el.mobileInteractBtn.classList.toggle('hidden', !showMob);
+        if (showMob) this.el.mobileInteractBtn.innerHTML = mobileBtnHtml;
+      }
+      if (this.el.mobileExitBtn) {
+        this.el.mobileExitBtn.classList.toggle('hidden', !(this.isTouchUI && isDrivingVehicle));
+      }
+      if (this.el.mobileCruiseBtn) {
+        this.el.mobileCruiseBtn.classList.toggle('hidden', !(this.isTouchUI && isDrivingCombine));
+        this.el.mobileCruiseBtn.classList.toggle('active', Boolean(cruiseActive));
+        this.el.mobileCruiseBtn.textContent = cruiseActive ? 'Круиз ВКЛ' : 'Круиз';
+      }
+    }
+
+    if (showFps) {
+      this.el.perf.classList.remove('hidden');
+      const perfTxt = compactHud ? `${Math.round(fps)} FPS` : `${Math.round(fps)} FPS · ${backendLabel}`;
+      if (this._cache.perfTxt !== perfTxt) {
+        this._cache.perfTxt = perfTxt;
+        this.el.perf.textContent = perfTxt;
+      }
+    } else {
+      this.el.perf.classList.add('hidden');
+    }
+  }
+
+  _getAchievementProgress(achId, state, clearedPercent = 0) {
+    const s = state.stats || {};
+    switch (achId) {
+      case 'first_harvest': return { cur: Math.floor(s.totalWheatHarvested || 0), max: 50 };
+      case 'golden_eye': return { cur: Math.floor(s.goldenHarvested || 0), max: 15 };
+      case 'master_baker': return { cur: Math.floor(s.totalLoavesBaked || 0), max: 60 };
+      case 'treasure_hunter': return { cur: Math.floor(s.treasuresFound || 0), max: 3 };
+      case 'combo_master': return { cur: Math.floor(s.bestCombo || 0), max: 18 };
+      case 'field_ten': return { cur: Number(clearedPercent.toFixed(1)), max: 10 };
+      case 'tractor_driver': return { cur: state.ownedTools.includes('mini_tractor') ? 1 : 0, max: 1 };
+      case 'combine_tycoon': return { cur: state.ownedTools.includes('combine_harvester') ? 1 : 0, max: 1 };
+      default: return { cur: 0, max: 1 };
+    }
+  }
+
+  renderAchievements(state, meta = {}) {
+    if (!this.el.achContent) return;
+    this._lastJournalCtx = { state, meta };
+    const unlockedSet = new Set(state.unlockedAchievements || []);
+    const foundSet = new Set(state.foundArtifacts || []);
+    if (this.el.achCounter) {
+      this.el.achCounter.textContent = `Достиж. ${unlockedSet.size}/${ACHIEVEMENTS.length} · Артеф. ${foundSet.size}/${ARTIFACTS.length}`;
+    }
+    this.el.achContent.innerHTML = '';
+
+    const yPct = Math.round(getArtifactBonus(state.foundArtifacts, 'yield') * 100);
+    const sPct = Math.round(getArtifactBonus(state.foundArtifacts, 'speed') * 100);
+    const bPct = Math.round(getArtifactBonus(state.foundArtifacts, 'breadValue') * 100);
+    const kPct = Math.round(getArtifactBonus(state.foundArtifacts, 'bakeSpeed') * 100);
+
+    if (this.journalTab === 'summary') {
+      const st = state.stats || {};
+      const activeTool = getToolById(state.equippedToolId);
+      const activeRec = getRecipeById(state.activeRecipeId || 'country_loaf');
+      const clearedPct = Number(meta.clearedPercent || 0);
+      const clockText = meta.clockText || '12:00';
+
+      const grid = document.createElement('div');
+      grid.className = 'journal-summary-grid';
+      const tiles = [
+        { lbl: 'Всего скошено пшеницы', val: `${Math.floor(st.totalWheatHarvested || 0).toLocaleString('ru-RU')} ед.`, sub: `Золотых колосьев: ${st.totalGoldenHarvested || 0}`, hi: true },
+        { lbl: 'Продано выпечки', val: `${Math.floor(st.totalLoavesSold || 0).toLocaleString('ru-RU')} шт.`, sub: `Сейчас в печи: ${activeRec.name}` },
+        { lbl: 'Всего заработано', val: `${Math.floor(st.totalCoinsEarned || 0).toLocaleString('ru-RU')}`, sub: `Сейчас в кошельке: ${state.coins.toLocaleString('ru-RU')}`, hi: true },
+        { lbl: 'Выполнено заказов', val: `${st.ordersCompleted || 0}`, sub: `Лучшая серия срочных: ×${st.bestOrderStreak || 0}` },
+        { lbl: 'Сезон и поле', val: `Сезон ${Math.max(1, state.season || 1)}`, sub: `Скошено поля: ${clearedPct.toFixed(1)}%` },
+        { lbl: 'Время на ферме', val: clockText, sub: `Найдено сундуков: ${st.treasuresFound || 0}` },
+        { lbl: 'Инструмент в руках', val: activeTool.name, sub: activeTool.perkName ? `${activeTool.perkName}: ${activeTool.perkDesc}` : '' },
+        { lbl: 'Бонусы витрины', val: `${foundSet.size} / ${ARTIFACTS.length} артеф.`, sub: `+${yPct}% урожай · +${sPct}% бег · +${bPct}% цена · +${kPct}% печь` }
+      ];
+      tiles.forEach((t, idx) => {
+        const div = document.createElement('div');
+        div.className = `stat-tile${t.hi ? ' highlight' : ''}`;
+        div.style.animationDelay = `${idx * 35}ms`;
+        div.innerHTML = `
+          <div class="stat-lbl">${t.lbl}</div>
+          <div class="stat-val">${t.val}</div>
+          <div class="stat-sub">${t.sub}</div>
+        `;
+        grid.appendChild(div);
+      });
+      this.el.achContent.appendChild(grid);
+      return;
+    }
+
+    if (this.journalTab === 'artifacts') {
+      const artHead = document.createElement('div');
+      artHead.className = 'artifact-section-head';
+      artHead.innerHTML = `
+        <span>Витрина коллекционера: ${foundSet.size} / ${ARTIFACTS.length} редких находок с поля</span>
+        <span>Бонусы: +${yPct}% урожай · +${sPct}% бег · +${bPct}% выпечка · +${kPct}% печь</span>
+      `;
+      this.el.achContent.appendChild(artHead);
+
+      ARTIFACTS.forEach((art, idx) => {
+        const found = foundSet.has(art.id);
+        const card = document.createElement('div');
+        card.className = `artifact-card${found ? ' found' : ''}`;
+        card.style.animationDelay = `${idx * 30}ms`;
+        card.innerHTML = `
+          <div>
+            <div class="ach-head">
+              <span class="ach-title">${found ? art.name : 'Неизвестная находка'}</span>
+              <span class="ach-badge">${found ? `${iconSlot('check')}На витрине` : 'В пшенице'}</span>
+            </div>
+            <div class="ach-desc">${found ? 'Выставлено на почётной витрине в хабе фермы.' : 'Редко попадается при кошении спелых колосьев.'}</div>
+          </div>
+          <div class="artifact-bonus">${found ? art.bonusText : 'Пассивный бонус откроется после находки'}</div>
+        `;
+        this.el.achContent.appendChild(card);
+      });
+      return;
+    }
+
+    const clearedPct = Number(meta.clearedPercent || 0);
+    ACHIEVEMENTS.forEach((ach, idx) => {
+      const done = unlockedSet.has(ach.id);
+      const prog = this._getAchievementProgress(ach.id, state, clearedPct);
+      const ratio = done ? 1 : Math.max(0, Math.min(1, prog.cur / Math.max(1, prog.max)));
+      const card = document.createElement('div');
+      card.className = `ach-card${done ? ' unlocked' : ''}`;
+      card.style.animationDelay = `${idx * 30}ms`;
+      card.innerHTML = `
+        <div>
+          <div class="ach-head">
+            <span class="ach-title">${ach.title}</span>
+            <span class="ach-badge">${done ? `${iconSlot('check')}Выполнено` : 'В процессе'}</span>
+          </div>
+          <div class="ach-desc">${ach.description}</div>
+          <div class="ach-prog-wrap">
+            <div class="ach-prog-track"><div class="ach-prog-fill" style="width:${Math.round(ratio * 100)}%"></div></div>
+            <span class="ach-prog-txt">${done ? '100%' : `${prog.cur}/${prog.max}`}</span>
+          </div>
+        </div>
+        <div class="ach-reward">
+          ${iconSlot('coin')}
+          <span>Награда: +${ach.reward} монет</span>
+        </div>
+      `;
+      this.el.achContent.appendChild(card);
+    });
+  }
+
+  renderShop(state) {
+    if (this.el.shopCoins) this.el.shopCoins.textContent = state.coins.toLocaleString('ru-RU');
+    if (!this.el.shopContent) return;
+    this.el.shopContent.innerHTML = '';
+
+    if (this.shopTab === 'tools') {
+      for (const tool of TOOLS) {
+        const owned = state.ownedTools.includes(tool.id);
+        const equipped = state.equippedToolId === tool.id;
+        const unlocked = isToolUnlockedToBuy(tool.id, state.ownedTools);
+        const canAfford = state.coins >= tool.price;
+
+        const card = document.createElement('div');
+        card.className = `shop-item${equipped ? ' equipped' : ''}`;
+
+        const statsLine = tool.isVehicle
+          ? `Жатка ${tool.arcWidth.toFixed(1)}м · Тюки по ${tool.baleSize} ед. · Скорость ${Math.round(tool.speedMult * 100)}%`
+          : `Ширина ${tool.arcWidth.toFixed(1)}м · Урожай ×${tool.yieldBonus}${tool.capacityBonus > 0 ? ` · +${tool.capacityBonus} вмест.` : ''}`;
+        let btnHtml = `<span>Купить ·</span>${iconSlot('coin')}<span>${tool.price.toLocaleString('ru-RU')}</span>`;
+        let btnDisabled = !unlocked || !canAfford;
+        let btnClass = 'cartoon-btn small-btn primary-btn';
+
+        if (equipped) {
+          btnHtml = `${iconSlot('check')}<span>Выбрано</span>`;
+          btnDisabled = true;
+          btnClass = 'cartoon-btn small-btn';
+        } else if (owned) {
+          btnHtml = '<span>Взять в руки</span>';
+          btnDisabled = false;
+          btnClass = 'cartoon-btn small-btn secondary-btn';
+        } else if (!unlocked) {
+          btnHtml = `${iconSlot('lock')}<span>Нужен прошлый</span>`;
+          btnDisabled = true;
+        }
+
+        card.innerHTML = `
+          <div>
+            <div class="shop-item-head">
+              <div class="shop-item-title">${iconSlot(tool.id, '')}<span>${tool.name}</span></div>
+              <span class="shop-item-lvl">Тир ${tool.tier + 1}</span>
+            </div>
+            <div class="shop-item-desc">${tool.description}</div>
+            <div class="shop-item-meta">${statsLine}</div>
+            ${tool.perkName ? `<div class="tool-perk-badge"><b>Особенность — ${tool.perkName}:</b> ${tool.perkDesc}</div>` : ''}
+          </div>
+        `;
+
+        const btn = document.createElement('button');
+        btn.className = btnClass;
+        btn.disabled = btnDisabled;
+        btn.innerHTML = btnHtml;
+        btn.addEventListener('click', () => this.cb.onBuyOrEquipTool?.(tool.id));
+        card.appendChild(btn);
+        this.el.shopContent.appendChild(card);
+      }
+      return;
+    }
+
+    if (this.shopTab === 'recipes') {
+      const unlocked = new Set(state.unlockedRecipes || ['country_loaf']);
+      const activeId = state.activeRecipeId || 'country_loaf';
+      for (const rec of BAKERY_RECIPES) {
+        const isOwned = unlocked.has(rec.id);
+        const isActive = activeId === rec.id;
+        const canAfford = state.coins >= rec.unlockCost;
+        const priceNow = getRecipeSellPrice(state.upgrades, rec.id, 1.0, state.foundArtifacts);
+        const bakeSec = getRecipeBakeTime(state.upgrades, rec.id, state.foundArtifacts);
+
+        const card = document.createElement('div');
+        card.className = `shop-item${isActive ? ' equipped' : ''}`;
+        card.innerHTML = `
+          <div>
+            <div class="shop-item-head">
+              <div class="shop-item-title">${iconSlot('bread', '')}<span>${rec.name}</span></div>
+              <span class="shop-item-lvl">${rec.wheatCost} пшен.</span>
+            </div>
+            <div class="shop-item-desc">${rec.description}</div>
+            <div class="shop-item-meta">Цена: ~${priceNow} мон./шт · Выпечка: ${bakeSec.toFixed(1)}с</div>
+          </div>
+        `;
+        const btn = document.createElement('button');
+        if (isActive) {
+          btn.className = 'cartoon-btn small-btn';
+          btn.disabled = true;
+          btn.innerHTML = `${iconSlot('check')}<span>Печётся сейчас</span>`;
+        } else if (isOwned) {
+          btn.className = 'cartoon-btn small-btn secondary-btn';
+          btn.innerHTML = '<span>Выбрать рецепт</span>';
+        } else {
+          btn.className = 'cartoon-btn small-btn primary-btn';
+          btn.disabled = !canAfford;
+          btn.innerHTML = `<span>Открыть ·</span>${iconSlot('coin')}<span>${rec.unlockCost.toLocaleString('ru-RU')}</span>`;
+        }
+        btn.addEventListener('click', () => this.cb.onBuyOrSelectRecipe?.(rec.id));
+        card.appendChild(btn);
+        this.el.shopContent.appendChild(card);
+      }
+      return;
+    }
+
+    if (this.shopTab === 'style') {
+      const cos = state.cosmetics || {};
+      const ownedPaints = new Set(cos.ownedPaints || ['classic_red']);
+      const ownedOutfits = new Set(cos.ownedOutfits || ['classic']);
+      const ownedDecor = new Set(cos.ownedDecor || []);
+      const hexStr = (num) => `#${Number(num).toString(16).padStart(6, '0')}`;
+
+      const addSection = (title) => {
+        const h = document.createElement('div');
+        h.className = 'shop-section-title';
+        h.textContent = title;
+        this.el.shopContent.appendChild(h);
+      };
+
+      addSection('Покраска техники (трактор и комбайн)');
+      for (const paint of VEHICLE_PAINTS) {
+        const isOwned = ownedPaints.has(paint.id);
+        const isEq = (cos.vehiclePaint || 'classic_red') === paint.id;
+        const canAfford = state.coins >= paint.price;
+        const card = document.createElement('div');
+        card.className = `shop-item${isEq ? ' equipped' : ''}`;
+        card.innerHTML = `
+          <div>
+            <div class="shop-item-head">
+              <div class="shop-item-title">
+                <span>${paint.name}</span>
+                <span class="swatch-preview">
+                  <span class="swatch-dot" style="background:${hexStr(paint.tractorHex)}"></span>
+                  <span class="swatch-dot" style="background:${hexStr(paint.combineHex)}"></span>
+                  <span class="swatch-dot" style="background:${hexStr(paint.accentHex)}"></span>
+                </span>
+              </div>
+            </div>
+            <div class="shop-item-desc">Фирменная расцветка трактора и комбайна.</div>
+          </div>
+        `;
+        const btn = document.createElement('button');
+        if (isEq) {
+          btn.className = 'cartoon-btn small-btn';
+          btn.disabled = true;
+          btn.innerHTML = `${iconSlot('check')}<span>Выбрано</span>`;
+        } else if (isOwned) {
+          btn.className = 'cartoon-btn small-btn secondary-btn';
+          btn.innerHTML = '<span>Покрасить</span>';
+        } else {
+          btn.className = 'cartoon-btn small-btn primary-btn';
+          btn.disabled = !canAfford;
+          btn.innerHTML = `<span>Купить ·</span>${iconSlot('coin')}<span>${paint.price.toLocaleString('ru-RU')}</span>`;
+        }
+        btn.addEventListener('click', () => this.cb.onBuyOrEquipPaint?.(paint.id));
+        card.appendChild(btn);
+        this.el.shopContent.appendChild(card);
+      }
+
+      addSection('Образ фермера (рукава в 1-м лице и аватар в коопе)');
+      for (const outfit of FARMER_OUTFITS) {
+        const isOwned = ownedOutfits.has(outfit.id);
+        const isEq = (cos.farmerOutfit || 'classic') === outfit.id;
+        const canAfford = state.coins >= outfit.price;
+        const card = document.createElement('div');
+        card.className = `shop-item${isEq ? ' equipped' : ''}`;
+        card.innerHTML = `
+          <div>
+            <div class="shop-item-head">
+              <div class="shop-item-title">
+                <span>${outfit.name}</span>
+                <span class="swatch-preview">
+                  <span class="swatch-dot" style="background:${hexStr(outfit.shirtHex)}"></span>
+                  <span class="swatch-dot" style="background:${hexStr(outfit.overallHex)}"></span>
+                  <span class="swatch-dot" style="background:${hexStr(outfit.hatHex)}"></span>
+                </span>
+              </div>
+            </div>
+            <div class="shop-item-desc">Цвет рубашки, комбинезона и шляпы фермера.</div>
+          </div>
+        `;
+        const btn = document.createElement('button');
+        if (isEq) {
+          btn.className = 'cartoon-btn small-btn';
+          btn.disabled = true;
+          btn.innerHTML = `${iconSlot('check')}<span>Надето</span>`;
+        } else if (isOwned) {
+          btn.className = 'cartoon-btn small-btn secondary-btn';
+          btn.innerHTML = '<span>Надеть</span>';
+        } else {
+          btn.className = 'cartoon-btn small-btn primary-btn';
+          btn.disabled = !canAfford;
+          btn.innerHTML = `<span>Купить ·</span>${iconSlot('coin')}<span>${outfit.price.toLocaleString('ru-RU')}</span>`;
+        }
+        btn.addEventListener('click', () => this.cb.onBuyOrEquipOutfit?.(outfit.id));
+        card.appendChild(btn);
+        this.el.shopContent.appendChild(card);
+      }
+
+      addSection('Украшение хаба фермы (3D-декор)');
+      for (const decor of HUB_DECOR_ITEMS) {
+        const isOwned = ownedDecor.has(decor.id);
+        const canAfford = state.coins >= decor.price;
+        const card = document.createElement('div');
+        card.className = `shop-item${isOwned ? ' equipped' : ''}`;
+        card.innerHTML = `
+          <div>
+            <div class="shop-item-head">
+              <div class="shop-item-title">${decor.name}</div>
+            </div>
+            <div class="shop-item-desc">${decor.description}</div>
+          </div>
+        `;
+        const btn = document.createElement('button');
+        if (isOwned) {
+          btn.className = 'cartoon-btn small-btn';
+          btn.disabled = true;
+          btn.innerHTML = `${iconSlot('check')}<span>Установлено</span>`;
+        } else {
+          btn.className = 'cartoon-btn small-btn primary-btn';
+          btn.disabled = !canAfford;
+          btn.innerHTML = `<span>Купить ·</span>${iconSlot('coin')}<span>${decor.price.toLocaleString('ru-RU')}</span>`;
+        }
+        btn.addEventListener('click', () => this.cb.onBuyHubDecor?.(decor.id));
+        card.appendChild(btn);
+        this.el.shopContent.appendChild(card);
+      }
+      return;
+    }
+
+    const category = this.shopTab === 'player' ? 'player' : 'bakery';
+    for (const def of Object.values(UPGRADES)) {
+      if (def.category !== category) continue;
+      const lvl = state.upgrades[def.id] || 0;
+      const isMax = lvl >= def.maxLevel;
+      const cost = getUpgradeCost(def.id, lvl);
+      const canAfford = !isMax && state.coins >= cost;
+
+      let meta = '';
+      if (def.id === 'backpack') meta = `Вместимость: ${getBackpackCapacity(state.upgrades, state.equippedToolId)} ед.`;
+      else if (def.id === 'baleCarry') meta = `Макс. тюков в руках: ${getMaxCarriedBales(state.upgrades)} шт.`;
+      else if (def.id === 'baleTrailer') meta = lvl > 0 ? `Вместимость прицепа: ${getTrailerBaleCapacity(state.upgrades)} тюк.` : 'Не куплен (вмещает до 8 / 12 тюков)';
+      else if (def.id === 'speed') meta = `Бонус скорости: +${(lvl * 7.5).toFixed(1)}%`;
+      else if (def.id === 'yield') meta = `Бонус урожая: +${lvl * 20}%`;
+      else if (def.id === 'magnet') meta = `Доп. радиус: +${(lvl * 0.32).toFixed(2)}м`;
+      else if (def.id === 'bakeSpeed') meta = `Цикл выпечки: ${getBakeTimePerCycle(state.upgrades).toFixed(2)} сек`;
+      else if (def.id === 'breadValue') {
+        const tier = getBreadTierInfo(state.upgrades);
+        meta = `${tier.name}: база ${getBreadSellPrice(state.upgrades)} монет/шт`;
+      } else if (def.id === 'ovenBatch') meta = `За цикл: ${getOvenBatchLoaves(state.upgrades)} шт.`;
+
+      const card = document.createElement('div');
+      card.className = 'shop-item';
+      card.innerHTML = `
+        <div>
+          <div class="shop-item-head">
+            <div class="shop-item-title">${def.name}</div>
+            <span class="shop-item-lvl">Ур. ${lvl}/${def.maxLevel}</span>
+          </div>
+          <div class="shop-item-desc">${def.description}</div>
+          <div class="shop-item-meta">${meta}</div>
+        </div>
+      `;
+
+      const btn = document.createElement('button');
+      btn.className = 'cartoon-btn small-btn primary-btn';
+      btn.disabled = isMax || !canAfford;
+      btn.innerHTML = isMax
+        ? '<span>МАКС. УРОВЕНЬ</span>'
+        : `<span>Улучшить ·</span>${iconSlot('coin')}<span>${cost.toLocaleString('ru-RU')}</span>`;
+      btn.addEventListener('click', () => this.cb.onBuyUpgrade?.(def.id));
+      card.appendChild(btn);
+      this.el.shopContent.appendChild(card);
+    }
+  }
+
+  spawnFloatingNumber(text, isCoin = false) {
+    if (!this.el.popupsLayer) return;
+    const el = document.createElement('div');
+    el.className = `harvest-popup${isCoin ? ' coin-pop' : ''}`;
+    el.textContent = text;
+    const jitter = Math.round((Math.random() - 0.5) * 70);
+    el.style.setProperty('--px', `${jitter}px`);
+    this.el.popupsLayer.appendChild(el);
+    setTimeout(() => el.remove(), 880);
+  }
+
+  showToast(text, style = '', key = '') {
+    if (!this.el.toastContainer) return;
+    const toastKey = key || `${style}|${text}`;
+    const existing = this._activeToasts.get(toastKey);
+    if (existing && existing.el.isConnected) {
+      existing.count += 1;
+      existing.el.className = `toast ${style}`;
+      existing.el.textContent = existing.count > 1 ? `${text} (×${existing.count})` : text;
+      clearTimeout(existing.timer);
+      existing.timer = setTimeout(() => {
+        existing.el.remove();
+        this._activeToasts.delete(toastKey);
+      }, 2200);
+      return;
+    }
+
+    // Не более 2 одновременных тостов, чтобы не засорять экран
+    while (this.el.toastContainer.children.length >= 2) {
+      const oldest = this.el.toastContainer.firstElementChild;
+      if (!oldest) break;
+      const oldKey = oldest.dataset.toastKey;
+      if (oldKey && this._activeToasts.has(oldKey)) {
+        clearTimeout(this._activeToasts.get(oldKey).timer);
+        this._activeToasts.delete(oldKey);
+      }
+      oldest.remove();
+    }
+
+    const div = document.createElement('div');
+    div.className = `toast ${style}`;
+    div.dataset.toastKey = toastKey;
+    div.textContent = text;
+    this.el.toastContainer.appendChild(div);
+    const rec = {
+      el: div,
+      count: 1,
+      timer: setTimeout(() => {
+        div.remove();
+        this._activeToasts.delete(toastKey);
+      }, 2200)
+    };
+    this._activeToasts.set(toastKey, rec);
+  }
+}
