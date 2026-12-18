@@ -1,0 +1,698 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..');
+
+function toDataUrl(relPath, transform = null) {
+  let code = fs.readFileSync(path.join(rootDir, relPath), 'utf8');
+  if (transform) code = transform(code);
+  return 'data:text/javascript;base64,' + Buffer.from(code).toString('base64');
+}
+
+const balanceDataUrl = toDataUrl('js/config/balance.js');
+const balance = await import(balanceDataUrl);
+const graphics = await import(toDataUrl('js/config/graphics.js'));
+const gameStateMod = await import(
+  toDataUrl('js/state/GameState.js', (src) => src.replace('../config/balance.js', balanceDataUrl))
+);
+
+console.log('Running Golden Harvest 3D v2.8.0 unit tests...');
+
+// 1. Линейка инструментов, жёсткий ребаланс экономики и медленная техника
+assert.equal(balance.GAME_VERSION, '2.8.0');
+assert.equal(balance.TOOLS.length, 6);
+assert.equal(balance.TOOLS[0].id, 'rusty_scythe');
+assert.equal(balance.TOOLS[3].id, 'brushcutter');
+assert.equal(balance.TOOLS[4].id, 'mini_tractor');
+assert.equal(balance.TOOLS[5].id, 'combine_harvester');
+assert.equal(balance.TOOLS[1].price, 180);
+assert.equal(balance.TOOLS[4].price, 6500);
+assert.equal(balance.TOOLS[5].price, 18000);
+assert.equal(balance.TOOLS[4].isVehicle, true);
+assert.equal(balance.TOOLS[5].isVehicle, true);
+assert.ok(balance.TOOLS[4].speedMult < 0.7, 'Трактор должен быть медленнее бега');
+assert.ok(balance.TOOLS[5].speedMult < balance.TOOLS[4].speedMult, 'Комбайн должен быть тяжелее и медленнее трактора');
+assert.equal(balance.getBreadSellPrice({ breadValue: 0 }), 5, 'Базовая цена хлеба в v1.6.0 = 5 монет');
+
+// 2. Рюкзак, пекарня и динамическая продажа хлеба
+const store = new gameStateMod.GameStateStore();
+assert.equal(store.getCapacity(), 25);
+
+const added = store.addWheat(100);
+assert.equal(added, 25, 'Рюкзак должен ограничивать сбор своей вместимостью');
+assert.equal(store.isBackpackFull(), true);
+
+const deposited = store.depositWheatToBakery();
+assert.equal(deposited, 25);
+assert.equal(store.state.wheatInBackpack, 0);
+assert.equal(store.state.bakeryHopperWheat, 25);
+
+const tick1 = store.stepBakery(2.0);
+assert.equal(tick1.loavesBaked, 1);
+assert.equal(store.state.bakeryReadyLoaves, 1);
+assert.equal(store.state.bakeryHopperWheat, 20);
+
+store.stepBakery(12.0);
+assert.equal(store.state.bakeryReadyLoaves, 5);
+assert.equal(store.state.bakeryHopperWheat, 0);
+
+const unitPriceNow = store.getCurrentBreadPrice();
+const sold1 = store.sellReadyBread();
+assert.equal(sold1.loaves, 5);
+assert.equal(sold1.coins, 5 * unitPriceNow);
+const sold2 = store.sellReadyBread();
+assert.equal(sold2.coins, 0, 'Повторная продажа без хлеба не должна давать монеты');
+
+// 3. Динамический рынок хлеба
+assert.ok(balance.MARKET_STATES.length >= 4);
+const mChange = store.stepMarket(120);
+assert.equal(mChange.changed, true, 'Рыночная цена должна обновляться по таймеру');
+assert.ok(store.getCurrentBreadPrice() >= 1);
+
+// 4. Физические тюки трактора (45) и комбайна (85) + апгрейд «Силач / Тачка» (2 -> 6 шт.)
+assert.equal(balance.BASE_MAX_CARRIED_BALES, 2);
+assert.equal(balance.MAX_CARRIED_BALES, 6);
+assert.equal(store.getMaxBales(), 2);
+
+assert.equal(store.pickupBale(balance.WHEAT_PER_TRACTOR_BALE).ok, true);
+assert.equal(store.pickupBale(balance.WHEAT_PER_COMBINE_BALE).ok, true);
+const overLimit = store.pickupBale(45);
+assert.equal(overLimit.ok, false, 'Без прокачки нельзя нести больше 2 тюков');
+assert.equal(store.state.carriedBales, 2);
+
+const hopperBeforeBales = store.state.bakeryHopperWheat;
+const baleDep = store.depositBalesToBakery();
+assert.equal(baleDep.bales, 2);
+assert.equal(baleDep.wheatAdded, 45 + 85, 'Сдача тюков должна учитывать разный вес тюков трактора и комбайна');
+assert.equal(store.state.carriedBales, 0);
+assert.equal(store.state.bakeryHopperWheat, hopperBeforeBales + 130);
+assert.equal(store.state.stats.balesDelivered, 2);
+
+// Прокачка переноски тюков до максимума (6 шт.)
+store.state.coins = 50000;
+for (let i = 0; i < 4; i++) {
+  assert.equal(store.buyUpgrade('baleCarry').ok, true);
+}
+assert.equal(store.getMaxBales(), 6);
+for (let i = 0; i < 6; i++) {
+  assert.equal(store.pickupBale(45).ok, true);
+}
+assert.equal(store.pickupBale(45).ok, false);
+store.depositBalesToBakery();
+
+// 5. Парковка техники в любом месте поля + лучший ручной инструмент при выходе
+store.setParkedVehicleTransform('mini_tractor', { x: 24.5, z: -31.2, yaw: 1.4 });
+assert.deepEqual(store.getParkedVehicleTransform('mini_tractor'), { x: 24.5, z: -31.2, yaw: 1.4 });
+
+// 6. Редкие сундуки и Доска достижений
+const coinsBeforeTreasure = store.state.coins;
+const trCoins = store.collectFieldTreasure(24);
+assert.equal(trCoins, 24);
+assert.equal(store.state.coins, coinsBeforeTreasure + 24);
+store.collectFieldTreasure(18);
+store.collectFieldTreasure(22);
+const unlockedAchs = store.checkAchievements(10, 20);
+assert.ok(unlockedAchs.length >= 3);
+assert.ok(store.state.unlockedAchievements.includes('treasure_hunter'));
+assert.ok(store.state.unlockedAchievements.includes('combo_master'));
+assert.ok(store.state.unlockedAchievements.includes('field_ten'));
+
+// 7. Престиж «Новый сезон» (>= 98% зачистки -> награда и +15% к урожаю)
+const earlySeason = store.completeSeason(75.0);
+assert.equal(earlySeason.ok, false, 'Нельзя завершить сезон раньше 98% поля');
+const ySeason1 = balance.getHarvestYieldMultiplier(store.state.upgrades, 'rusty_scythe', store.state.season);
+const seasonDone = store.completeSeason(98.5);
+assert.equal(seasonDone.ok, true);
+assert.equal(seasonDone.newSeason, 2);
+assert.equal(seasonDone.reward, 1200);
+const ySeason2 = balance.getHarvestYieldMultiplier(store.state.upgrades, 'rusty_scythe', store.state.season);
+assert.ok(ySeason2 > ySeason1 * 1.04, 'Новый сезон должен давать мягкий неинфляционный бонус +5% к урожаю');
+
+// 8. Последовательная покупка всех тиров и проверка getBestHandToolId
+store.state.coins = 50000;
+const lockedRes = store.buyOrEquipTool('combine_harvester');
+assert.equal(lockedRes.ok, false);
+assert.equal(lockedRes.reason, 'locked_previous_tier');
+
+for (const t of balance.TOOLS.slice(1)) {
+  const buyRes = store.buyOrEquipTool(t.id);
+  assert.equal(buyRes.ok, true, `Должен покупаться ${t.id}`);
+  assert.equal(store.state.equippedToolId, t.id);
+}
+assert.equal(store.getBestHandToolId(), 'brushcutter', 'При выходе из техники должен выбираться лучший ручной инструмент');
+
+// 9. Сохранение и миграция v1.6.0 (сезон, припаркованная техника, веса тюков)
+store.setFieldSnapshot('AQIDBA==', 11000);
+const exported = store.exportJSON();
+const store2 = new gameStateMod.GameStateStore();
+const impRes = store2.importJSON(exported);
+assert.equal(impRes.ok, true);
+assert.equal(store2.state.season, 2);
+assert.deepEqual(store2.getParkedVehicleTransform('mini_tractor'), { x: 24.5, z: -31.2, yaw: 1.4 });
+assert.equal(store2.state.fieldBitmask, 'AQIDBA==');
+
+const futureSave = gameStateMod.migrateSaveData({ version: 999, coins: 500 });
+assert.equal(futureSave.ok, false);
+assert.equal(futureSave.reason, 'newer_schema');
+
+// 10. Конфигурация графики v1.6.0 (parallaxPbr + отсутствие мини-карты)
+const mobileDef = graphics.createDefaultSettings(true);
+assert.equal(mobileDef.preset, 'medium');
+assert.equal(mobileDef.parallaxPbr, true);
+assert.equal('showMinimap' in mobileDef, false, 'Мини-карта должна быть удалена');
+
+const lowApplied = graphics.applyPresetToSettings(mobileDef, 'low');
+assert.equal(lowApplied.parallaxPbr, false);
+
+const ultraApplied = graphics.applyPresetToSettings(mobileDef, 'ultra');
+assert.equal(ultraApplied.parallaxPbr, true);
+assert.equal(ultraApplied.bloom, true);
+
+
+// 11. Прицеп-телега для тюков и тонкие настройки мобильного управления v1.6.0
+assert.equal(balance.getTrailerBaleCapacity({ baleTrailer: 0 }), 0);
+assert.equal(balance.getTrailerBaleCapacity({ baleTrailer: 1 }), 8);
+assert.equal(balance.getTrailerBaleCapacity({ baleTrailer: 2 }), 12);
+
+const trailerStore = new gameStateMod.GameStateStore(gameStateMod.createInitialGameState());
+trailerStore.state.upgrades.baleTrailer = 1;
+trailerStore.state.upgrades.baleCarry = 2; // до 4 тюков в руках
+trailerStore.pickupBale(45);
+trailerStore.pickupBale(85);
+const loadRes = trailerStore.loadCarriedBalesToTrailer('mini_tractor');
+assert.equal(loadRes.ok, true, 'Тюки должны грузиться в прицеп');
+assert.equal(loadRes.moved, 2);
+assert.equal(trailerStore.state.carriedBales, 0);
+assert.equal(trailerStore.getTrailerBales('mini_tractor').length, 2);
+const unloadRes = trailerStore.unloadTrailerToBakery('mini_tractor');
+assert.equal(unloadRes.bales, 2);
+assert.equal(unloadRes.wheatAdded, 130);
+assert.equal(trailerStore.state.bakeryHopperWheat, 130);
+
+const mobCfg = graphics.sanitizeSettings({
+  timeOfDay: 'evening',
+  joystickSize: 1.25,
+  joystickOpacity: 0.6,
+  swapMobileHands: true
+});
+assert.equal(mobCfg.timeOfDay, 'evening');
+assert.equal(mobCfg.joystickSize, 1.25);
+assert.equal(mobCfg.joystickOpacity, 0.6);
+assert.equal(mobCfg.swapMobileHands, true);
+
+// 12. Кооператив v2.3.0 на Supabase Realtime (хост-авторитетная схема)
+const coopMod = await import(toDataUrl('js/net/SupabaseCoopClient.js'));
+
+const wsUrl = coopMod.buildSupabaseRealtimeWsUrl('https://demo123.supabase.co/', 'anon_key_test');
+assert.equal(wsUrl, 'wss://demo123.supabase.co/realtime/v1/websocket?apikey=anon_key_test&vsn=1.0.0');
+assert.equal(coopMod.buildSupabaseRealtimeWsUrl('', 'key'), null);
+
+// Симулируем двух игроков (Хост и Гость) поверх in-memory шины
+const hostCutLog = [];
+const guestCutLog = [];
+let hostBakeryLoaves = 4;
+let guestCoinsGranted = 0;
+
+const hostBus = [];
+const guestBus = [];
+
+const hostSession = new coopMod.CoopSession({
+  playerId: 'host_1',
+  playerName: 'Хост',
+  isHost: true,
+  roomCode: 'FARM',
+  sendFn: (msg) => guestBus.push(msg),
+  handlers: {
+    onRemoteFieldCut: (indices) => {
+      hostCutLog.push(...indices);
+      return indices;
+    },
+    onRemoteBakerySellRequest: () => {
+      const loaves = hostBakeryLoaves;
+      hostBakeryLoaves = 0;
+      return { loaves, coins: loaves * 5, priceEach: 5 };
+    }
+  }
+});
+
+const guestSession = new coopMod.CoopSession({
+  playerId: 'guest_2',
+  playerName: 'Друг',
+  isHost: false,
+  roomCode: 'FARM',
+  sendFn: (msg) => hostBus.push(msg),
+  handlers: {
+    onRemoteFieldCut: (indices) => guestCutLog.push(...indices),
+    onSellGrant: (msg) => { guestCoinsGranted += msg.coins; }
+  }
+});
+
+const pumpBus = () => {
+  while (hostBus.length || guestBus.length) {
+    while (hostBus.length) hostSession.handleMessage(hostBus.shift());
+    while (guestBus.length) guestSession.handleMessage(guestBus.shift());
+  }
+};
+
+hostSession.markConnected();
+guestSession.markConnected();
+pumpBus();
+
+// Гость косит пшеницу -> хост подтверждает срез
+guestSession.sendFieldCut([10, 11, 12]);
+pumpBus();
+assert.deepEqual(hostCutLog, [10, 11, 12], 'Хост должен принять срез гостя');
+
+// Хост косит -> гость получает field_cut
+hostSession.sendFieldCut([20, 21]);
+pumpBus();
+assert.deepEqual(guestCutLog, [20, 21], 'Гость должен получить срез хоста');
+
+// Блокировка техники и авто-освобождение при выходе (bye)
+guestSession.requestVehicleLock('mini_tractor', true, { x: 5, z: 6, yaw: 1 });
+pumpBus();
+assert.equal(hostSession.getVehicleOwner('mini_tractor'), 'guest_2');
+assert.equal(guestSession.getVehicleOwner('mini_tractor'), 'guest_2');
+assert.equal(hostSession.isVehicleLockedByOther('mini_tractor'), true);
+
+// Продажа общего хлеба гостем -> личные монеты гостю через sell_grant
+guestSession.requestBakerySell();
+pumpBus();
+assert.equal(hostBakeryLoaves, 0, 'Хлеб в общей пекарне должен продаться');
+assert.equal(guestCoinsGranted, 20, 'Монеты за продажу должны прийти лично гостю');
+
+// Выход гостя освобождает технику
+guestSession.sendBye();
+pumpBus();
+assert.equal(hostSession.getVehicleOwner('mini_tractor'), null, 'При bye техника должна освобождаться');
+
+// 13. Изоляция сохранения гостя в кооперативе v2.3.0
+const guestSoloStore = new gameStateMod.GameStateStore(gameStateMod.createInitialGameState());
+guestSoloStore.state.coins = 100;
+guestSoloStore.state.upgrades.backpack = 1;
+const backup = guestSoloStore.captureSoloFarmBackup();
+
+// Симулируем вход к прокачанному хосту (у хоста есть трактор, прицеп и пекарня 3 ур.)
+guestSoloStore.state.ownedTools.push('mini_tractor');
+guestSoloStore.state.equippedToolId = 'mini_tractor';
+guestSoloStore.state.upgrades.baleTrailer = 2;
+guestSoloStore.state.upgrades.bakeSpeed = 3;
+guestSoloStore.state.bakeryHopperWheat = 250;
+// Гость заработал 400 личных монет и купил себе стальную косу
+guestSoloStore.state.coins += 400;
+guestSoloStore.state.ownedTools.push('steel_scythe');
+
+const isolated = guestSoloStore.buildIsolatedSoloSave(backup);
+assert.equal(isolated.coins, 500, 'Личные монеты гостя должны сохраниться');
+assert.equal(isolated.ownedTools.includes('steel_scythe'), true, 'Личная коса гостя должна сохраниться');
+assert.equal(isolated.ownedTools.includes('mini_tractor'), false, 'Трактор хоста не должен утечь в одиночку гостя');
+assert.equal(isolated.upgrades.baleTrailer, 0, 'Прицеп хоста не должен утечь в одиночку гостя');
+assert.equal(isolated.upgrades.bakeSpeed, 0, 'Апгрейд пекарни хоста не должен утечь в одиночку гостя');
+assert.equal(isolated.bakeryHopperWheat, 0, 'Бункер пекарни хоста не должен утечь в одиночку гостя');
+assert.equal(isolated.equippedToolId, 'steel_scythe', 'При выходе из чужой техники гость переключается на лучшую личную косу');
+
+// 14. Тесты v2.3.0: баланс золотой пшеницы ×2, 3 рецепта выпечки, 8 артефактов, кастомизация и крупные заказы
+assert.equal(balance.GOLDEN_WHEAT_MULTIPLIER, 2, 'Золотой колос должен давать ×2, а не ×3');
+assert.equal(balance.BAKERY_RECIPES.length, 3, 'В пекарне должно быть 3 сорта выпечки');
+assert.equal(balance.ARTIFACTS.length, 8, 'В коллекции должно быть 8 редких артефактов');
+
+const v22Store = new gameStateMod.GameStateStore(gameStateMod.createInitialGameState());
+v22Store.state.coins = 50000;
+
+// Проверка умеренной цены новых сортов выпечки (не миллионерство)
+const loafPrice = balance.getRecipeSellPrice(v22Store.state.upgrades, 'country_loaf', 1.0, []);
+const karavayPrice = balance.getRecipeSellPrice(v22Store.state.upgrades, 'sweet_karavay', 1.0, []);
+const piePrice = balance.getRecipeSellPrice(v22Store.state.upgrades, 'honey_pie', 1.0, []);
+assert.ok(karavayPrice > loafPrice && karavayPrice / 14 < (loafPrice / 5) * 1.45, 'Каравай должен быть выгоднее хлеба, но сбалансирован по цене за единицу пшеницы');
+assert.ok(piePrice > karavayPrice && piePrice / 30 < (loafPrice / 5) * 1.55, 'Медовый пирог должен быть сбалансирован без слома экономики');
+
+// Покупка и выпечка каравая
+const recBuy = v22Store.buyOrSelectRecipe('sweet_karavay');
+assert.equal(recBuy.ok, true);
+assert.equal(v22Store.state.activeRecipeId, 'sweet_karavay');
+v22Store.state.bakeryHopperWheat = 28;
+const bakedKaravay = v22Store.stepBakery(12);
+assert.ok(bakedKaravay.loavesBaked >= 1, 'Пекарня должна выпекать активный сорт выпечки');
+
+// Артефакты и пассивные бонусы
+const a1 = v22Store.unlockRandomArtifact();
+assert.ok(a1 && v22Store.state.foundArtifacts.length === 1);
+for (let i = 0; i < 10; i++) v22Store.unlockRandomArtifact();
+assert.equal(v22Store.state.foundArtifacts.length, 8, 'Нельзя собрать больше 8 уникальных артефактов');
+assert.ok(balance.getArtifactBonus(v22Store.state.foundArtifacts, 'yield') > 0);
+assert.ok(balance.getArtifactBonus(v22Store.state.foundArtifacts, 'speed') > 0);
+assert.ok(balance.getArtifactBonus(v22Store.state.foundArtifacts, 'breadValue') > 0);
+
+// Кастомизация техники, образа и декора хаба
+assert.equal(v22Store.buyOrEquipVehiclePaint('emerald_farm').ok, true);
+assert.equal(v22Store.state.cosmetics.vehiclePaint, 'emerald_farm');
+assert.equal(v22Store.buyOrEquipFarmerOutfit('forest_ranger').ok, true);
+assert.equal(v22Store.state.cosmetics.farmerOutfit, 'forest_ranger');
+assert.equal(v22Store.buyHubDecor('fair_flags').ok, true);
+assert.ok(v22Store.state.cosmetics.ownedDecor.includes('fair_flags'));
+
+// Крупные обычные заказы и срочные заказы ярмарки
+const bigOrder = balance.generateBakeryOrder(0, 1);
+assert.ok(bigOrder.target >= 40, `Обычный заказ должен быть крупным (получено ${bigOrder.target})`);
+const urgOrder = balance.generateUrgentOrder(0, 1);
+assert.ok(urgOrder.durationSec >= 360, 'Срочный заказ должен быть рассчитан минимум на 6 минут');
+v22Store.state.urgentOrder = { ...urgOrder, progress: urgOrder.target - 1 };
+const urgComplete = v22Store.recordOrderProgress(urgOrder.type, 2);
+assert.equal(urgComplete.urgentCompleted, true, 'Срочный заказ должен завершаться при достижении цели');
+assert.equal(v22Store.state.orderStreak, 1, 'Серия срочных заказов должна расти');
+
+// 15. Тесты v2.3.0: уникальные перки всех 6 инструментов, настройки комфорта и авто-цикл дня/ночи
+assert.equal(balance.TOOLS.every((t) => Boolean(t.perkId && t.perkName && t.perkDesc)), true, 'У каждого из 6 инструментов должна быть уникальная особенность');
+const defGfx = graphics.createDefaultSettings(false);
+assert.equal(defGfx.timeOfDay, 'auto', 'По умолчанию включён динамический цикл дня и ночи');
+assert.equal(defGfx.uiScale, 1.0);
+assert.equal(defGfx.cameraShake, true);
+assert.equal(defGfx.haptics, true);
+const sanGfx = graphics.sanitizeSettings({ timeOfDay: 'auto', uiScale: 2.5, cameraShake: false, haptics: false }, false);
+assert.equal(sanGfx.uiScale, 1.15, 'uiScale должен ограничиваться диапазоном 0.85..1.15');
+assert.equal(sanGfx.cameraShake, false);
+assert.equal(sanGfx.haptics, false);
+assert.equal(v22Store.state.stats.bestOrderStreak, 1, 'Лучшая серия срочных заказов должна сохраняться в дневнике');
+
+// 16. Тесты v2.4.0: SoundManager, манифест 46 живых звуков и настройки аудио
+const { SoundManager, SOUND_MANIFEST } = await import(toDataUrl('js/systems/SoundManager.js'));
+
+const audioKeys = Object.keys(SOUND_MANIFEST);
+assert.equal(audioKeys.length, 46, 'В манифесте должно быть ровно 46 живых звуковых эффектов');
+for (const key of audioKeys) {
+  const filePath = new URL(`../assets/audio/${SOUND_MANIFEST[key].file}`, import.meta.url);
+  assert.ok(fs.existsSync(filePath), `Отсутствует аудиофайл: ${SOUND_MANIFEST[key].file}`);
+  assert.ok(fs.statSync(filePath).size > 1000, `Повреждённый/пустой аудиофайл: ${SOUND_MANIFEST[key].file}`);
+}
+
+const sm = new SoundManager({ sfxVolume: 0.7, musicVolume: 0.3, audioMuted: false });
+assert.equal(sm.sfxVolume, 0.7);
+assert.equal(sm.musicVolume, 0.3);
+assert.equal(sm.muted, false);
+sm.applySettings({ sfxVolume: 0.4, musicVolume: 0.2, audioMuted: true });
+assert.equal(sm.muted, true);
+assert.equal(sm.sfxVolume, 0.4);
+sm.play('harvest_snip');
+sm.playFootstep('grass', false);
+sm.playFootstep('dirt', true);
+sm.playMowHit({ toolId: 'rusty_scythe', cutCount: 4, goldenCount: 1 });
+
+const sanAudio = graphics.sanitizeSettings({ sfxVolume: 3.5, musicVolume: -1, audioMuted: true }, false);
+assert.equal(sanAudio.sfxVolume, 1, 'sfxVolume должен ограничиваться 0..1');
+assert.equal(sanAudio.musicVolume, 0, 'musicVolume должен ограничиваться 0..1');
+assert.equal(sanAudio.audioMuted, true);
+
+// 17. Тесты v2.6.2: 3 фоновых трека и 3 островка-ориентира в поле
+for (const bgm of ['bgm_1.mp3', 'bgm_2.mp3', 'bgm_3.mp3']) {
+  const bgmPath = new URL(`../assets/audio/music/${bgm}`, import.meta.url);
+  assert.ok(fs.existsSync(bgmPath), `Отсутствует фоновый трек: ${bgm}`);
+  assert.ok(fs.statSync(bgmPath).size > 500000, `Слишком маленький фоновый трек: ${bgm}`);
+}
+sm.setMusicTracks(['./assets/audio/music/bgm_1.mp3', './assets/audio/music/bgm_2.mp3', './assets/audio/music/bgm_3.mp3']);
+assert.equal(sm._musicTracks.length, 3, 'Плейлист должен содержать 3 трека');
+
+const fwSrc = fs.readFileSync(path.join(rootDir, 'js/world/FarmWorld.js'), 'utf8');
+assert.ok(fwSrc.includes('export const FIELD_ISLANDS'), 'FIELD_ISLANDS должны экспортироваться из FarmWorld.js');
+assert.ok(fwSrc.includes('_buildNightSky()') && fwSrc.includes('_buildFieldIslands()'), 'Ночное небо и островки поля должны строиться в FarmWorld');
+assert.ok(!fwSrc.includes('hotAirBalloon') && !fwSrc.includes('airBalloon'), 'Воздушных шаров быть не должно');
+
+
+// 18. Тесты v2.7.0: Горизонтальный мидгейм (навесное + стройконтракты), проходимый Амбар (4 этапа + 3 модуля),
+// неинфляционный престиж и изоляция амбара в кооперативе
+assert.equal(balance.CURRENT_SCHEMA_VERSION, 3, 'Версия схемы сохранения должна быть 3');
+assert.equal(balance.getSeasonYieldMultiplier(1), 1.0);
+assert.equal(balance.getSeasonYieldMultiplier(2), 1.05);
+assert.equal(balance.getSeasonYieldMultiplier(10), 1.20, 'Престиж не должен уходить в инфляцию (потолок +20%)');
+
+// Миграция старого сохранения v2 -> v3 без потерь
+const migRes = gameStateMod.migrateSaveData({
+  version: 2,
+  coins: 5000,
+  season: 1,
+  ownedTools: ['rusty_scythe', 'steel_scythe', 'golden_scythe', 'brushcutter', 'mini_tractor'],
+  equippedToolId: 'mini_tractor'
+});
+assert.equal(migRes.ok, true, 'Миграция v2 -> v3 должна проходить успешно');
+assert.equal(migRes.state.version, 3);
+assert.equal(migRes.state.barn.stage, 0);
+assert.deepEqual(migRes.state.barn.modules, []);
+assert.equal(migRes.state.activeAttachmentId, 'none');
+assert.ok(migRes.state.constructionContract && migRes.state.constructionContract.target > 0);
+
+const s27 = new gameStateMod.GameStateStore(migRes.state);
+
+// Навесное оборудование на трактор
+const cultBuy = s27.buyOrEquipAttachment('cultivator');
+assert.equal(cultBuy.ok, true, 'Покупка культиватора при наличии трактора должна работать');
+assert.equal(s27.state.activeAttachmentId, 'cultivator');
+assert.equal(s27.state.coins, 5000 - 2200);
+
+// Стройконтракт выдаёт материалы, а не раздувает монеты
+const coinsBeforeCC = s27.state.coins;
+const ccTarget = s27.state.constructionContract.target;
+const ccType = s27.state.constructionContract.type;
+const ccRes = s27.recordOrderProgress(ccType, ccTarget);
+assert.equal(ccRes.contractCompleted, true, 'Стройконтракт должен завершаться и выдавать материалы');
+assert.ok(s27.state.materials.timber > 0 && s27.state.materials.blueprints > 0);
+assert.equal(s27.state.coins >= coinsBeforeCC, true);
+
+// Строительство Амбара: Этапы 1..3 в Сезоне 1, Этап 4 заблокирован до Сезона 2
+s27.state.coins = 50000;
+s27.state.materials = { timber: 50, bricks: 50, blueprints: 50 };
+assert.equal(s27.buildNextBarnStage().stage, 1);
+assert.equal(s27.buildNextBarnStage().stage, 2);
+assert.equal(s27.buildNextBarnStage().stage, 3);
+const s4Blocked = s27.buildNextBarnStage();
+assert.equal(s4Blocked.ok, false, 'Этап 4 должен требовать Сезон 2');
+assert.equal(s4Blocked.reason, 'requires_season');
+
+// Модули 1-го этажа Амбара
+const maxBalesBefore = s27.getMaxBales();
+assert.equal(s27.buildBarnModule('workbench').ok, true);
+assert.equal(s27.buildBarnModule('storage_rack').ok, true);
+assert.equal(s27.buildBarnModule('cozy_corner').ok, true);
+assert.equal(s27.getMaxBales(), maxBalesBefore + 1, 'Стеллаж склада должен давать +1 к переноске тюков');
+assert.equal(s27.buildBarnModule('workbench').ok, false, 'Повторная покупка модуля должна отклоняться');
+
+// Переход в Сезон 2 («Новый сезон»): Амбар и мебель сохраняются навсегда, открывается Этап 4!
+const prest = s27.completeSeason(99.5);
+assert.equal(prest.ok, true);
+assert.equal(s27.state.season, 2);
+assert.equal(s27.state.barn.stage, 3, 'Амбар должен сохраняться после Нового сезона');
+assert.equal(s27.state.barn.modules.length, 3, 'Мебель амбара должна сохраняться после Нового сезона');
+const s4Ok = s27.buildNextBarnStage();
+assert.equal(s4Ok.ok, true, 'Этап 4 (2-й этаж и балкон) должен открыться в Сезоне 2');
+assert.equal(s4Ok.stage, 4);
+
+// Изоляция соло-амбара при визите в кооператив
+const soloBak = s27.captureSoloFarmBackup();
+s27.state.barn = { stage: 1, modules: [] };
+s27.restoreSoloFarmBackup(soloBak);
+assert.equal(s27.state.barn.stage, 4, 'Соло-амбар должен полностью восстанавливаться после выхода из коопа');
+assert.equal(s27.state.barn.modules.length, 3);
+
+// Проверка наличия новых моделей и текстур в исходниках
+assert.ok(fs.existsSync(path.join(rootDir, 'js/world/NewModels270.js')), 'NewModels270.js должен существовать');
+assert.ok(fwSrc.includes('buildBarn') && fwSrc.includes('getFloorHeightAt'), 'FarmWorld должен интегрировать проходимый Амбар и 2-й этаж');
+
+
+// 19. Runtime smoke-test v2.7.8: реальное выполнение всех 3D-генераторов NewModels270.js + аудит вызовов в main.js
+const mainSrc = fs.readFileSync(path.join(rootDir, 'js/main.js'), 'utf8');
+assert.ok(!mainSrc.includes('getForwardVector('), 'В main.js не должно быть несуществующего getForwardVector');
+assert.ok(!mainSrc.includes('res.decor.name'), 'В main.js buyHubDecor возвращает res.item, а не res.decor');
+assert.ok(!mainSrc.includes('spawnDustBurst'), 'В main.js должен вызываться spawnDustPuff, а не spawnDustBurst');
+assert.ok(mainSrc.includes("screenState === 'barn'"), 'Escape должен закрывать окно Амбара');
+
+// Безусловный реальный 3D-запуск всех подсистем движка на локальном Three.js (никогда не пропускается!)
+{
+  const makeMockCtx = () => {
+    const grad = { addColorStop() {} };
+    const noop = () => {};
+    return new Proxy({
+      canvas: { width: 256, height: 256 },
+      fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter',
+      globalAlpha: 1, globalCompositeOperation: 'source-over', font: '16px sans-serif',
+      textAlign: 'left', textBaseline: 'alphabetic', shadowColor: 'transparent', shadowBlur: 0,
+      createLinearGradient: () => grad,
+      createRadialGradient: () => grad,
+      createPattern: () => ({}),
+      measureText: (txt) => ({ width: String(txt || '').length * 10 }),
+      getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(Math.max(1, w * h * 4)), width: w, height: h }),
+      putImageData: noop,
+      createImageData: (w, h) => ({ data: new Uint8ClampedArray(Math.max(1, w * h * 4)), width: w, height: h })
+    }, { get(target, prop) { return prop in target ? target[prop] : noop; } });
+  };
+  const makeMockCanvas = (w = 256, h = 256) => ({
+    width: w, height: h, style: {},
+    getContext: () => makeMockCtx(),
+    addEventListener() {}, removeEventListener() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: w, height: h })
+  });
+  globalThis.document = {
+    createElement(tag) {
+      return tag === 'canvas' ? makeMockCanvas() : { style: {}, classList: { add() {}, remove() {}, toggle() {} }, addEventListener() {}, appendChild() {}, querySelector: () => null, querySelectorAll: () => [] };
+    },
+    getElementById: () => null, querySelector: () => null, querySelectorAll: () => [],
+    body: { appendChild() {}, classList: { add() {}, remove() {}, toggle() {} } }, documentElement: { style: {} }
+  };
+  globalThis.window = {
+    innerWidth: 1280, innerHeight: 720, devicePixelRatio: 1,
+    addEventListener() {}, removeEventListener() {},
+    matchMedia: () => ({ matches: false, addEventListener() {} })
+  };
+
+  const tmpRoot = '/tmp/gh3d_real3d_boot';
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+  fs.mkdirSync(tmpRoot, { recursive: true });
+  fs.copyFileSync(path.join(rootDir, 'vendor/three/three.core.js'), path.join(tmpRoot, 'three.core.mjs'));
+  fs.writeFileSync(
+    path.join(tmpRoot, 'three.module.mjs'),
+    fs.readFileSync(path.join(rootDir, 'vendor/three/three.module.js'), 'utf8').replaceAll('./three.core.js', './three.core.mjs')
+  );
+  const copyJsAsMjs = (srcDir, dstDir) => {
+    fs.mkdirSync(dstDir, { recursive: true });
+    for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
+      const sp = path.join(srcDir, ent.name);
+      if (ent.isDirectory()) {
+        copyJsAsMjs(sp, path.join(dstDir, ent.name));
+      } else if (ent.name.endsWith('.js')) {
+        const dp = path.join(dstDir, ent.name.replace(/\.js$/, '.mjs'));
+        let code = fs.readFileSync(sp, 'utf8');
+        code = code.replace(/(from\s+)(['"])three\2/g, `$1'file://${tmpRoot}/three.module.mjs'`);
+        code = code.replace(/(from\s+)(['"])(\.\.?\/[^'"]+)\.js\2/g, `$1$2$3.mjs$2`);
+        fs.writeFileSync(dp, code);
+      }
+    }
+  };
+  copyJsAsMjs(path.join(rootDir, 'js'), path.join(tmpRoot, 'js'));
+
+  const THREE = await import(`file://${tmpRoot}/three.module.mjs`);
+  const { createCartoonTextureSet } = await import(`file://${tmpRoot}/js/render/CartoonTextures.mjs`);
+  const { OutlineManager } = await import(`file://${tmpRoot}/js/render/OutlineHelper.mjs`);
+  const { FarmWorld } = await import(`file://${tmpRoot}/js/world/FarmWorld.mjs`);
+  const { WheatField } = await import(`file://${tmpRoot}/js/world/WheatField.mjs`);
+  const { FirstPersonRig } = await import(`file://${tmpRoot}/js/systems/FirstPersonRig.mjs`);
+  const { RemotePlayerManager } = await import(`file://${tmpRoot}/js/world/RemotePlayerManager.mjs`);
+  const { ParticleSystem } = await import(`file://${tmpRoot}/js/world/ParticleSystem.mjs`);
+  const modelsMod = await import(`file://${tmpRoot}/js/world/NewModels270.mjs`);
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0x88c9f2, 0.004);
+  const sunLight = new THREE.DirectionalLight(0xffffff, 2.0);
+  const hemiLight = new THREE.HemisphereLight(0x9bd6ff, 0x6b8e4e, 0.9);
+  scene.add(sunLight, hemiLight);
+  const rendererCtx = { isNodeBackend: false, backendName: 'WebGL2 Legacy', maxAnisotropy: 4 };
+  const textures = createCartoonTextureSet(4);
+  const outlineMgr = new OutlineManager(rendererCtx, { enabled: true, thickness: 1.04 });
+
+  const farmWorld = new FarmWorld(scene, rendererCtx, textures, outlineMgr);
+  for (let stg = 0; stg <= 4; stg++) {
+    farmWorld.setBarnState(stg, stg >= 2 ? ['workbench', 'storage_rack', 'cozy_corner'] : []);
+  }
+  for (const att of ['none', 'baler', 'cultivator']) farmWorld.setTractorAttachment(att);
+  farmWorld.setVehiclePaint('gold');
+  farmWorld.applyDayCycleHour(12.5, sunLight, hemiLight, scene.fog);
+  farmWorld.applyTimeOfDay('evening', sunLight, hemiLight, scene.fog);
+  farmWorld.update(0.016, 1.0, { x: 0, z: 0 }, 0.3);
+  farmWorld.getFloorHeightAt(-16, -24, 3.2);
+  farmWorld.resolvePlayerCollision(0, 0, 0.5, 0);
+
+  const wheatField = new WheatField(scene, rendererCtx, textures, 1200);
+  const mRes = wheatField.mowArea(20, 20, 1, 0, 4.0, 2.5, 50, { forceGolden: false });
+  assert.ok(mRes && typeof mRes.cutTufts === 'number');
+  const cRes = wheatField.cultivateArea(20, 20, 4.0);
+  assert.ok(cRes && typeof cRes.cultivatedCount === 'number', 'cultivateArea должен работать без ReferenceError');
+  wheatField.update(15.0, 16.0, 20, 20, { x: 20, z: 20 });
+  wheatField.replantAll();
+
+  const particles = new ParticleSystem(scene, rendererCtx, textures);
+  particles.spawnWheatBurst(10, 10, 10);
+  particles.spawnStarBurst(10, 1.2, 10, 8);
+  particles.update(0.016, 1.0);
+
+  const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 300);
+  const remotePlayers = new RemotePlayerManager(scene, rendererCtx, textures, outlineMgr);
+  remotePlayers.upsertPeer({ id: 'p1', name: 'Тест', x: 10, y: 0, z: 10, yaw: 0.4, toolId: 'mini_tractor', moving: true, swinging: true, bales: 2, vehiclePaint: 'gold' });
+  remotePlayers.setNightFactor(0.7);
+  remotePlayers.update(0.016);
+  remotePlayers.clearAll();
+
+  const fpRig = new FirstPersonRig(camera, scene, rendererCtx, textures, outlineMgr);
+  for (const tid of ['sickle', 'scythe', 'trimmer', 'mini_tractor', 'combine_harvester']) {
+    fpRig.equip(tid);
+    fpRig.triggerSwing(0.3);
+    fpRig.update(0.016, 1.0, 5.0, true, 0.5);
+  }
+
+  for (const stg of [1, 2, 3, 4]) {
+    const b = modelsMod.buildBarn(stg, { modules: ['workbench', 'storage_rack', 'cozy_corner'] });
+    assert.ok(b && b.children.length > 0, `buildBarn(${stg}) должен собирать непустую 3D-группу без ошибок`);
+  }
+  assert.ok(modelsMod.buildWorkbench().children.length > 0);
+  assert.ok(modelsMod.buildStorageRack().children.length > 0);
+  assert.ok(modelsMod.buildCozyCorner().children.length > 0);
+  assert.ok(modelsMod.buildCultivatorAttachment().children.length > 0);
+  assert.ok(modelsMod.buildBalerAttachment().children.length > 0);
+  assert.ok(modelsMod.buildConstructionMaterials().children.length > 0);
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+}
+
+// 20. Статический аудит v2.7.8: защита от регрессий (unlockPointer, SVG-иконки, свет амбара, защита кооп-гостя)
+assert.ok(!mainSrc.includes('unlockPointer('), 'В main.js не должно быть несуществующего playerCtrl.unlockPointer()');
+assert.ok(!fwSrc.includes('nightLanternLights'), 'В FarmWorld.js свет амбара должен пушиться в this.lanternLights');
+assert.ok(mainSrc.includes('Амбар строит хост комнаты'), 'Гость в коопе не должен тратить свои ресурсы на амбар хоста');
+
+const iconsSrc = fs.readFileSync(path.join(rootDir, 'js/ui/CartoonIcons.js'), 'utf8');
+const validIcons = new Set([...iconsSrc.matchAll(/^\s*([a-z0-9_]+):\s*`/gm)].map((m) => m[1]));
+const uiSrc = fs.readFileSync(path.join(rootDir, 'js/ui/UIManager.js'), 'utf8');
+for (const m of uiSrc.matchAll(/iconSlot\(['"]([a-z0-9_]+)['"]/g)) {
+  assert.ok(validIcons.has(m[1]), `Неизвестная SVG-иконка в UIManager.js: iconSlot('${m[1]}')`);
+}
+
+// 21. Регрессионные проверки v2.7.8: скины техники, джойстик, текст Нового сезона
+const fprSrc = fs.readFileSync(path.join(rootDir, 'js/systems/FirstPersonRig.js'), 'utf8');
+const pcSrc = fs.readFileSync(path.join(rootDir, 'js/systems/PlayerController.js'), 'utf8');
+assert.ok(fprSrc.includes('this._tractorBodyMat =') && fprSrc.includes('this._combineBodyMat ='), 'FirstPersonRig должен привязывать материалы покраски техники');
+assert.ok(fwSrc.includes('this._parkedCombinePaintMat ='), 'FarmWorld должен привязывать материал покраски припаркованного комбайна');
+assert.ok(pcSrc.includes('this._joyKnob ='), 'PlayerController должен сохранять this._joyKnob для сброса при паузе');
+assert.ok(!mainSrc.includes('+15% к урожаю навсегда'), 'В main.js не должно быть устаревшего тоста про +15% за сезон');
+
+// 22. Регрессионные проверки v2.7.8: кооп-пресс-подборщик, сброс культивации, защита модулей, нули в стройконтракте
+const wfSrc = fs.readFileSync(path.join(rootDir, 'js/world/WheatField.js'), 'utf8');
+assert.ok(wfSrc.includes('this.cultivated?.fill(0)') && wfSrc.includes('this.regrowAt?.fill(0)'), 'replantAll должен сбрасывать культивацию и таймеры отрастания');
+assert.ok(mainSrc.includes("coopSession.sendTrailerLoad('mini_tractor', [actualBaleVal])"), 'Пресс-подборщик должен синхронизировать автопогруженный тюк в коопе');
+assert.ok(mainSrc.includes('Навесные модули на трактор ставит хост комнаты'), 'Гость в коопе не должен тратить свои монеты на модули хоста');
+const migratedZero = gameStateMod.migrateSaveData({
+  version: '2.7.8',
+  constructionContract: { id: 'cc_z', type: 'harvest_wheat', title: 'Тест', target: 100, progress: 0, rewardMaterials: { timber: 3, bricks: 0, blueprints: 0 } }
+});
+assert.equal(migratedZero.state.constructionContract.rewardMaterials.bricks, 0, 'Нулевая награда кирпичей не должна заменяться на 1 при загрузке сейва');
+assert.equal(migratedZero.state.constructionContract.rewardMaterials.blueprints, 0, 'Нулевая награда чертежей не должна заменяться на 1 при загрузке сейва');
+
+// 23. Регрессионные проверки v2.7.8: ночные фары друзей в коопе и сохранение bestOrderStreak
+assert.ok(mainSrc.includes('remotePlayers?.setNightFactor('), 'main.js должен передавать уровень ночи в remotePlayers.setNightFactor');
+const migratedStreak = gameStateMod.migrateSaveData({ version: '2.7.8', stats: { bestOrderStreak: 7 } });
+assert.equal(migratedStreak.state.stats.bestOrderStreak, 7, 'bestOrderStreak должен сохраняться при перезагрузке сейва');
+
+// 24. Регрессионная проверка v2.7.8: бонус +1 тюка от Стеллажа в амбаре работает и при подборе, и в HUD/магазине
+assert.equal(balance.getMaxCarriedBales({ baleCarry: 0 }, { stage: 2, modules: ['storage_rack'] }), 3, 'storage_rack должен давать +1 к лимиту тюков в balance.js');
+assert.ok(mainSrc.includes('store.getMaxBales()'), 'main.js должен проверять лимит тюков через store.getMaxBales()');
+assert.ok(uiSrc.includes('getMaxCarriedBales(state.upgrades, state.barn)'), 'UIManager должен учитывать бонус амбара в лимите тюков');
+
+// 25. Регрессионные проверки v2.8.0: кастомизация забора (3 стиля) и 15-суставной скелет фермера
+assert.equal(balance.FENCE_STYLES.length, 3);
+const fenceStore = new gameStateMod.GameStateStore();
+assert.equal(fenceStore.state.cosmetics.fenceStyle, 'classic_ranch');
+const fRes = fenceStore.setFenceStyle('picket_white');
+assert.equal(fRes.ok, true);
+assert.equal(fenceStore.state.cosmetics.fenceStyle, 'picket_white');
+const fRes2 = fenceStore.setFenceStyle('wattle_log');
+assert.equal(fRes2.ok, true);
+assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
+
+console.log('✅ All v2.8.0 unit + 3D smoke + static audit tests passed!');
+
+

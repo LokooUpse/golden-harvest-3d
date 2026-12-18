@@ -206,6 +206,7 @@ export class PlayerController {
   _bindTouchControls() {
     const joyBase = document.getElementById('mobile-joystick-base');
     const joyKnob = document.getElementById('mobile-joystick-knob');
+    this._joyKnob = joyKnob;
     const lookZone = document.getElementById('mobile-look-zone');
     const mowBtn = document.getElementById('mobile-mow-btn');
 

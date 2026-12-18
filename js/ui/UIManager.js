@@ -11,6 +11,7 @@ import {
   BAKERY_RECIPES,
   ARTIFACTS,
   VEHICLE_PAINTS,
+  FENCE_STYLES,
   FARMER_OUTFITS,
   HUB_DECOR_ITEMS,
   GOLDEN_WHEAT_MULTIPLIER,
@@ -31,7 +32,11 @@ import {
   getRecipeSellPrice,
   getRecipeBakeTime,
   getArtifactBonus,
-  isToolUnlockedToBuy
+  isToolUnlockedToBuy,
+  TRACTOR_ATTACHMENTS,
+  BARN_STAGES,
+  BARN_MODULES,
+  getSeasonUnlockSummary
 } from '../config/balance.js';
 import { applyPresetToSettings } from '../config/graphics.js';
 import { iconHtml } from './CartoonIcons.js';
@@ -93,6 +98,10 @@ export class UIManager {
       shopModal: document.getElementById('shop-modal'),
       shopCoins: document.getElementById('shop-coins'),
       shopContent: document.getElementById('shop-content'),
+      barnModal: document.getElementById('barn-modal'),
+      barnStageBadge: document.getElementById('barn-stage-badge'),
+      barnMaterialsBar: document.getElementById('barn-materials-bar'),
+      barnContent: document.getElementById('barn-content'),
       achievementsModal: document.getElementById('achievements-modal'),
       achCounter: document.getElementById('ach-counter'),
       achContent: document.getElementById('ach-content'),
@@ -170,6 +179,7 @@ export class UIManager {
 
     document.getElementById('btn-close-shop')?.addEventListener('click', () => this.cb.onCloseModals?.());
     document.getElementById('btn-close-achievements')?.addEventListener('click', () => this.cb.onCloseModals?.());
+    document.getElementById('btn-close-barn')?.addEventListener('click', () => this.cb.onCloseModals?.());
     document.getElementById('btn-close-settings')?.addEventListener('click', () => this.cb.onCloseSettings?.());
 
     this.el.mobileInteractBtn?.addEventListener('click', () => this.cb.onInteract?.());
@@ -310,6 +320,7 @@ export class UIManager {
     this.el.mainMenu?.classList.toggle('hidden', screen !== 'menu');
     this.el.pauseMenu?.classList.toggle('hidden', screen !== 'pause');
     this.el.shopModal?.classList.toggle('hidden', screen !== 'shop');
+    this.el.barnModal?.classList.toggle('hidden', screen !== 'barn');
     this.el.achievementsModal?.classList.toggle('hidden', screen !== 'achievements');
     this.el.settingsModal?.classList.toggle('hidden', screen !== 'settings');
     this.el.coopModal?.classList.toggle('hidden', screen !== 'coop');
@@ -482,7 +493,7 @@ export class UIManager {
     const wheatFloor = Math.floor(state.wheatInBackpack);
     const full = wheatFloor >= cap;
     const bales = state.carriedBales || 0;
-    const maxBales = getMaxCarriedBales(state.upgrades);
+    const maxBales = getMaxCarriedBales(state.upgrades, state.barn);
     const carriedBaleWheat = Array.isArray(state.carriedBaleValues) && state.carriedBaleValues.length > 0
       ? state.carriedBaleValues.reduce((acc, v) => acc + v, 0)
       : bales * WHEAT_PER_BALE;
@@ -681,6 +692,15 @@ export class UIManager {
       const foundCnt = (state.foundArtifacts || []).length;
       desktopPrompt = `[E] Витрина коллекционера (${foundCnt}/${ARTIFACTS.length} артефактов)`;
       mobileBtnHtml = `${iconSlot('check')}<span>Коллекция</span>`;
+    } else if (nearStation === 'barn') {
+      const stg = state.barn?.stage || 0;
+      desktopPrompt = stg === 0
+        ? '[E] Стройплощадка Амбара и контракты'
+        : `[E] Амбар фермера (Этап ${stg}/4) и стройконтракты`;
+      mobileBtnHtml = `${iconSlot('crown')}<span>Амбар</span>`;
+    } else if (nearStation === 'barn_workbench') {
+      desktopPrompt = '[E] Верстак механика — сменить навесное трактора';
+      mobileBtnHtml = `${iconSlot('mini_tractor')}<span>Верстак</span>`;
     } else if (nearStation === 'parked_tractor') {
       desktopPrompt = '[E] Сесть в Мини-трактор';
       mobileBtnHtml = `${iconSlot('mini_tractor')}<span>Сесть в трактор</span>`;
@@ -872,6 +892,127 @@ export class UIManager {
     });
   }
 
+  setShopTab(tabId) {
+    this.shopTab = tabId || 'tools';
+    document.querySelectorAll('#shop-modal .tab-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === this.shopTab);
+    });
+  }
+
+  renderBarn(state) {
+    if (!this.el.barnContent) return;
+    const barn = state.barn || { stage: 0, modules: [] };
+    const mats = state.materials || { timber: 0, bricks: 0, blueprints: 0 };
+    const season = state.season || 1;
+    if (this.el.barnStageBadge) this.el.barnStageBadge.textContent = `Этап ${barn.stage} / 4`;
+    if (this.el.barnMaterialsBar) {
+      this.el.barnMaterialsBar.textContent =
+        `Стройматериалы: Брёвна ${mats.timber} · Кирпичи ${mats.bricks} · Чертежи ${mats.blueprints} · Монеты ${state.coins.toLocaleString('ru-RU')}`;
+    }
+    this.el.barnContent.innerHTML = '';
+
+    // 1. Активный стройконтракт
+    const cc = state.constructionContract;
+    if (cc) {
+      const pct = Math.min(100, Math.round(((cc.progress || 0) / Math.max(1, cc.target)) * 100));
+      const rm = cc.rewardMaterials || {};
+      const ccCard = document.createElement('div');
+      ccCard.className = 'shop-item equipped';
+      ccCard.innerHTML = `
+        <div>
+          <div class="shop-item-head">
+            <div class="shop-item-title">${iconSlot('field', '')}<span>${cc.title}</span></div>
+            <span class="shop-item-lvl">${Math.floor(cc.progress || 0)} / ${cc.target} (${pct}%)</span>
+          </div>
+          <div class="shop-item-desc">Награда: Брёвна +${rm.timber || 0}, Кирпичи +${rm.bricks || 0}, Чертежи +${rm.blueprints || 0}.</div>
+          <div class="shop-item-meta">${getSeasonUnlockSummary(season)}</div>
+        </div>
+      `;
+      this.el.barnContent.appendChild(ccCard);
+    }
+
+    // 2. Следующий этап строительства амбара
+    const nextStageDef = BARN_STAGES.find((s) => s.stage === (barn.stage || 0) + 1);
+    if (nextStageDef) {
+      const req = nextStageDef.costMaterials || {};
+      const seasonLocked = season < (nextStageDef.minSeason || 1);
+      const hasMats = mats.timber >= (req.timber || 0) && mats.bricks >= (req.bricks || 0) && mats.blueprints >= (req.blueprints || 0);
+      const canAfford = state.coins >= nextStageDef.costCoins && hasMats && !seasonLocked;
+      const stCard = document.createElement('div');
+      stCard.className = 'shop-item';
+      stCard.innerHTML = `
+        <div>
+          <div class="shop-item-head">
+            <div class="shop-item-title">${iconSlot('crown', '')}<span>${nextStageDef.name}</span></div>
+            <span class="shop-item-lvl">${seasonLocked ? `Нужен Сезон ${nextStageDef.minSeason}` : 'Стройка'}</span>
+          </div>
+          <div class="shop-item-desc">${nextStageDef.description}</div>
+          <div class="shop-item-meta">Нужно: Брёвна ${req.timber || 0}, Кирпичи ${req.bricks || 0}, Чертежи ${req.blueprints || 0} и ${nextStageDef.costCoins.toLocaleString('ru-RU')} монет</div>
+        </div>
+      `;
+      const btn = document.createElement('button');
+      btn.className = 'cartoon-btn small-btn primary-btn';
+      btn.disabled = !canAfford;
+      btn.innerHTML = seasonLocked
+        ? `${iconSlot('lock')}<span>Откроется в Сезоне ${nextStageDef.minSeason}</span>`
+        : `<span>Построить ·</span>${iconSlot('coin')}<span>${nextStageDef.costCoins.toLocaleString('ru-RU')}</span>`;
+      btn.addEventListener('click', () => this.cb.onBuildBarnStage?.());
+      stCard.appendChild(btn);
+      this.el.barnContent.appendChild(stCard);
+    } else {
+      const doneCard = document.createElement('div');
+      doneCard.className = 'shop-item equipped';
+      doneCard.innerHTML = `
+        <div>
+          <div class="shop-item-head">
+            <div class="shop-item-title">${iconSlot('check', '')}<span>Амбар полностью построен!</span></div>
+            <span class="shop-item-lvl">4 / 4</span>
+          </div>
+          <div class="shop-item-desc">Поднимись по дубовой лестнице на 2-й этаж — сеновал и балкон сохраняются во всех будущих сезонах!</div>
+        </div>
+      `;
+      this.el.barnContent.appendChild(doneCard);
+    }
+
+    // 3. Обустройство 1-го этажа амбара (Верстак, Стеллаж, Уютный уголок)
+    for (const mod of BARN_MODULES) {
+      const built = Array.isArray(barn.modules) && barn.modules.includes(mod.id);
+      const locked = (barn.stage || 0) < mod.minBarnStage;
+      const req = mod.costMaterials || {};
+      const hasMats = mats.timber >= (req.timber || 0) && mats.bricks >= (req.bricks || 0) && mats.blueprints >= (req.blueprints || 0);
+      const canAfford = !built && !locked && state.coins >= mod.costCoins && hasMats;
+      const mCard = document.createElement('div');
+      mCard.className = `shop-item${built ? ' equipped' : ''}`;
+      mCard.innerHTML = `
+        <div>
+          <div class="shop-item-head">
+            <div class="shop-item-title">${iconSlot('gear', '')}<span>${mod.name}</span></div>
+            <span class="shop-item-lvl">${built ? 'Построено' : `Этап ${mod.minBarnStage}+`}</span>
+          </div>
+          <div class="shop-item-desc">${mod.description}</div>
+          <div class="shop-item-meta">Нужно: Брёвна ${req.timber || 0}, Кирпичи ${req.bricks || 0}, Чертежи ${req.blueprints || 0} и ${mod.costCoins.toLocaleString('ru-RU')} монет</div>
+        </div>
+      `;
+      const btn = document.createElement('button');
+      if (built) {
+        btn.className = 'cartoon-btn small-btn';
+        btn.disabled = true;
+        btn.innerHTML = `${iconSlot('check')}<span>Установлено в амбаре</span>`;
+      } else if (locked) {
+        btn.className = 'cartoon-btn small-btn';
+        btn.disabled = true;
+        btn.innerHTML = `${iconSlot('lock')}<span>Нужен Этап ${mod.minBarnStage}</span>`;
+      } else {
+        btn.className = 'cartoon-btn small-btn primary-btn';
+        btn.disabled = !canAfford;
+        btn.innerHTML = `<span>Поставить ·</span>${iconSlot('coin')}<span>${mod.costCoins.toLocaleString('ru-RU')}</span>`;
+      }
+      btn.addEventListener('click', () => this.cb.onBuildBarnModule?.(mod.id));
+      mCard.appendChild(btn);
+      this.el.barnContent.appendChild(mCard);
+    }
+  }
+
   renderShop(state) {
     if (this.el.shopCoins) this.el.shopCoins.textContent = state.coins.toLocaleString('ru-RU');
     if (!this.el.shopContent) return;
@@ -972,6 +1113,51 @@ export class UIManager {
       return;
     }
 
+    if (this.shopTab === 'attachments') {
+      const ownsTractor = Array.isArray(state.ownedTools) && state.ownedTools.includes('mini_tractor');
+      const ownedAtts = Array.isArray(state.ownedAttachments) ? state.ownedAttachments : ['none'];
+      const activeId = state.activeAttachmentId || 'none';
+      for (const att of TRACTOR_ATTACHMENTS) {
+        const owned = ownedAtts.includes(att.id);
+        const equipped = activeId === att.id;
+        const locked = att.id !== 'none' && !ownsTractor;
+        const canAfford = state.coins >= att.price;
+
+        const card = document.createElement('div');
+        card.className = `shop-item${equipped ? ' equipped' : ''}`;
+        card.innerHTML = `
+          <div>
+            <div class="shop-item-head">
+              <div class="shop-item-title">${iconSlot('mini_tractor', '')}<span>${att.name}</span></div>
+              <span class="shop-item-lvl">${att.id === 'none' ? 'База' : 'Навесное'}</span>
+            </div>
+            <div class="shop-item-desc">${att.description}</div>
+          </div>
+        `;
+        const btn = document.createElement('button');
+        if (equipped) {
+          btn.className = 'cartoon-btn small-btn';
+          btn.disabled = true;
+          btn.innerHTML = `${iconSlot('check')}<span>Установлено</span>`;
+        } else if (owned) {
+          btn.className = 'cartoon-btn small-btn secondary-btn';
+          btn.innerHTML = '<span>Установить</span>';
+        } else if (locked) {
+          btn.className = 'cartoon-btn small-btn';
+          btn.disabled = true;
+          btn.innerHTML = `${iconSlot('lock')}<span>Нужен трактор</span>`;
+        } else {
+          btn.className = 'cartoon-btn small-btn primary-btn';
+          btn.disabled = !canAfford;
+          btn.innerHTML = `<span>Купить ·</span>${iconSlot('coin')}<span>${att.price.toLocaleString('ru-RU')}</span>`;
+        }
+        btn.addEventListener('click', () => this.cb.onBuyOrEquipAttachment?.(att.id));
+        card.appendChild(btn);
+        this.el.shopContent.appendChild(card);
+      }
+      return;
+    }
+
     if (this.shopTab === 'style') {
       const cos = state.cosmetics || {};
       const ownedPaints = new Set(cos.ownedPaints || ['classic_red']);
@@ -985,6 +1171,40 @@ export class UIManager {
         h.textContent = title;
         this.el.shopContent.appendChild(h);
       };
+
+      addSection('Забор усадьбы (3 стиля на выбор)');
+      const activeFence = cos.fenceStyle || 'classic_ranch';
+      for (const fence of FENCE_STYLES) {
+        const isEq = activeFence === fence.id;
+        const card = document.createElement('div');
+        card.className = `shop-item${isEq ? ' equipped' : ''}`;
+        card.innerHTML = `
+          <div>
+            <div class="shop-item-head">
+              <div class="shop-item-title">
+                <span>${fence.name}</span>
+                <span class="swatch-preview">
+                  <span class="swatch-dot" style="background:${fence.swatchA}"></span>
+                  <span class="swatch-dot" style="background:${fence.swatchB}"></span>
+                </span>
+              </div>
+            </div>
+            <div class="shop-item-desc">${fence.desc}</div>
+          </div>
+        `;
+        const btn = document.createElement('button');
+        if (isEq) {
+          btn.className = 'cartoon-btn small-btn';
+          btn.disabled = true;
+          btn.innerHTML = `${iconSlot('check')}<span>Установлен</span>`;
+        } else {
+          btn.className = 'cartoon-btn small-btn secondary-btn';
+          btn.innerHTML = '<span>Выбрать</span>';
+        }
+        btn.addEventListener('click', () => this.cb.onSelectFenceStyle?.(fence.id));
+        card.appendChild(btn);
+        this.el.shopContent.appendChild(card);
+      }
 
       addSection('Покраска техники (трактор и комбайн)');
       for (const paint of VEHICLE_PAINTS) {
@@ -1107,7 +1327,7 @@ export class UIManager {
 
       let meta = '';
       if (def.id === 'backpack') meta = `Вместимость: ${getBackpackCapacity(state.upgrades, state.equippedToolId)} ед.`;
-      else if (def.id === 'baleCarry') meta = `Макс. тюков в руках: ${getMaxCarriedBales(state.upgrades)} шт.`;
+      else if (def.id === 'baleCarry') meta = `Макс. тюков в руках: ${getMaxCarriedBales(state.upgrades, state.barn)} шт.`;
       else if (def.id === 'baleTrailer') meta = lvl > 0 ? `Вместимость прицепа: ${getTrailerBaleCapacity(state.upgrades)} тюк.` : 'Не куплен (вмещает до 8 / 12 тюков)';
       else if (def.id === 'speed') meta = `Бонус скорости: +${(lvl * 7.5).toFixed(1)}%`;
       else if (def.id === 'yield') meta = `Бонус урожая: +${lvl * 20}%`;

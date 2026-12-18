@@ -380,6 +380,7 @@ export class WheatField {
         const distSq = x * x + z * z;
         if (distSq < HUB_CLEAR_RADIUS * HUB_CLEAR_RADIUS) continue;
         if (isInsideFieldIsland(x, z)) continue;
+        if (Math.abs(x) < 8.4 && z > -32.2 && z < -14.0) continue;
         if (distSq > FIELD_HALF_SIZE * FIELD_HALF_SIZE) continue;
 
         const patchVal = Math.sin(x * 0.13) * Math.cos(z * 0.13);
@@ -411,6 +412,8 @@ export class WheatField {
     this.state.fill(1);
     this.isGolden = new Uint8Array(goldens);
     this.cutTime = new Float32Array(this.count);
+    this.cultivated = new Uint8Array(this.count);
+    this.regrowAt = new Float32Array(this.count);
     this.meshRefIdx = new Int16Array(this.count);
     this.localInstIdx = new Int32Array(this.count);
     this.lodMeshRefIdx = new Int16Array(this.count);
@@ -575,6 +578,7 @@ export class WheatField {
       const r = Math.sqrt(rand()) * (FIELD_HALF_SIZE - HUB_CLEAR_RADIUS - 2) + HUB_CLEAR_RADIUS + 1.2;
       const x = Math.cos(angle) * r;
       const z = Math.sin(angle) * r;
+      if (Math.abs(x) < 8.4 && z > -32.2 && z < -14.0) continue;
       const isPoppy = rand() < 0.54;
       const rec = {
         x,
@@ -736,6 +740,10 @@ export class WheatField {
             const gz = this.posZ[i] - goldenSector.z;
             if (gx * gx + gz * gz <= gsR2) isGold = true;
           }
+          if (!isGold && this.cultivated && this.cultivated[i] === 1) {
+            if (Math.random() < 0.085) isGold = true;
+            this.cultivated[i] = 0;
+          }
           if (isGold) goldenTufts++;
 
           sampleX = this.posX[i];
@@ -769,6 +777,37 @@ export class WheatField {
 
     for (const m of this._dirtyMeshes) m.instanceMatrix.needsUpdate = true;
     return { cutTufts, goldenTufts, sampleX, sampleZ, cutIndices };
+  }
+
+  /**
+   * Культиватор-борона (v2.7.0): рыхлит скошенную землю позади трактора,
+   * запуская быстрое отрастание колосьев (~10-14с) с повышенным шансом золота (×2.5).
+   */
+  cultivateArea(centerX, centerZ, radius = 3.1) {
+    if (!this.state || !this.cultivated || !this.regrowAt) return { cultivatedCount: 0 };
+    const r2 = radius * radius;
+    const minGX = Math.max(0, Math.floor((centerX - radius + FIELD_HALF_SIZE) / CELL_SIZE));
+    const maxGX = Math.min(GRID_DIM - 1, Math.floor((centerX + radius + FIELD_HALF_SIZE) / CELL_SIZE));
+    const minGZ = Math.max(0, Math.floor((centerZ - radius + FIELD_HALF_SIZE) / CELL_SIZE));
+    const maxGZ = Math.min(GRID_DIM - 1, Math.floor((centerZ + radius + FIELD_HALF_SIZE) / CELL_SIZE));
+    let cultivatedCount = 0;
+    for (let gz = minGZ; gz <= maxGZ; gz++) {
+      for (let gx = minGX; gx <= maxGX; gx++) {
+        const bucket = this.grid[gz * GRID_DIM + gx];
+        if (!bucket || bucket.length === 0) continue;
+        for (let k = 0; k < bucket.length; k++) {
+          const i = bucket[k];
+          if (this.state[i] !== 0 || this.regrowAt[i] > 0) continue;
+          const dx = this.posX[i] - centerX;
+          const dz = this.posZ[i] - centerZ;
+          if (dx * dx + dz * dz > r2) continue;
+          this.cultivated[i] = 1;
+          this.regrowAt[i] = this._elapsed + 10.0 + Math.random() * 4.5;
+          cultivatedCount++;
+        }
+      }
+    }
+    return { cultivatedCount };
   }
 
   applyRemoteCutIndices(indices) {
@@ -883,6 +922,8 @@ export class WheatField {
         this._setFlowerMatrix(f, true);
       }
     }
+    this.cultivated?.fill(0);
+    this.regrowAt?.fill(0);
     this.cutCount = 0;
     for (const m of this._dirtyMeshes) m.instanceMatrix.needsUpdate = true;
   }
@@ -1050,7 +1091,23 @@ export class WheatField {
       }
     }
 
-    // Пшеница и цветы больше не отрастают сами — поле сохраняет выкошенные просеки.
+    // Отрастают только участки, прокультивированные трактором с бороной (v2.7.0)
+    if (this.regrowAt && this.count > 0) {
+      this._dirtyMeshes.clear();
+      const batch = Math.min(280, this.count);
+      for (let k = 0; k < batch; k++) {
+        const i = this._regrowCursor;
+        this._regrowCursor = (i + 1) % this.count;
+        const due = this.regrowAt[i];
+        if (due > 0 && this._elapsed >= due && this.state[i] === 0) {
+          this.regrowAt[i] = 0;
+          this.state[i] = 1;
+          this.cutCount = Math.max(0, this.cutCount - 1);
+          this._setTuftMatrix(i, true);
+        }
+      }
+      for (const m of this._dirtyMeshes) m.instanceMatrix.needsUpdate = true;
+    }
   }
 
   dispose() {

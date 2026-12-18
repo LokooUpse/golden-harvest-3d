@@ -6,10 +6,27 @@
 // - Редкие полевые находки (сундуки с монетами в пшенице)
 // - Настоящие 3D-тюки сена, вылетающие сзади комбайна на поле для ручного подбора
 
+import { createTextures280 } from '../render/CartoonTextures280.js';
+import {
+  buildScarecrow280,
+  buildHubFenceRing280,
+  buildAchievementsBoard280,
+  buildTractor280,
+  applyTractorPaint280,
+  buildCombine280,
+  applyCombinePaint280,
+  buildTrailer280
+} from './Models280.js';
 import * as THREE from 'three';
 import { getVehiclePaintById } from '../config/balance.js';
 import { createCartoonSkyMaterial, createCartoonTerrainMaterial, createCartoonMaterial, setGlobalParallaxPbr } from '../render/TSLShaders.js';
 import { createSignTexture } from '../render/CartoonTextures.js';
+import {
+  buildBarn,
+  buildConstructionMaterials,
+  buildCultivatorAttachment,
+  buildBalerAttachment
+} from './NewModels270.js';
 
 export const WORLD_RADIUS = 86;
 export const HUB_CLEAR_RADIUS = 14.8;
@@ -62,6 +79,20 @@ export const HUB_STATIONS = {
     name: 'Комбайн «Колос-3000»',
     pos: new THREE.Vector3(10.2, 0, 5.4),
     interactRadius: 4.4
+  },
+  barn: {
+    id: 'barn',
+    name: 'Амбар фермера',
+    pos: new THREE.Vector3(0, 0, -24.5),
+    interactPos: new THREE.Vector3(0, 0, -16.6),
+    interactRadius: 5.2
+  },
+  barnWorkbench: {
+    id: 'barn_workbench',
+    name: 'Верстак в амбаре',
+    pos: new THREE.Vector3(-4.5, 0.42, -23.5),
+    interactPos: new THREE.Vector3(-3.0, 0.42, -23.5),
+    interactRadius: 3.1
   }
 };
 
@@ -140,6 +171,10 @@ export class FarmWorld {
     this.bakeryTierGroups = { 1: null, 2: null, 3: null };
     this.shopTierGroups = { 1: null, 2: null };
 
+    this.textures280 = createTextures280(4);
+    this.hubFenceStyleGroups = {};
+    this._parkedTractorObj = null;
+    this._parkedCombineObj = null;
     this.parkedTractorGroup = null;
     this.parkedCombineGroup = null;
     this.trailers = { mini_tractor: null, combine_harvester: null };
@@ -182,6 +217,17 @@ export class FarmWorld {
     this._buildHubProps();
     this._buildJunctionDetails();
     this._buildHubContactShadows();
+    this.barnStage = -1;
+    this.barnModulesKey = '';
+    this.barnRoot = new THREE.Group();
+    this.barnRoot.position.copy(HUB_STATIONS.barn.pos);
+    this.root.add(this.barnRoot);
+    this.barnRing = null;
+    this.barnLanternLight = null;
+    this._parkedTractorAttachGroup = null;
+    this._activeAttachmentId = 'none';
+    this._buildBarnYard();
+    this.setBarnState(0, []);
     this._buildPerimeterLandmarks();
     this._buildPerimeterFoliage();
     this._buildFieldIslands();
@@ -553,80 +599,19 @@ export class FarmWorld {
     const twineMat = this._mat({ color: 0x8f5522 });
 
     const createTrailer = (vehicleId) => {
-      const g = new THREE.Group();
+      const built = buildTrailer280((opts) => this._mat(opts), this.textures280);
+      const g = built.group;
       g.visible = false;
-
-      const bed = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.22, 3.0), woodMat);
-      bed.position.y = 0.68;
-      g.add(bed);
-
-      for (const sx of [-1.02, 1.02]) {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.52, 3.04), darkWoodMat);
-        rail.position.set(sx, 1.02, 0);
-        g.add(rail);
-      }
-      for (const sz of [-1.48, 1.48]) {
-        const endRail = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.52, 0.10), darkWoodMat);
-        endRail.position.set(0, 1.02, sz);
-        g.add(endRail);
-      }
-
-      const hitch = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 1.25), metalMat);
-      hitch.position.set(0, 0.58, 2.02);
-      g.add(hitch);
-
-      const wheels = [];
-      const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.26, 10);
-      wheelGeo.rotateZ(Math.PI / 2);
-      const hubGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.28, 8);
-      hubGeo.rotateZ(Math.PI / 2);
-      for (const wx of [-1.14, 1.14]) {
-        const wg = new THREE.Group();
-        wg.position.set(wx, 0.42, -0.15);
-        wg.add(new THREE.Mesh(wheelGeo, tireMat));
-        wg.add(new THREE.Mesh(hubGeo, rimMat));
-        g.add(wg);
-        wheels.push(wg);
-      }
-
-      const baleMeshes = [];
-      const baleGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.72, 9);
-      baleGeo.rotateZ(Math.PI / 2);
-      const bandGeo = new THREE.TorusGeometry(0.33, 0.025, 5, 10);
-      bandGeo.rotateY(Math.PI / 2);
-      for (let i = 0; i < 12; i++) {
-        const layer = Math.floor(i / 6);
-        const idxInLayer = i % 6;
-        const col = idxInLayer % 2;
-        const row = Math.floor(idxInLayer / 2);
-        const bg = new THREE.Group();
-        bg.position.set(
-          (col === 0 ? -0.46 : 0.46),
-          1.06 + layer * 0.56,
-          -0.88 + row * 0.88
-        );
-        bg.add(new THREE.Mesh(baleGeo, hayMat));
-        for (const bx of [-0.18, 0.18]) {
-          const bnd = new THREE.Mesh(bandGeo, twineMat);
-          bnd.position.x = bx;
-          bnd.userData.noOutline = true;
-          bg.add(bnd);
-        }
-        bg.visible = false;
-        g.add(bg);
-        baleMeshes.push(bg);
-      }
-
-      this._addContactShadow(g, 1.75, 2.25, 0.035, 0, -0.05);
+      this._addContactShadow(g, 1.85, 2.35, 0.035, 0, -0.05);
       enableShadowsRecursive(g, true, true);
-      this.outlineMgr.addOutlineToGroup(g, 0.036);
+      this.outlineMgr.addOutlineToGroup(g, 0.034);
       this.root.add(g);
 
       return {
         vehicleId,
         group: g,
-        wheels,
-        baleMeshes,
+        wheels: built.wheels,
+        baleMeshes: built.baleMeshes,
         x: 0,
         z: 0,
         yaw: 0,
@@ -1430,8 +1415,23 @@ export class FarmWorld {
 
   setVehiclePaint(paintId = 'classic_red') {
     const paint = getVehiclePaintById(paintId);
-    if (this._parkedTractorPaintMat?.color) this._parkedTractorPaintMat.color.setHex(paint.tractorHex);
-    if (this._parkedCombinePaintMat?.color) this._parkedCombinePaintMat.color.setHex(paint.combineHex);
+    if (this._parkedTractorObj) {
+      applyTractorPaint280(this._parkedTractorObj, paint.id, this.textures280);
+    } else if (this._parkedTractorPaintMat?.color) {
+      this._parkedTractorPaintMat.color.setHex(paint.tractorHex);
+    }
+    if (this._parkedCombineObj) {
+      applyCombinePaint280(this._parkedCombineObj, paint.id, this.textures280);
+    } else if (this._parkedCombinePaintMat?.color) {
+      this._parkedCombinePaintMat.color.setHex(paint.combineHex);
+    }
+  }
+
+  setFenceStyle(styleId = 'classic_ranch') {
+    const active = this.hubFenceStyleGroups[styleId] ? styleId : 'classic_ranch';
+    for (const [id, grp] of Object.entries(this.hubFenceStyleGroups)) {
+      grp.visible = id === active;
+    }
   }
 
   setFoundArtifacts(foundIds = []) {
@@ -1716,62 +1716,8 @@ export class FarmWorld {
   }
 
   _buildAchievementsBoard() {
-    const g = new THREE.Group();
+    const g = buildAchievementsBoard280((opts) => this._mat(opts), this.textures280);
     g.position.copy(HUB_STATIONS.achievements.pos);
-
-    const woodMat = this._mat({ map: this.textures.wood, color: 0xc98a4b });
-    const darkWoodMat = this._mat({ color: 0x764a28 });
-    const roofMat = this._mat({ map: this.textures.roof, color: 0xd95d39 });
-    const paperMat = this._mat({ color: 0xfff5d6 });
-    const goldMat = this._mat({ color: 0xffd13b, emissive: 0xffb703, emissiveIntensity: 0.35 });
-
-    // Два опорных столба
-    for (const px of [-1.25, 1.25]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.8, 0.22), darkWoodMat);
-      post.position.set(px, 1.4, 0);
-      g.add(post);
-    }
-
-    // Деревянный щит
-    const board = new THREE.Mesh(new THREE.BoxGeometry(2.45, 1.55, 0.16), woodMat);
-    board.position.set(0, 1.65, 0);
-    g.add(board);
-
-    // Козырёк
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(2.95, 0.24, 0.85), roofMat);
-    cap.position.set(0, 2.78, 0.08);
-    cap.rotation.x = 0.12;
-    g.add(cap);
-
-    // Верхняя табличка «ДОСТИЖЕНИЯ»
-    const signTex = createSignTexture('ДОСТИЖЕНИЯ', '#f5b82e');
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex });
-    const titleSign = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.48, 0.12), [
-      darkWoodMat, darkWoodMat, darkWoodMat, darkWoodMat, signMat, darkWoodMat
-    ]);
-    titleSign.position.set(0, 2.48, 0.14);
-    g.add(titleSign);
-
-    // Приколотые листки наград на доске
-    const notes = [
-      [-0.72, 1.85, 0.08], [0.0, 1.88, -0.05], [0.72, 1.82, 0.06],
-      [-0.55, 1.25, -0.07], [0.45, 1.28, 0.09]
-    ];
-    for (const [nx, ny, rot] of notes) {
-      const note = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.44, 0.04), paperMat);
-      note.position.set(nx, ny, 0.10);
-      note.rotation.z = rot;
-      g.add(note);
-      const pin = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 6), goldMat);
-      pin.position.set(nx, ny + 0.16, 0.13);
-      pin.userData.noOutline = true;
-      g.add(pin);
-    }
-
-    // Золотой кубок-звезда на крыше доски
-    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), goldMat);
-    star.position.set(0, 3.16, 0.08);
-    g.add(star);
 
     enableShadowsRecursive(g, true, true);
     this.outlineMgr.addOutlineToGroup(g, 0.036);
@@ -1980,173 +1926,30 @@ export class FarmWorld {
   }
 
   _buildParkedVehicles() {
-    const redMat = this._mat({ color: 0xd93829, rimStrength: 0.25 });
-    this._parkedTractorPaintMat = redMat;
-    const goldMat = this._mat({ color: 0xf4a81d, rimStrength: 0.25 });
-    const yellowMat = this._mat({ color: 0xffc837, rimStrength: 0.28 });
-    const darkMat = this._mat({ color: 0x2a2d34 });
-    const metalMat = this._mat({ color: 0xc5d0dc });
-    const glassMat = this._mat({ color: 0x8be0ff, rimStrength: 0.45 });
-    const lampMat = new THREE.MeshBasicMaterial({ color: 0xfff7b8 });
-
-    const wheelGeo = new THREE.CylinderGeometry(0.48, 0.48, 0.34, 14);
-    wheelGeo.rotateZ(Math.PI / 2);
-    const hubGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.38, 10);
-    hubGeo.rotateZ(Math.PI / 2);
-
-    const addWheel = (parent, wx, wz, sc, hubMat) => {
-      const wg = new THREE.Group();
-      wg.position.set(wx, 0.48 * sc, wz);
-      wg.scale.setScalar(sc);
-      wg.add(new THREE.Mesh(wheelGeo, darkMat));
-      wg.add(new THREE.Mesh(hubGeo, hubMat));
-      parent.add(wg);
-    };
-
-    // Детализированный Мини-трактор
-    const tr = new THREE.Group();
+    // v2.8.0: Мини-трактор «Колосок»
+    const trBuilt = buildTractor280((opts) => this._mat(opts), this.textures280, 'classic_red');
+    const tr = trBuilt.group;
     tr.position.copy(HUB_STATIONS.parkedTractor.pos);
     tr.rotation.y = Math.PI * 0.35;
-
-    const tChassis = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.32, 2.25), darkMat);
-    tChassis.position.set(0, 0.56, 0);
-    tr.add(tChassis);
-
-    const tHood = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.78, 1.42), redMat);
-    tHood.position.set(0, 1.05, 0.45);
-    tr.add(tHood);
-
-    const tStripe = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.14, 1.44), yellowMat);
-    tStripe.position.set(0, 1.12, 0.45);
-    tr.add(tStripe);
-
-    const tGrille = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.52, 0.08), darkMat);
-    tGrille.position.set(0, 1.02, 1.18);
-    tr.add(tGrille);
-
-    for (const lx of [-0.42, 0.42]) {
-      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.08, 10), lampMat);
-      lamp.rotation.x = Math.PI / 2;
-      lamp.position.set(lx, 1.18, 1.19);
-      lamp.userData.noOutline = true;
-      tr.add(lamp);
-    }
-
-    const tExhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 0.85, 8), darkMat);
-    tExhaust.position.set(0.46, 1.78, 0.78);
-    tr.add(tExhaust);
-
-    // Кабина трактора с каркасом и крыльями
-    const tCab = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.96, 0.96), glassMat);
-    tCab.position.set(0, 1.82, -0.52);
-    tr.add(tCab);
-    for (const [px, pz] of [[-0.60, -0.98], [0.60, -0.98], [-0.60, -0.06], [0.60, -0.06]]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.09, 1.02, 0.09), darkMat);
-      post.position.set(px, 1.82, pz);
-      tr.add(post);
-    }
-    const tRoof = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.16, 1.18), yellowMat);
-    tRoof.position.set(0, 2.38, -0.52);
-    tr.add(tRoof);
-    const tBeacon = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.12, 0.18, 8), redMat);
-    tBeacon.position.set(0, 2.55, -0.52);
-    tr.add(tBeacon);
-
-    for (const fx of [-0.84, 0.84]) {
-      const fender = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.10, 1.12), redMat);
-      fender.position.set(fx, 1.18, -0.62);
-      tr.add(fender);
-    }
-
-    // Передняя косилка-барабан с лопастями
-    const tCutterBar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 2.55, 10), yellowMat);
-    tCutterBar.rotation.z = Math.PI / 2;
-    tCutterBar.position.set(0, 0.42, 1.56);
-    tr.add(tCutterBar);
-    for (let i = 0; i < 4; i++) {
-      const fin = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.44, 0.06), metalMat);
-      fin.position.set(0, 0.42, 1.56);
-      fin.rotation.x = (i * Math.PI) / 4;
-      tr.add(fin);
-    }
-
-    for (const [wx, wz, sc] of [[-0.86, -0.62, 1.18], [0.86, -0.62, 1.18], [-0.80, 0.72, 0.78], [0.80, 0.72, 0.78]]) {
-      addWheel(tr, wx, wz, sc, yellowMat);
-    }
     enableShadowsRecursive(tr, true, true);
-    this.outlineMgr.addOutlineToGroup(tr, 0.038);
+    this.outlineMgr.addOutlineToGroup(tr, 0.036);
     tr.visible = false;
     this.root.add(tr);
+    this._parkedTractorObj = trBuilt;
+    this._parkedTractorPaintMat = trBuilt.paintMat;
     this.parkedTractorGroup = tr;
 
-    // Детализированный Комбайн «Колос-3000»
-    const cb = new THREE.Group();
+    // v2.8.0: Комбайн «Колос-3000»
+    const cbBuilt = buildCombine280((opts) => this._mat(opts), this.textures280, 'classic_red');
+    const cb = cbBuilt.group;
     cb.position.copy(HUB_STATIONS.parkedCombine.pos);
     cb.rotation.y = -Math.PI * 0.35;
-
-    const cBody = new THREE.Mesh(new THREE.BoxGeometry(2.25, 1.65, 3.7), goldMat);
-    cBody.position.set(0, 1.52, -0.35);
-    cb.add(cBody);
-
-    const cStripe = new THREE.Mesh(new THREE.BoxGeometry(2.30, 0.24, 3.74), redMat);
-    cStripe.position.set(0, 1.72, -0.35);
-    cb.add(cStripe);
-
-    const cHopperTop = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.42, 2.05), darkMat);
-    cHopperTop.position.set(0, 2.52, -0.95);
-    cb.add(cHopperTop);
-
-    const cExhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 1.15, 8), darkMat);
-    cExhaust.position.set(-0.85, 2.85, -1.65);
-    cb.add(cExhaust);
-
-    // Кабина с рамами и фарами
-    const cCab = new THREE.Mesh(new THREE.BoxGeometry(1.82, 1.18, 1.24), glassMat);
-    cCab.position.set(0, 2.86, 0.85);
-    cb.add(cCab);
-    for (const [px, pz] of [[-0.89, 0.25], [0.89, 0.25], [-0.89, 1.44], [0.89, 1.44]]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.24, 0.11), darkMat);
-      post.position.set(px, 2.86, pz);
-      cb.add(post);
-    }
-    const cRoof = new THREE.Mesh(new THREE.BoxGeometry(2.12, 0.22, 1.52), redMat);
-    cRoof.position.set(0, 3.55, 0.85);
-    cb.add(cRoof);
-
-    for (const lx of [-0.72, 0.72]) {
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.14, 0.08), lampMat);
-      lamp.position.set(lx, 3.45, 1.62);
-      lamp.userData.noOutline = true;
-      cb.add(lamp);
-    }
-
-    // Широкая жатка с боковинами и решётчатым мотовилом
-    const cHeader = new THREE.Mesh(new THREE.BoxGeometry(4.35, 0.56, 1.05), goldMat);
-    cHeader.position.set(0, 0.56, 2.05);
-    cb.add(cHeader);
-    for (const sx of [-2.16, 2.16]) {
-      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.72, 1.38), redMat);
-      divider.position.set(sx, 0.72, 2.15);
-      cb.add(divider);
-    }
-    const cReelAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 4.18, 10), redMat);
-    cReelAxle.rotation.z = Math.PI / 2;
-    cReelAxle.position.set(0, 1.02, 2.38);
-    cb.add(cReelAxle);
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2;
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(4.12, 0.08, 0.09), redMat);
-      bar.position.set(0, 1.02 + Math.cos(a) * 0.42, 2.38 + Math.sin(a) * 0.42);
-      cb.add(bar);
-    }
-
-    for (const [wx, wz, sc] of [[-1.26, 0.65, 1.48], [1.26, 0.65, 1.48], [-1.14, -1.45, 1.0], [1.14, -1.45, 1.0]]) {
-      addWheel(cb, wx, wz, sc, redMat);
-    }
     enableShadowsRecursive(cb, true, true);
-    this.outlineMgr.addOutlineToGroup(cb, 0.044);
+    this.outlineMgr.addOutlineToGroup(cb, 0.042);
     cb.visible = false;
     this.root.add(cb);
+    this._parkedCombineObj = cbBuilt;
+    this._parkedCombinePaintMat = cbBuilt.paintMat;
     this.parkedCombineGroup = cb;
   }
 
@@ -2211,7 +2014,11 @@ export class FarmWorld {
       color: hexColor,
       transparent: true,
       opacity: 0.72,
-      side: THREE.DoubleSide
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2
     });
     const ring = new THREE.Mesh(geo, mat);
     ring.userData.noOutline = true;
@@ -2220,44 +2027,16 @@ export class FarmWorld {
   }
 
   _buildHubFences() {
-    const fenceGroup = new THREE.Group();
-    const woodMat = this._mat({ map: this.textures.wood, color: 0xc98a4b });
-    const r = 13.8;
-    const postGeo = new THREE.BoxGeometry(0.28, 1.35, 0.28);
-    const railGeo = new THREE.BoxGeometry(2.6, 0.16, 0.12);
-
-    const cornerAngles = [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75];
-    for (const baseA of cornerAngles) {
-      for (let s = -1; s <= 1; s++) {
-        const a = baseA + s * 0.20;
-        const px = Math.cos(a) * r;
-        const pz = Math.sin(a) * r;
-        const post = new THREE.Mesh(postGeo, woodMat);
-        post.position.set(px, 0.67, pz);
-        fenceGroup.add(post);
-
-        if (s < 1) {
-          const nextA = baseA + (s + 1) * 0.20;
-          const mx = (px + Math.cos(nextA) * r) * 0.5;
-          const mz = (pz + Math.sin(nextA) * r) * 0.5;
-          const ang = Math.atan2(Math.sin(nextA) * r - pz, Math.cos(nextA) * r - px);
-
-          const rail1 = new THREE.Mesh(railGeo, woodMat);
-          rail1.position.set(mx, 0.45, mz);
-          rail1.rotation.y = -ang;
-          fenceGroup.add(rail1);
-
-          const rail2 = new THREE.Mesh(railGeo, woodMat);
-          rail2.position.set(mx, 0.95, mz);
-          rail2.rotation.y = -ang;
-          fenceGroup.add(rail2);
-        }
-      }
+    const styleIds = ['classic_ranch', 'picket_white', 'wattle_log'];
+    this.hubFenceStyleGroups = {};
+    for (const sid of styleIds) {
+      const grp = buildHubFenceRing280(sid, (opts) => this._mat(opts), this.textures280);
+      enableShadowsRecursive(grp, true, true);
+      this.outlineMgr.addOutlineToGroup(grp, 0.030);
+      grp.visible = sid === 'classic_ranch';
+      this.root.add(grp);
+      this.hubFenceStyleGroups[sid] = grp;
     }
-
-    enableShadowsRecursive(fenceGroup, true, true);
-    this.outlineMgr.addOutlineToGroup(fenceGroup, 0.032);
-    this.root.add(fenceGroup);
   }
 
   _buildPerimeterLandmarks() {
@@ -2265,46 +2044,10 @@ export class FarmWorld {
     barn.position.set(0, 0, -96);
 
     const redMat = this._mat({ map: this.textures.barnWood, color: 0xe64838 });
-    const whiteMat = this._mat({ color: 0xfff8ea });
     const roofMat = this._mat({ map: this.textures.roof, color: 0x7a3420 });
     const metalMat = this._mat({ color: 0xdbe2ea });
+    const whiteMat = this._mat({ color: 0xfaf3e3 });
     const woodMat = this._mat({ map: this.textures.wood, color: 0xb67b44 });
-
-    const body = new THREE.Mesh(new THREE.BoxGeometry(14, 8, 10), redMat);
-    body.position.y = 4;
-    barn.add(body);
-
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(10.5, 5.5, 4), roofMat);
-    roof.position.y = 10.75;
-    roof.rotation.y = Math.PI / 4;
-    barn.add(roof);
-
-    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(4.6, 5.2, 0.35), whiteMat);
-    doorFrame.position.set(0, 2.6, 5.05);
-    barn.add(doorFrame);
-
-    const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(4.0, 4.6, 0.42), redMat);
-    doorPanel.position.set(0, 2.5, 5.08);
-    barn.add(doorPanel);
-
-    // Белые X-образные рейки на воротах амбара и окно чердака
-    for (const ang of [0.68, -0.68]) {
-      const cross = new THREE.Mesh(new THREE.BoxGeometry(0.32, 5.2, 0.48), whiteMat);
-      cross.position.set(0, 2.5, 5.10);
-      cross.rotation.z = ang;
-      barn.add(cross);
-    }
-    const loftWin = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.6, 0.35), whiteMat);
-    loftWin.position.set(0, 6.4, 5.05);
-    barn.add(loftWin);
-
-    for (const cx of [-6.95, 6.95]) {
-      for (const cz of [-4.95, 4.95]) {
-        const trim = new THREE.Mesh(new THREE.BoxGeometry(0.45, 8.1, 0.45), whiteMat);
-        trim.position.set(cx, 4.0, cz);
-        barn.add(trim);
-      }
-    }
 
     const silo = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.1, 14, 12), metalMat);
     silo.position.set(10.2, 7, -1);
@@ -2829,44 +2572,13 @@ export class FarmWorld {
       [-32, -28], [34, -30], [-45, 22], [44, 26],
       [0, -56], [0, 56], [-62, -6], [62, 6]
     ];
-    const woodMat = this._mat({ color: 0x7b4e29 });
-    const shirtMat = this._mat({ color: 0x3a86ff });
-    const hatMat = this._mat({ color: 0xf4a261 });
-    const headMat = this._mat({ color: 0xffdda1 });
-
     for (let i = 0; i < positions.length; i++) {
       const [x, z] = positions[i];
-      const sc = new THREE.Group();
+      const sc = buildScarecrow280(i % 3, (opts) => this._mat(opts), this.textures280);
       sc.position.set(x, 0, z);
       sc.rotation.y = i * 1.1;
-
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 3.6, 6), woodMat);
-      pole.position.y = 1.8;
-      sc.add(pole);
-
-      const crossbar = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 2.4, 6), woodMat);
-      crossbar.rotation.z = Math.PI / 2;
-      crossbar.position.y = 2.65;
-      sc.add(crossbar);
-
-      const shirt = new THREE.Mesh(new THREE.ConeGeometry(0.65, 1.35, 6), shirtMat);
-      shirt.position.y = 2.15;
-      sc.add(shirt);
-
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 8), headMat);
-      head.position.y = 3.25;
-      sc.add(head);
-
-      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.88, 0.12, 10), hatMat);
-      brim.position.y = 3.58;
-      sc.add(brim);
-
-      const crown = new THREE.Mesh(new THREE.ConeGeometry(0.48, 0.72, 8), hatMat);
-      crown.position.y = 3.96;
-      sc.add(crown);
-
       enableShadowsRecursive(sc, true, true);
-      this.outlineMgr.addOutlineToGroup(sc, 0.04);
+      this.outlineMgr.addOutlineToGroup(sc, 0.036);
       this.root.add(sc);
       this.obstacles.push({ x, z, r: 0.75 });
     }
@@ -3738,6 +3450,7 @@ export class FarmWorld {
     if (this.bakeryRing) this.bakeryRing.scale.set(ringScale, ringScale, 1);
     if (this.shopRing) this.shopRing.scale.set(ringScale, ringScale, 1);
     if (this.achievementsRing) this.achievementsRing.scale.set(ringScale, ringScale, 1);
+    if (this.barnRing) this.barnRing.scale.set(ringScale, ringScale, 1);
 
     if (this.cloudsGroup.visible) {
       for (let i = 0; i < this.clouds.length; i++) {
@@ -3746,6 +3459,205 @@ export class FarmWorld {
         if (c.group.position.x > 140) c.group.position.x = -140;
       }
     }
+  }
+
+  _buildBarnYard() {
+    // Брусчатая дорожка и площадка под амбар без перекрытия (стык на z = -18.2, верх на y = 0.06)
+    // и с пропорциональным повторением текстуры брусчатки, как на площади хаба (0.24 тайла/метр).
+    const makeCobbleMat = (w, d) => {
+      let map = this.textures.cobble;
+      if (map && typeof map.clone === 'function') {
+        map = map.clone();
+        map.wrapS = THREE.RepeatWrapping;
+        map.wrapT = THREE.RepeatWrapping;
+        map.repeat.set(w * 0.24, d * 0.24);
+        map.needsUpdate = true;
+      }
+      const m = this._mat({ map, color: 0xe6d8be });
+      m.polygonOffset = true;
+      m.polygonOffsetFactor = -1;
+      m.polygonOffsetUnits = -1;
+      return m;
+    };
+
+    // Дорожка от края хаба (z = -13.6) ровно до переднего края площадки (z = -18.2), без нахлёста
+    const pathW = 5.8;
+    const pathD = 4.6;
+    const path = new THREE.Mesh(new THREE.BoxGeometry(pathW, 0.10, pathD), makeCobbleMat(pathW, pathD));
+    path.position.set(0, 0.01, -15.9);
+    path.receiveShadow = true;
+    path.userData.noOutline = true;
+    this.root.add(path);
+
+    // Площадка под амбар (z = -18.2 .. -30.8), вровень с дорожкой (верх на y = 0.06)
+    const padW = 15.2;
+    const padD = 12.6;
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(padW, 0.10, padD), makeCobbleMat(padW, padD));
+    pad.position.set(0, 0.01, -24.5);
+    pad.receiveShadow = true;
+    pad.userData.noOutline = true;
+    this.root.add(pad);
+
+    // Кольцо взаимодействия перед входом в амбар (на дорожке, не врезается в пандус и не мерцает)
+    const ringGeo = new THREE.RingGeometry(1.15, 1.48, 28);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xffd166,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2
+    });
+    this.barnRing = new THREE.Mesh(ringGeo, ringMat);
+    this.barnRing.rotation.x = -Math.PI / 2;
+    this.barnRing.position.set(HUB_STATIONS.barn.interactPos.x, 0.095, HUB_STATIONS.barn.interactPos.z);
+    this.barnRing.userData.noOutline = true;
+    this.barnRing.userData.noShadow = true;
+    this.root.add(this.barnRing);
+
+    // Тёплый внутренний свет амбара (загорается вечером и ночью)
+    const barnLight = new THREE.PointLight(0xffb85c, 0.0, 22, 1.6);
+    barnLight.position.set(0, 4.2, -23.5);
+    this.root.add(barnLight);
+    this.barnLanternLight = barnLight;
+    if (Array.isArray(this.lanternLights)) {
+      this.lanternLights.push(barnLight);
+    }
+  }
+
+  _disposeDynamicGroup(grp) {
+    if (!grp) return;
+    const removedOutlines = new Set();
+    const sharedTex = new Set(Object.values(this.textures || {}));
+    grp.traverse?.((o) => {
+      if (!o.isMesh) return;
+      if (o.name?.endsWith('_outline')) {
+        removedOutlines.add(o);
+        return;
+      }
+      o.geometry?.dispose?.();
+      const disposeMat = (m) => {
+        if (!m) return;
+        if (m.map && !sharedTex.has(m.map)) m.map.dispose?.();
+        m.dispose?.();
+      };
+      if (Array.isArray(o.material)) o.material.forEach(disposeMat);
+      else disposeMat(o.material);
+    });
+    if (removedOutlines.size > 0 && Array.isArray(this.outlineMgr?.outlineMeshes)) {
+      this.outlineMgr.outlineMeshes = this.outlineMgr.outlineMeshes.filter((om) => !removedOutlines.has(om));
+    }
+  }
+
+  setBarnState(stage = 0, modules = []) {
+    const cleanStage = Math.max(0, Math.min(4, Math.floor(Number(stage) || 0)));
+    const cleanMods = Array.isArray(modules) ? [...modules].sort() : [];
+    const modsKey = cleanMods.join(',');
+    if (cleanStage === this.barnStage && modsKey === this.barnModulesKey) return;
+    this.barnStage = cleanStage;
+    this.barnModulesKey = modsKey;
+
+    while (this.barnRoot.children.length > 0) {
+      const ch = this.barnRoot.children[0];
+      this.barnRoot.remove(ch);
+      this._disposeDynamicGroup(ch);
+    }
+
+    let model;
+    if (cleanStage <= 0) {
+      // Этап 0: стройплощадка со стройматериалами и табличкой «СТРОЙКА АМБАРА»
+      model = new THREE.Group();
+      const mats = buildConstructionMaterials(this.textures);
+      mats.position.set(0, 0.02, 0.6);
+      mats.scale.setScalar(1.35);
+      model.add(mats);
+      const signTex = createSignTexture('СТРОЙКА АМБАРА', '#e07a24');
+      const signBoard = new THREE.Mesh(
+        new THREE.BoxGeometry(3.4, 1.05, 0.14),
+        new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.7 })
+      );
+      signBoard.position.set(0, 1.9, 3.6);
+      model.add(signBoard);
+      const postMat = new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.85 });
+      for (const px of [-1.25, 1.25]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.2, 0.18), postMat);
+        post.position.set(px, 1.1, 3.55);
+        model.add(post);
+      }
+    } else {
+      model = buildBarn(cleanStage, {
+        cutaway: false,
+        textures: this.textures,
+        modules: cleanMods
+      });
+    }
+
+    enableShadowsRecursive(model, true, true);
+    this.outlineMgr.addOutlineToGroup(model, 0.022);
+    this.barnRoot.add(model);
+  }
+
+  setTractorAttachment(attachmentId = 'none') {
+    const cleanId = attachmentId === 'cultivator' || attachmentId === 'baler' ? attachmentId : 'none';
+    if (this._activeAttachmentId === cleanId && this._parkedTractorAttachGroup) return;
+    this._activeAttachmentId = cleanId;
+    if (!this.parkedTractorGroup) return;
+
+    if (this._parkedTractorAttachGroup) {
+      this.parkedTractorGroup.remove(this._parkedTractorAttachGroup);
+      this._disposeDynamicGroup(this._parkedTractorAttachGroup);
+      this._parkedTractorAttachGroup = null;
+    }
+    if (cleanId === 'none') return;
+
+    const grp = cleanId === 'cultivator'
+      ? buildCultivatorAttachment(this.textures)
+      : buildBalerAttachment(this.textures);
+    grp.position.set(0, 0, -2.35);
+    grp.scale.setScalar(cleanId === 'cultivator' ? 0.78 : 0.74);
+    enableShadowsRecursive(grp, true, true);
+    this.outlineMgr.addOutlineToGroup(grp, 0.02);
+    this.parkedTractorGroup.add(grp);
+    this._parkedTractorAttachGroup = grp;
+  }
+
+  /**
+   * Высота пола под игроком (для плавного захода внутрь амбара и подъёма по лестнице на 2-й этаж).
+   */
+  getFloorHeightAt(x, z, isVehicle = false, currentFloorY = 0) {
+    if (this.barnStage < 1) return 0;
+    const lx = x - HUB_STATIONS.barn.pos.x;
+    const lz = z - HUB_STATIONS.barn.pos.z;
+
+    // 2-й этаж (сеновал), лестница и балкон — только пешком на Этапе 4
+    if (!isVehicle && this.barnStage >= 4) {
+      // Лестница: lx in [-1.28, 0.12], lz from +0.85 (внизу, y=0.42) до -2.55 (вверху, y=3.80)
+      if (lx >= -1.28 && lx <= 0.12 && lz <= 0.95 && lz >= -2.65) {
+        const t = Math.max(0, Math.min(1, (0.75 - lz) / 3.2));
+        return 0.42 + t * 3.38;
+      }
+      // Пол 2-го этажа (левая половина амбара)
+      if (lx >= -5.85 && lx <= -1.15 && lz >= -4.75 && lz <= 4.65 && currentFloorY >= 2.1) {
+        return 3.80;
+      }
+      // Передний смотровой балкон (доступен со 2-го этажа)
+      if (lx >= -2.35 && lx <= 2.35 && lz > 4.65 && lz <= 6.55 && currentFloorY >= 2.1) {
+        return 3.80;
+      }
+    }
+
+    // Основной пол 1-го этажа амбара
+    if (lx >= -6.1 && lx <= 6.1 && lz >= -5.1 && lz <= 5.1) {
+      return 0.42;
+    }
+    // Каменный пандус у ворот (lz от 5.1 до 6.2)
+    if (lx >= -2.6 && lx <= 2.6 && lz > 5.1 && lz <= 6.3) {
+      const t = Math.max(0, Math.min(1, (6.3 - lz) / 1.2));
+      return t * 0.42;
+    }
+    return 0;
   }
 
   resolvePlayerCollision(pos, playerRadius = 0.75) {
@@ -3778,6 +3690,29 @@ export class FarmWorld {
     }
     if (this.parkedCombineGroup?.visible) {
       pushOut(this.parkedCombineGroup.position.x, this.parkedCombineGroup.position.z, 2.35);
+    }
+
+    // Коллизии стен амбара (ворота по центру шириной 4.5м полностью открыты для входа и заезда!)
+    if (this.barnStage >= 2) {
+      const bx = HUB_STATIONS.barn.pos.x;
+      const bz = HUB_STATIONS.barn.pos.z;
+      const pushBox = (cx, cz, hx, hz) => {
+        const dx = pos.x - cx;
+        const dz = pos.z - cz;
+        const ox = (hx + playerRadius) - Math.abs(dx);
+        const oz = (hz + playerRadius) - Math.abs(dz);
+        if (ox > 0 && oz > 0) {
+          if (ox < oz) pos.x += dx >= 0 ? ox : -ox;
+          else pos.z += dz >= 0 ? oz : -oz;
+        }
+      };
+      // Левая, правая и задняя стены
+      pushBox(bx - 6.0, bz, 0.35, 5.15);
+      pushBox(bx + 6.0, bz, 0.35, 5.15);
+      pushBox(bx, bz - 5.0, 6.15, 0.35);
+      // Передняя стена слева и справа от ворот (проём |lx| < 2.25 свободен)
+      pushBox(bx - 4.15, bz + 5.0, 1.9, 0.35);
+      pushBox(bx + 4.15, bz + 5.0, 1.9, 0.35);
     }
   }
 }

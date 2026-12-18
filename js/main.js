@@ -26,6 +26,8 @@ import {
   WHEAT_PER_TRACTOR_BALE,
   WHEAT_PER_COMBINE_BALE,
   SEASON_CLEAR_THRESHOLD,
+  getSeasonYieldMultiplier,
+  getSeasonUnlockSummary,
   getMaxCarriedBales
 } from './config/balance.js';
 import {
@@ -168,6 +170,7 @@ async function boot() {
   let prevGameHour = 10.5;
   let steelSwingCount = 0;
   let tractorBaleCount = 0;
+  let cultivatorTickTimer = 0;
   let lastMoveMoving = false;
   let gameHour = 9.5; // 09:30 ясное утро
   let dayCycleTick = 0;
@@ -204,8 +207,11 @@ async function boot() {
     );
     farmWorld.setActiveRecipe(store.state.activeRecipeId || 'country_loaf');
     farmWorld.setVehiclePaint(paintId);
+    farmWorld.setFenceStyle(store.state.cosmetics?.fenceStyle || 'classic_ranch');
     farmWorld.setFoundArtifacts(store.state.foundArtifacts || []);
     farmWorld.setHubDecor(store.state.cosmetics?.ownedDecor || []);
+    farmWorld.setBarnState(store.state.barn?.stage || 0, store.state.barn?.modules || []);
+    farmWorld.setTractorAttachment(store.state.activeAttachmentId || 'none');
     fpRig?.setVehiclePaint(paintId);
     fpRig?.setFarmerOutfit(outfitId);
     remotePlayers?.setVehiclePaint(paintId);
@@ -281,6 +287,8 @@ async function boot() {
     }
     const snap = {
       season: store.state.season,
+      barn: store.state.barn || { stage: 0, modules: [] },
+      activeAttachmentId: store.state.activeAttachmentId || 'none',
       sharedVehicles,
       parkedVehicles: store.state.parkedVehicles,
       vehicleLocks: coopSession ? { ...coopSession.vehicleLocks } : { mini_tractor: null, combine_harvester: null },
@@ -327,6 +335,15 @@ async function boot() {
   function applySharedWorldDelta(d, isFullSnap = false) {
     if (!d) return;
     if (typeof d.season === 'number') store.state.season = d.season;
+    if (d.barn && typeof d.barn === 'object') {
+      store.state.barn = {
+        stage: Math.max(0, Math.min(4, Math.floor(Number(d.barn.stage) || 0))),
+        modules: Array.isArray(d.barn.modules) ? [...d.barn.modules] : []
+      };
+    }
+    if (typeof d.activeAttachmentId === 'string') {
+      store.state.activeAttachmentId = d.activeAttachmentId;
+    }
 
     if (Array.isArray(d.sharedVehicles)) {
       for (const vid of d.sharedVehicles) {
@@ -658,6 +675,7 @@ async function boot() {
         onRemoteSeasonReset: (newSeason) => {
           store.state.season = newSeason;
           wheatField?.replantAll();
+          if (screenState === 'barn') ui.renderBarn(store.state);
           persistFullSave();
           ui.showToast(`Начался общий Сезон ${newSeason}!`, 'gold');
         }
@@ -703,7 +721,7 @@ async function boot() {
 
   function handleOrderCompletion(orderRes) {
     if (!orderRes) return;
-    if (orderRes.completed) {
+    if (orderRes.completed && (orderRes.reward || 0) > 0) {
       sound.play('order_complete');
       ui.spawnFloatingNumber(`+${orderRes.reward}`, true);
       triggerHaptic([18, 28, 22]);
@@ -718,6 +736,14 @@ async function boot() {
       triggerHaptic([22, 32, 28]);
       ui.showToast(`Срочный заказ выполнен${streakTxt}! +${orderRes.urgentReward} монет`, 'gold');
       particles?.spawnStarBurst(playerCtrl.position.x, playerCtrl.position.y + 0.5, playerCtrl.position.z - 1.2, 24);
+    }
+    if (orderRes.contractCompleted && orderRes.contractMaterials) {
+      const m = orderRes.contractMaterials;
+      sound.play('order_complete');
+      triggerHaptic([16, 24, 20]);
+      ui.showToast(`Стройконтракт выполнен! +${m.timber || 0} брёвен, +${m.bricks || 0} кирп., +${m.blueprints || 0} черт.`, 'gold');
+      particles?.spawnStarBurst(playerCtrl.position.x, playerCtrl.position.y + 0.4, playerCtrl.position.z - 1.2, 20);
+      if (screenState === 'barn') ui.renderBarn(store.state);
     }
   }
 
@@ -936,6 +962,16 @@ async function boot() {
         sound.play('ui_failure');
       }
     },
+    onSelectFenceStyle: (styleId) => {
+      const res = store.setFenceStyle(styleId);
+      if (res.ok) {
+        syncWorldProgressionVisuals();
+        persistFullSave();
+        ui.renderShop(store.state);
+        sound.play('slot_tick');
+        ui.showToast(`Забор усадьбы: ${res.style.name}`, 'gold');
+      }
+    },
     onBuyOrEquipPaint: (paintId) => {
       const res = store.buyOrEquipVehiclePaint(paintId);
       if (res.ok) {
@@ -969,7 +1005,73 @@ async function boot() {
         persistFullSave();
         ui.renderShop(store.state);
         sound.play('ui_unlock');
-        ui.showToast(`Установлен декор: ${res.decor.name}!`, 'gold');
+        ui.showToast(`Установлен декор: ${res.item.name}!`, 'gold');
+      } else {
+        sound.play('ui_failure');
+      }
+    },
+    onBuyOrEquipAttachment: (attachmentId) => {
+      if (coopSession?.connected && !coopSession.isHost) {
+        sound.play('ui_warning');
+        ui.showToast('Навесные модули на трактор ставит хост комнаты!', 'warn');
+        return;
+      }
+      const res = store.buyOrEquipAttachment(attachmentId);
+      if (res.ok) {
+        syncWorldProgressionVisuals();
+        persistFullSave();
+        ui.renderShop(store.state);
+        sound.play(res.action === 'bought' ? 'ui_purchase' : 'ui_wood_click');
+        ui.showToast(
+          res.action === 'bought'
+            ? `Куплен модуль: ${res.attachment.name}!`
+            : `Установлен модуль: ${res.attachment.name}`,
+          'gold'
+        );
+      } else {
+        sound.play('ui_failure');
+      }
+    },
+    onBuildBarnStage: () => {
+      if (coopSession?.connected && !coopSession.isHost) {
+        sound.play('ui_warning');
+        ui.showToast('Амбар строит хост комнаты — ты можешь помогать с жатвой и тюками!', 'warn');
+        return;
+      }
+      const res = store.buildNextBarnStage();
+      if (res.ok) {
+        syncWorldProgressionVisuals();
+        runAchievementCheck();
+        persistFullSave();
+        ui.renderBarn(store.state);
+        sound.play('level_up');
+        triggerHaptic([24, 34, 26]);
+        ui.showToast(`Амбар: ${res.def.name} готов!`, 'gold');
+        particles?.spawnStarBurst(HUB_STATIONS.barn.pos.x, 3.5, HUB_STATIONS.barn.pos.z + 4.5, 32);
+      } else {
+        sound.play('ui_failure');
+        if (res.reason === 'requires_season') {
+          ui.showToast(`Откроется в Сезоне ${res.minSeason} («Новый сезон»)!`, 'warn');
+        } else {
+          ui.showToast('Не хватает стройматериалов или монет', 'warn');
+        }
+      }
+    },
+    onBuildBarnModule: (moduleId) => {
+      if (coopSession?.connected && !coopSession.isHost) {
+        sound.play('ui_warning');
+        ui.showToast('Амбар обустраивает хост комнаты!', 'warn');
+        return;
+      }
+      const res = store.buildBarnModule(moduleId);
+      if (res.ok) {
+        syncWorldProgressionVisuals();
+        runAchievementCheck();
+        persistFullSave();
+        ui.renderBarn(store.state);
+        sound.play('ui_unlock');
+        triggerHaptic([18, 28, 22]);
+        ui.showToast(`В амбаре установлен: ${res.def.name}!`, 'gold');
       } else {
         sound.play('ui_failure');
       }
@@ -1031,7 +1133,8 @@ async function boot() {
       persistFullSave();
       particles?.spawnStarBurst(playerCtrl.position.x, playerCtrl.position.y + 0.5, playerCtrl.position.z - 1.5, 22);
       ui.spawnFloatingNumber(`+${res.reward}`, true);
-      ui.showToast(`Сезон ${res.newSeason}! +${res.reward} монет и +15% к урожаю навсегда`, 'gold');
+      const seasonBonusPct = Math.round((getSeasonYieldMultiplier(res.newSeason) - 1) * 100);
+      ui.showToast(`Сезон ${res.newSeason}! +${res.reward} монет (урожай +${seasonBonusPct}%) — ${getSeasonUnlockSummary(res.newSeason)}`, 'gold');
     },
     onManualReplantField: () => {
       if (coopSession?.connected && !coopSession.isHost) {
@@ -1215,7 +1318,7 @@ async function boot() {
     },
     onTogglePause: () => {
       if (screenState === 'playing') ui.cb.onOpenPause();
-      else if (screenState === 'pause' || screenState === 'shop' || screenState === 'achievements') ui.cb.onResumeGame();
+      else if (screenState === 'pause' || screenState === 'shop' || screenState === 'achievements' || screenState === 'barn') ui.cb.onResumeGame();
       else if (screenState === 'settings') ui.cb.onCloseSettings();
       else if (screenState === 'coop') ui.cb.onCloseCoop();
     }
@@ -1293,6 +1396,7 @@ async function boot() {
     updateSunShadowTransform(true);
     wheatField.setLightingTheme(_sunDir, theme.sunsetWarmth);
     fpRig?.setHeadlightsLevel(theme.eveningLevel || 0);
+    remotePlayers?.setNightFactor(theme.eveningLevel || 0);
 
     playerCtrl.joystickScale = cfg.joystickSize || 1.0;
     playerCtrl.cameraShakeEnabled = cfg.cameraShake !== false;
@@ -1446,12 +1550,28 @@ async function boot() {
           const isHeavy = tool.id === 'combine_harvester';
           let actualBaleVal = baleSize;
           let denseTag = false;
+          const hasBaler = tool.id === 'mini_tractor' && store.state.activeAttachmentId === 'baler';
           if (tool.id === 'mini_tractor') {
             tractorBaleCount = (tractorBaleCount + 1) % 4;
             if (tractorBaleCount === 0) {
               actualBaleVal = Math.round(baleSize * 1.15);
               denseTag = true;
             }
+            if (hasBaler) {
+              actualBaleVal = Math.round(actualBaleVal * 1.20);
+              denseTag = true;
+            }
+          }
+          const autoLoadedToTrailer = hasBaler && store.getTrailerCapacity() > store.getTrailerBales('mini_tractor').length;
+          if (autoLoadedToTrailer) {
+            store.getTrailerBales('mini_tractor').push(actualBaleVal);
+            if (coopSession?.connected) {
+              coopSession.sendTrailerLoad('mini_tractor', [actualBaleVal]);
+            }
+            sound.play('bale_pack', { volume: 0.82 });
+            triggerHaptic(16);
+            ui.showToast(`Пресс-подборщик: плотный тюк (+${actualBaleVal}) в прицеп!`, 'gold');
+            continue;
           }
           const baleId = coopSession?.connected ? coopSession.nextBaleId() : null;
           farmWorld.spawnFieldBale(playerCtrl.position.x, playerCtrl.position.z, -_fwd.x, -_fwd.z, {
@@ -1523,6 +1643,23 @@ async function boot() {
   function handleInteract() {
     if (screenState !== 'playing') return;
 
+    if (nearStation === 'barn') {
+      screenState = 'barn';
+      playerCtrl?.setEnabled(false);
+      ui.setScreen('barn');
+      ui.renderBarn(store.state);
+      sound.play('ui_menu_open');
+      return;
+    }
+    if (nearStation === 'barn_workbench') {
+      screenState = 'shop';
+      playerCtrl?.setEnabled(false);
+      ui.setShopTab('attachments');
+      ui.setScreen('shop');
+      ui.renderShop(store.state);
+      sound.play('shop_open');
+      return;
+    }
     if (nearStation === 'achievements' || nearStation === 'artifacts') {
       ui.cb.onOpenAchievements(nearStation === 'artifacts' ? 'artifacts' : 'summary');
       return;
@@ -1558,7 +1695,7 @@ async function boot() {
       }
       const baleVal = nearBale.wheatValue || WHEAT_PER_TRACTOR_BALE;
       const res = store.pickupBale(baleVal);
-      const maxBales = getMaxCarriedBales(store.state.upgrades);
+      const maxBales = store.getMaxBales();
       if (res.ok) {
         const pickedId = nearBale.baleId;
         const pos = farmWorld.pickupBale(nearBale);
@@ -1850,13 +1987,31 @@ async function boot() {
       const artSpeedMult = 1 + getArtifactBonus(store.state.foundArtifacts, 'speed');
       const lightStepMult = (tool.id === 'rusty_scythe' && swingCooldownTimer > 0) ? 1.06 : 1.0;
       const speed = getMoveSpeed(store.state.upgrades, tool.id) * artSpeedMult * lightStepMult * (feverActive ? 1.25 : 1.0);
+      const curFloorY = Math.max(0, playerCtrl.position.y - fpRig.getEyeHeight());
+      const floorY = farmWorld.getFloorHeightAt(playerCtrl.position.x, playerCtrl.position.z, tool.isVehicle, curFloorY);
       const moveState = playerCtrl.update(
         dt,
         speed,
-        fpRig.getEyeHeight(),
+        fpRig.getEyeHeight() + floorY,
         (pos) => farmWorld.resolvePlayerCollision(pos, tool.isVehicle ? 1.35 : 0.72),
         { isVehicle: tool.isVehicle, extraRoll: lastRollKick, extraPitch: lastPitchKick }
       );
+
+      // Культиватор-борона (v2.7.0): рыхлит скошенную почву за трактором для быстрого золотого отрастания
+      if (screenState === 'playing' && tool.id === 'mini_tractor' && store.state.activeAttachmentId === 'cultivator' && moveState.isMoving) {
+        cultivatorTickTimer = (cultivatorTickTimer || 0) + dt;
+        if (cultivatorTickTimer >= 0.24) {
+          cultivatorTickTimer = 0;
+          playerCtrl.getForwardXZ(_fwd);
+          const rearX = playerCtrl.position.x - _fwd.x * 2.6;
+          const rearZ = playerCtrl.position.z - _fwd.z * 2.6;
+          const cres = wheatField.cultivateArea(rearX, rearZ, 3.1);
+          if (cres.cultivatedCount > 0) {
+            store.state.stats.cultivatedPlots = (store.state.stats.cultivatedPlots || 0) + cres.cultivatedCount;
+            particles?.spawnDustPuff?.(rearX, rearZ);
+          }
+        }
+      }
 
       updateSunShadowTransform(false);
 
@@ -2022,6 +2177,19 @@ async function boot() {
         nearStation = 'artifacts';
       }
       if (!nearStation) {
+        const barnPos = HUB_STATIONS.barn.interactPos;
+        const barnDist = Math.hypot(playerCtrl.position.x - barnPos.x, playerCtrl.position.z - barnPos.z);
+        if (barnDist <= HUB_STATIONS.barn.interactRadius) {
+          nearStation = 'barn';
+        } else if ((store.state.barn?.stage || 0) >= 3 && Array.isArray(store.state.barn?.modules) && store.state.barn.modules.includes('workbench')) {
+          const wbPos = HUB_STATIONS.barnWorkbench.interactPos;
+          const wbDist = Math.hypot(playerCtrl.position.x - wbPos.x, playerCtrl.position.z - wbPos.z);
+          if (wbDist <= HUB_STATIONS.barnWorkbench.interactRadius) {
+            nearStation = 'barn_workbench';
+          }
+        }
+      }
+      if (!nearStation) {
         const trPos = farmWorld.getParkedVehicleWorldPos('mini_tractor');
         if (trPos) {
           const td = Math.hypot(playerCtrl.position.x - trPos.x, playerCtrl.position.z - trPos.z);
@@ -2107,6 +2275,7 @@ async function boot() {
         _sunDir.copy(theme.sunDir).normalize();
         wheatField.setLightingTheme(_sunDir, theme.sunsetWarmth);
         fpRig?.setHeadlightsLevel(theme.eveningLevel || 0);
+        remotePlayers?.setNightFactor(theme.eveningLevel || 0);
       }
     }
 
@@ -2148,7 +2317,7 @@ async function boot() {
     if (coopSession?.connected) {
       const localPose = screenState === 'playing' ? {
         x: playerCtrl.position.x,
-        y: playerCtrl.position.y,
+        y: Math.max(0, playerCtrl.position.y - fpRig.getEyeHeight()),
         z: playerCtrl.position.z,
         yaw: playerCtrl.yaw,
         toolId: store.state.equippedToolId,

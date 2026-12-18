@@ -4,8 +4,8 @@
 // - Апгрейд переноски тюков (2 -> 6 шт.) и престиж «Новый сезон» (+15% урожая за 100% зачистку)
 // Не зависит от Three.js — используется и в игре, и в автотестах Node.
 
-export const GAME_VERSION = '2.6.2';
-export const CURRENT_SCHEMA_VERSION = 2;
+export const GAME_VERSION = '2.8.0';
+export const CURRENT_SCHEMA_VERSION = 3;
 
 export const WHEAT_PER_LOAF = 5;
 export const GOLDEN_WHEAT_MULTIPLIER = 2;
@@ -80,6 +80,20 @@ export const ACHIEVEMENTS = [
     description: 'Купить могучий комбайн «Колос-3000».',
     reward: 1500,
     check: (s) => Array.isArray(s.ownedTools) && s.ownedTools.includes('combine_harvester')
+  },
+  {
+    id: 'barn_builder',
+    title: 'Строитель амбара',
+    description: 'Возвести стены и крышу собственного амбара (Этап 2).',
+    reward: 450,
+    check: (s) => (s.barn?.stage || 0) >= 2
+  },
+  {
+    id: 'barn_master',
+    title: 'Хозяин усадьбы',
+    description: 'Полностью обустроить 1-й этаж амбара (Верстак, Склад и Уголок).',
+    reward: 800,
+    check: (s) => Array.isArray(s.barn?.modules) && s.barn.modules.length >= 3
   }
 ];
 
@@ -365,6 +379,16 @@ export function getRecipeById(recipeId) {
   return BAKERY_RECIPES.find((r) => r.id === recipeId) || BAKERY_RECIPES[0];
 }
 
+export const FENCE_STYLES = [
+  { id: 'classic_ranch', name: 'Фермерский', desc: 'Тёсаный брус на каменных тумбах с коваными скобами.', swatchA: '#a86f3e', swatchB: '#989184' },
+  { id: 'picket_white', name: 'Штакетник', desc: 'Уютный белый штакетник с кустиками и цветами.', swatchA: '#f6efe0', swatchB: '#4ca64c' },
+  { id: 'wattle_log', name: 'Плетень и брёвна', desc: 'Деревенский плетёный забор на брёвнах с верёвкой.', swatchA: '#8b5e32', swatchB: '#c49654' }
+];
+
+export function getFenceStyleById(styleId) {
+  return FENCE_STYLES.find((f) => f.id === styleId) || FENCE_STYLES[0];
+}
+
 export function getVehiclePaintById(paintId) {
   return VEHICLE_PAINTS.find((p) => p.id === paintId) || VEHICLE_PAINTS[0];
 }
@@ -414,9 +438,10 @@ export function getUpgradeCost(upgradeId, currentLevel) {
   return Math.round(def.baseCost * Math.pow(def.costScale, currentLevel));
 }
 
-export function getMaxCarriedBales(upgrades) {
+export function getMaxCarriedBales(upgrades, barn = null) {
   const lvl = upgrades?.baleCarry || 0;
-  return Math.min(MAX_CARRIED_BALES, BASE_MAX_CARRIED_BALES + lvl);
+  const rackBonus = Array.isArray(barn?.modules) && barn.modules.includes('storage_rack') ? 1 : 0;
+  return Math.min(MAX_CARRIED_BALES, BASE_MAX_CARRIED_BALES + lvl) + rackBonus;
 }
 
 export function getTrailerBaleCapacity(upgrades) {
@@ -426,7 +451,27 @@ export function getTrailerBaleCapacity(upgrades) {
 }
 
 export function getSeasonYieldMultiplier(season = 1) {
-  return 1 + Math.max(0, Math.floor(season) - 1) * 0.15;
+  // Мягкий неинфляционный бонус престижа: +5% за сезон, максимум +20% (главная награда — новый контент)
+  return 1 + Math.min(0.20, Math.max(0, Math.floor(season) - 1) * 0.05);
+}
+
+export function getSeasonUnlockSummary(season = 1) {
+  const s = Math.max(1, Math.floor(season));
+  if (s === 1) return 'Базовый сезон: стройка и обустройство 1-го этажа амбара.';
+  if (s === 2) return 'Открыт 2-й этаж амбара (сеновал и балкон) + волатильный рынок.';
+  return `Сезон ${s}: мастерские стройконтракты (+1 чертёж) и почётная табличка на амбаре.`;
+}
+
+export function getMarketStatesForSeason(season = 1) {
+  if (season >= 2) {
+    return [
+      { id: 'shortage', label: 'Острый дефицит', multiplier: 1.42, trend: 'up' },
+      { id: 'fair', label: 'Ярмарочный день', multiplier: 1.18, trend: 'up' },
+      { id: 'normal', label: 'Обычный спрос', multiplier: 1.0, trend: 'flat' },
+      { id: 'surplus', label: 'Переизбыток зерна', multiplier: 0.78, trend: 'down' }
+    ];
+  }
+  return MARKET_STATES;
 }
 
 export function getSeasonRewardCoins(season = 1) {
@@ -594,4 +639,162 @@ export function generateUrgentOrder(streak = 0, upgrades = {}, equippedToolId = 
     timeLeft: durationSec,
     durationSec
   };
+}
+
+
+// === v2.7.8: Горизонтальный мидгейм (навесное оборудование + стройконтракты) и эндгейм (Амбар) ===
+
+export const TRACTOR_ATTACHMENTS = [
+  {
+    id: 'none',
+    name: 'Без навески (стандарт)',
+    shortName: 'Стандарт',
+    description: 'Классическая жатка трактора без заднего модуля.',
+    price: 0,
+    requiresTool: 'mini_tractor'
+  },
+  {
+    id: 'cultivator',
+    name: 'Культиватор-борона',
+    shortName: 'Культиватор',
+    description: 'Рыхлит скошенную почву за трактором: пшеница быстрее отрастает, а шанс золотых колосьев ×2.5!',
+    price: 2200,
+    requiresTool: 'mini_tractor',
+    goldenBoostMult: 2.5
+  },
+  {
+    id: 'baler',
+    name: 'Пресс-подборщик',
+    shortName: 'Пресс',
+    description: 'Прессует плотные тюки (+20% зерна в тюке) и автоматически укладывает их в прицеп (если он куплен).',
+    price: 3400,
+    requiresTool: 'mini_tractor',
+    baleDensityMult: 1.2
+  }
+];
+
+export const BARN_STAGES = [
+  {
+    stage: 1,
+    name: 'Этап 1: Цоколь и каркас',
+    description: 'Каменный фундамент, ломаные дубовые стропила и строительные леса на севере двора.',
+    costCoins: 1500,
+    costMaterials: { timber: 3, bricks: 2, blueprints: 1 },
+    minSeason: 1
+  },
+  {
+    stage: 2,
+    name: 'Этап 2: Стены, крыша и ворота',
+    description: 'Красный дощатый амбар, черепичная крыша, вывеска «АМБАР», куполок с петушком и кованые фонари.',
+    costCoins: 3500,
+    costMaterials: { timber: 5, bricks: 4, blueprints: 2 },
+    minSeason: 1
+  },
+  {
+    stage: 3,
+    name: 'Этап 3: Интерьер 1-го этажа',
+    description: 'Открывает внутренние зоны амбара: гараж для техники, место под верстак, склад и уютный уголок.',
+    costCoins: 5500,
+    costMaterials: { timber: 6, bricks: 4, blueprints: 3 },
+    minSeason: 1
+  },
+  {
+    stage: 4,
+    name: 'Этап 4: Сеновал и балкон (Сезон 2+)',
+    description: 'Дубовая лестница на 2-й этаж, сеновал с бочками и смотровой балкон с навесом над всей фермой.',
+    costCoins: 7500,
+    costMaterials: { timber: 8, bricks: 5, blueprints: 4 },
+    minSeason: 2
+  }
+];
+
+export const BARN_MODULES = [
+  {
+    id: 'workbench',
+    name: 'Верстак механика',
+    description: 'Позволяет переключать навесные модули трактора и покраску прямо внутри амбара.',
+    costCoins: 1800,
+    costMaterials: { timber: 3, bricks: 1, blueprints: 1 },
+    minBarnStage: 3
+  },
+  {
+    id: 'storage_rack',
+    name: 'Стеллаж склада',
+    description: 'Бочки, мешки и банки мёда. Даёт +1 к максимальной переноске тюков в руках.',
+    costCoins: 2200,
+    costMaterials: { timber: 4, bricks: 2, blueprints: 1 },
+    minBarnStage: 3
+  },
+  {
+    id: 'cozy_corner',
+    name: 'Уютный уголок фермера',
+    description: 'Узорный ковёр, тёплая буржуйка с медным чайником и карта фермы. Ускоряет печь на +8%.',
+    costCoins: 2600,
+    costMaterials: { timber: 3, bricks: 3, blueprints: 2 },
+    minBarnStage: 3
+  }
+];
+
+export function getTractorAttachmentById(id) {
+  return TRACTOR_ATTACHMENTS.find((a) => a.id === id) || TRACTOR_ATTACHMENTS[0];
+}
+
+export function getBarnStageDef(stage) {
+  return BARN_STAGES.find((s) => s.stage === stage) || null;
+}
+
+export function getBarnModuleDef(moduleId) {
+  return BARN_MODULES.find((m) => m.id === moduleId) || null;
+}
+
+/**
+ * Генерирует строительный контракт, который выдаёт СТРОЙМАТЕРИАЛЫ (брёвна, кирпичи, чертежи),
+ * а не раздувает инфляцию монет.
+ */
+export function generateConstructionContract(completedCount = 0, season = 1, ownedTools = ['rusty_scythe']) {
+  const hasTractor = Array.isArray(ownedTools) && ownedTools.includes('mini_tractor');
+  const tierScale = 1 + Math.min(1.6, completedCount * 0.16) + (hasTractor ? 0.55 : 0);
+  const kind = completedCount % 3;
+  const extraBlueprint = season >= 3 ? 1 : 0;
+
+  if (kind === 0) {
+    const target = Math.max(180, Math.round(220 * tierScale));
+    return {
+      id: `cc_${completedCount}`,
+      type: 'harvest_wheat',
+      title: `Стройконтракт: скоси ${target} пшеницы`,
+      target,
+      progress: 0,
+      rewardMaterials: { timber: 3, bricks: 1, blueprints: 1 + extraBlueprint }
+    };
+  }
+  if (kind === 1) {
+    const target = Math.max(24, Math.round(28 * tierScale));
+    return {
+      id: `cc_${completedCount}`,
+      type: 'sell_bread',
+      title: `Стройконтракт: продай ${target} выпечки`,
+      target,
+      progress: 0,
+      rewardMaterials: { timber: 2, bricks: 3, blueprints: 1 + extraBlueprint }
+    };
+  }
+  const target = hasTractor ? Math.max(3, Math.round(3 + completedCount * 0.6)) : Math.max(10, Math.round(12 * tierScale));
+  return hasTractor
+    ? {
+        id: `cc_${completedCount}`,
+        type: 'deliver_bales',
+        title: `Стройконтракт: доставь ${target} тюков в пекарню`,
+        target,
+        progress: 0,
+        rewardMaterials: { timber: 2, bricks: 2, blueprints: 2 + extraBlueprint }
+      }
+    : {
+        id: `cc_${completedCount}`,
+        type: 'golden_wheat',
+        title: `Стройконтракт: собери ${target} золотых колосьев`,
+        target,
+        progress: 0,
+        rewardMaterials: { timber: 2, bricks: 2, blueprints: 2 + extraBlueprint }
+      };
 }

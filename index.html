@@ -195,10 +195,30 @@
           <button class="tab-btn" data-tab="player">Навыки</button>
           <button class="tab-btn" data-tab="bakery">Пекарня</button>
           <button class="tab-btn" data-tab="recipes">Выпечка</button>
+          <button class="tab-btn" data-tab="attachments">Навесное</button>
           <button class="tab-btn" data-tab="style">Стиль</button>
         </div>
       </div>
       <div id="shop-content" class="shop-grid"></div>
+    </div>
+  </div>
+
+  <!-- Модальное окно Амбара и стройконтрактов (v2.7.8) -->
+  <div id="barn-modal" class="modal-backdrop hidden">
+    <div class="cartoon-card wide-card shop-card">
+      <div class="shop-sticky-top">
+        <div class="modal-header">
+          <div class="shop-title-group">
+            <h2 class="modal-title">Амбар фермера</h2>
+            <div class="shop-balance">
+              <span id="barn-stage-badge">Этап 0 / 4</span>
+            </div>
+          </div>
+          <button class="icon-btn close-btn" id="btn-close-barn" aria-label="Закрыть">✕</button>
+        </div>
+        <div id="barn-materials-bar" class="shop-item-meta" style="margin-top:6px;font-weight:700;"></div>
+      </div>
+      <div id="barn-content" class="shop-grid"></div>
     </div>
   </div>
 
@@ -471,6 +491,6 @@
     <button id="btn-dismiss-rotate" class="mini-btn">Ок</button>
   </div>
 
-  <script type="module" src="./js/main.js?v=2.6.2"></script>
+  <script type="module" src="./js/main.js?v=2.8.0"></script>
 </body>
 </html>

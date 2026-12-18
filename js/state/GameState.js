@@ -29,11 +29,21 @@ import {
   getRecipeById,
   getRecipeSellPrice,
   getRecipeBakeTime,
+  FENCE_STYLES,
+  getFenceStyleById,
   getVehiclePaintById,
   getFarmerOutfitById,
   isToolUnlockedToBuy,
   generateBakeryOrder,
-  generateUrgentOrder
+  generateUrgentOrder,
+  TRACTOR_ATTACHMENTS,
+  BARN_STAGES,
+  BARN_MODULES,
+  getTractorAttachmentById,
+  getBarnStageDef,
+  getBarnModuleDef,
+  getMarketStatesForSeason,
+  generateConstructionContract
 } from '../config/balance.js';
 
 export const SAVE_STORAGE_KEY = 'golden_harvest_3d_save_v1';
@@ -80,6 +90,7 @@ export function createInitialGameState() {
     foundArtifacts: [],
     cosmetics: {
       vehiclePaint: 'classic_red',
+      fenceStyle: 'classic_ranch',
       farmerOutfit: 'classic',
       ownedPaints: ['classic_red'],
       ownedOutfits: ['classic'],
@@ -96,10 +107,13 @@ export function createInitialGameState() {
       totalCoinsEarned: 0,
       fieldsCleared: 0,
       ordersCompleted: 0,
+      bestOrderStreak: 0,
       treasuresFound: 0,
       balesDelivered: 0,
       maxCombo: 0,
-      maxClearedPercent: 0
+      maxClearedPercent: 0,
+      constructionContractsCompleted: 0,
+      cultivatedPlots: 0
     },
     onboarding: {
       harvestedFirstWheat: false,
@@ -108,6 +122,18 @@ export function createInitialGameState() {
       boughtFirstUpgrade: false
     },
     activeOrder: generateBakeryOrder(0, upgrades, 'rusty_scythe'),
+    barn: {
+      stage: 0,
+      modules: []
+    },
+    materials: {
+      timber: 0,
+      bricks: 0,
+      blueprints: 0
+    },
+    ownedAttachments: ['none'],
+    activeAttachmentId: 'none',
+    constructionContract: generateConstructionContract(0, 1, ['rusty_scythe']),
     fieldBitmask: null,
     fieldCount: 0,
     savedAt: Date.now()
@@ -208,10 +234,13 @@ export function migrateSaveData(raw) {
       totalCoinsEarned: Math.max(0, Math.floor(Number(raw.stats?.totalCoinsEarned) || 0)),
       fieldsCleared: Math.max(0, Math.floor(Number(raw.stats?.fieldsCleared) || 0)),
       ordersCompleted,
+      bestOrderStreak: Math.max(0, Math.floor(Number(raw.stats?.bestOrderStreak) || 0)),
       treasuresFound: Math.max(0, Math.floor(Number(raw.stats?.treasuresFound) || 0)),
       balesDelivered: Math.max(0, Math.floor(Number(raw.stats?.balesDelivered) || 0)),
       maxCombo: Math.max(0, Math.floor(Number(raw.stats?.maxCombo) || 0)),
-      maxClearedPercent: Math.max(0, Number(raw.stats?.maxClearedPercent) || 0)
+      maxClearedPercent: Math.max(0, Number(raw.stats?.maxClearedPercent) || 0),
+      constructionContractsCompleted: Math.max(0, Math.floor(Number(raw.stats?.constructionContractsCompleted) || 0)),
+      cultivatedPlots: Math.max(0, Math.floor(Number(raw.stats?.cultivatedPlots) || 0))
     },
     onboarding: {
       harvestedFirstWheat: Boolean(raw.onboarding?.harvestedFirstWheat),
@@ -228,6 +257,7 @@ export function migrateSaveData(raw) {
       : [],
     cosmetics: {
       vehiclePaint: VEHICLE_PAINTS.some((p) => p.id === raw.cosmetics?.vehiclePaint) ? raw.cosmetics.vehiclePaint : 'classic_red',
+      fenceStyle: FENCE_STYLES.some((f) => f.id === raw.cosmetics?.fenceStyle) ? raw.cosmetics.fenceStyle : 'classic_ranch',
       farmerOutfit: FARMER_OUTFITS.some((o) => o.id === raw.cosmetics?.farmerOutfit) ? raw.cosmetics.farmerOutfit : 'classic',
       ownedPaints: Array.isArray(raw.cosmetics?.ownedPaints)
         ? Array.from(new Set(['classic_red', ...raw.cosmetics.ownedPaints.filter((id) => VEHICLE_PAINTS.some((p) => p.id === id))]))
@@ -243,6 +273,49 @@ export function migrateSaveData(raw) {
     urgentOrderCooldown: Math.max(0, Number(raw.urgentOrderCooldown) || 120),
     orderStreak: Math.max(0, Math.floor(Number(raw.orderStreak) || 0)),
     activeOrder,
+    barn: {
+      stage: Math.max(0, Math.min(4, Math.floor(Number(raw.barn?.stage) || 0))),
+      modules: Array.isArray(raw.barn?.modules)
+        ? Array.from(new Set(raw.barn.modules.filter((id) => BARN_MODULES.some((m) => m.id === id))))
+        : []
+    },
+    materials: {
+      timber: Math.max(0, Math.floor(Number(raw.materials?.timber) || 0)),
+      bricks: Math.max(0, Math.floor(Number(raw.materials?.bricks) || 0)),
+      blueprints: Math.max(0, Math.floor(Number(raw.materials?.blueprints) || 0))
+    },
+    ownedAttachments: Array.isArray(raw.ownedAttachments)
+      ? Array.from(new Set(['none', ...raw.ownedAttachments.filter((id) => TRACTOR_ATTACHMENTS.some((a) => a.id === id))]))
+      : ['none'],
+    activeAttachmentId: (Array.isArray(raw.ownedAttachments) && raw.ownedAttachments.includes(raw.activeAttachmentId))
+      ? raw.activeAttachmentId
+      : 'none',
+    constructionContract: raw.constructionContract && typeof raw.constructionContract === 'object' && raw.constructionContract.target > 0
+      ? {
+          id: String(raw.constructionContract.id || 'cc_0'),
+          type: ['harvest_wheat', 'sell_bread', 'deliver_bales', 'golden_wheat'].includes(raw.constructionContract.type)
+            ? raw.constructionContract.type
+            : 'harvest_wheat',
+          title: String(raw.constructionContract.title || 'Стройконтракт'),
+          target: Math.max(1, Math.floor(Number(raw.constructionContract.target) || 100)),
+          progress: Math.max(0, Number(raw.constructionContract.progress) || 0),
+          rewardMaterials: {
+            timber: Number.isFinite(Number(raw.constructionContract.rewardMaterials?.timber))
+              ? Math.max(0, Math.floor(Number(raw.constructionContract.rewardMaterials.timber)))
+              : 2,
+            bricks: Number.isFinite(Number(raw.constructionContract.rewardMaterials?.bricks))
+              ? Math.max(0, Math.floor(Number(raw.constructionContract.rewardMaterials.bricks)))
+              : 1,
+            blueprints: Number.isFinite(Number(raw.constructionContract.rewardMaterials?.blueprints))
+              ? Math.max(0, Math.floor(Number(raw.constructionContract.rewardMaterials.blueprints)))
+              : 1
+          }
+        }
+      : generateConstructionContract(
+          Math.max(0, Math.floor(Number(raw.stats?.constructionContractsCompleted) || 0)),
+          Math.max(1, Math.floor(Number(raw.season) || 1)),
+          ownedTools
+        ),
     fieldBitmask: typeof raw.fieldBitmask === 'string' && raw.fieldBitmask.length > 0 ? raw.fieldBitmask : null,
     fieldCount: Math.max(0, Math.floor(Number(raw.fieldCount) || 0)),
     savedAt: Number(raw.savedAt) || Date.now()
@@ -289,17 +362,15 @@ export class GameStateStore {
     this.market.timeLeft -= dt;
     if (this.market.timeLeft > 0) return { changed: false, market: this.market };
 
-    // Выбираем следующее состояние рынка с учётом того, сколько недавно продали
-    let pool = MARKET_STATES.filter((m) => m.id !== this.market.id);
+    const states = getMarketStatesForSeason(this.state.season || 1);
+    let pool = states.filter((m) => m.id !== this.market.id);
     if (this.market.recentLoavesSold >= 16) {
-      // Если игрок недавно завалил рынок хлебом — выше шанс просадки или нормализации
-      pool = MARKET_STATES.filter((m) => m.id === 'surplus' || m.id === 'normal');
+      pool = states.filter((m) => m.id === 'surplus' || m.id === 'normal');
     } else if (this.market.id === 'surplus') {
-      // После переизбытка рынок восстанавливается к обычному или ярмарочному спросу
-      pool = MARKET_STATES.filter((m) => m.id === 'normal' || m.id === 'fair' || m.id === 'shortage');
+      pool = states.filter((m) => m.id === 'normal' || m.id === 'fair' || m.id === 'shortage');
     }
 
-    const next = pool[Math.floor(Math.random() * pool.length)] || MARKET_STATES[2];
+    const next = pool[Math.floor(Math.random() * pool.length)] || states[2];
     this.market.id = next.id;
     this.market.label = next.label;
     this.market.multiplier = next.multiplier;
@@ -329,7 +400,7 @@ export class GameStateStore {
   }
 
   getMaxBales() {
-    return getMaxCarriedBales(this.state.upgrades);
+    return getMaxCarriedBales(this.state.upgrades, this.state.barn);
   }
 
   getBestHandToolId() {
@@ -554,8 +625,42 @@ export class GameStateStore {
       }
     }
 
-    return completed
-      ? { completed: true, reward: totalReward, urgentReward, completedTitle, urgentCompleted, streak: this.state.orderStreak || 0 }
+    let contractCompleted = false;
+    let contractTitle = '';
+    let contractMaterials = null;
+    const cc = this.state.constructionContract;
+    if (cc && cc.type === type) {
+      cc.progress = Math.min(cc.target, (cc.progress || 0) + amount);
+      if (cc.progress >= cc.target) {
+        const rm = cc.rewardMaterials || { timber: 2, bricks: 1, blueprints: 1 };
+        this.state.materials = this.state.materials || { timber: 0, bricks: 0, blueprints: 0 };
+        this.state.materials.timber += rm.timber || 0;
+        this.state.materials.bricks += rm.bricks || 0;
+        this.state.materials.blueprints += rm.blueprints || 0;
+        this.state.stats.constructionContractsCompleted = (this.state.stats.constructionContractsCompleted || 0) + 1;
+        contractTitle = cc.title;
+        contractMaterials = { ...rm };
+        contractCompleted = true;
+        this.state.constructionContract = generateConstructionContract(
+          this.state.stats.constructionContractsCompleted,
+          this.state.season || 1,
+          this.state.ownedTools
+        );
+      }
+    }
+
+    return (completed || contractCompleted)
+      ? {
+          completed: true,
+          reward: totalReward,
+          urgentReward,
+          completedTitle,
+          urgentCompleted,
+          streak: this.state.orderStreak || 0,
+          contractCompleted,
+          contractTitle,
+          contractMaterials
+        }
       : { completed: false };
   }
 
@@ -579,6 +684,13 @@ export class GameStateStore {
     this.state.unlockedRecipes.push(recipeId);
     this.state.activeRecipeId = recipeId;
     return { ok: true, action: 'bought', recipe };
+  }
+
+  setFenceStyle(styleId) {
+    const style = getFenceStyleById(styleId);
+    if (!style || style.id !== styleId) return { ok: false };
+    this.state.cosmetics.fenceStyle = style.id;
+    return { ok: true, style };
   }
 
   buyOrEquipVehiclePaint(paintId) {
@@ -622,6 +734,84 @@ export class GameStateStore {
     return { ok: true, item };
   }
 
+  buyOrEquipAttachment(attachmentId) {
+    const att = getTractorAttachmentById(attachmentId);
+    if (!att || att.id !== attachmentId) return { ok: false, reason: 'unknown_attachment' };
+    if (att.id !== 'none' && !this.state.ownedTools.includes(att.requiresTool)) {
+      return { ok: false, reason: 'requires_tractor' };
+    }
+    this.state.ownedAttachments = Array.isArray(this.state.ownedAttachments) ? this.state.ownedAttachments : ['none'];
+    if (this.state.ownedAttachments.includes(attachmentId)) {
+      this.state.activeAttachmentId = attachmentId;
+      return { ok: true, action: 'equipped', attachment: att };
+    }
+    if (this.state.coins < att.price) {
+      return { ok: false, reason: 'insufficient_coins', cost: att.price };
+    }
+    this.state.coins -= att.price;
+    this.state.ownedAttachments.push(attachmentId);
+    this.state.activeAttachmentId = attachmentId;
+    return { ok: true, action: 'bought', attachment: att, cost: att.price };
+  }
+
+  hasMaterials(req) {
+    const m = this.state.materials || { timber: 0, bricks: 0, blueprints: 0 };
+    return (
+      (m.timber || 0) >= (req?.timber || 0) &&
+      (m.bricks || 0) >= (req?.bricks || 0) &&
+      (m.blueprints || 0) >= (req?.blueprints || 0)
+    );
+  }
+
+  spendMaterials(req) {
+    this.state.materials = this.state.materials || { timber: 0, bricks: 0, blueprints: 0 };
+    this.state.materials.timber = Math.max(0, (this.state.materials.timber || 0) - (req?.timber || 0));
+    this.state.materials.bricks = Math.max(0, (this.state.materials.bricks || 0) - (req?.bricks || 0));
+    this.state.materials.blueprints = Math.max(0, (this.state.materials.blueprints || 0) - (req?.blueprints || 0));
+  }
+
+  buildNextBarnStage() {
+    this.state.barn = this.state.barn || { stage: 0, modules: [] };
+    const nextStageNum = (this.state.barn.stage || 0) + 1;
+    const def = getBarnStageDef(nextStageNum);
+    if (!def) return { ok: false, reason: 'max_stage' };
+    if ((this.state.season || 1) < (def.minSeason || 1)) {
+      return { ok: false, reason: 'requires_season', minSeason: def.minSeason };
+    }
+    if (this.state.coins < def.costCoins) {
+      return { ok: false, reason: 'insufficient_coins', costCoins: def.costCoins };
+    }
+    if (!this.hasMaterials(def.costMaterials)) {
+      return { ok: false, reason: 'insufficient_materials', costMaterials: def.costMaterials };
+    }
+    this.state.coins -= def.costCoins;
+    this.spendMaterials(def.costMaterials);
+    this.state.barn.stage = nextStageNum;
+    return { ok: true, stage: nextStageNum, def };
+  }
+
+  buildBarnModule(moduleId) {
+    const def = getBarnModuleDef(moduleId);
+    if (!def) return { ok: false, reason: 'unknown_module' };
+    this.state.barn = this.state.barn || { stage: 0, modules: [] };
+    if ((this.state.barn.stage || 0) < (def.minBarnStage || 3)) {
+      return { ok: false, reason: 'requires_barn_stage', minBarnStage: def.minBarnStage };
+    }
+    if (this.state.barn.modules.includes(moduleId)) {
+      return { ok: false, reason: 'already_built' };
+    }
+    if (this.state.coins < def.costCoins) {
+      return { ok: false, reason: 'insufficient_coins', costCoins: def.costCoins };
+    }
+    if (!this.hasMaterials(def.costMaterials)) {
+      return { ok: false, reason: 'insufficient_materials', costMaterials: def.costMaterials };
+    }
+    this.state.coins -= def.costCoins;
+    this.spendMaterials(def.costMaterials);
+    this.state.barn.modules.push(moduleId);
+    return { ok: true, moduleId, def };
+  }
+
   setFieldSnapshot(bitmask, count) {
     this.state.fieldBitmask = bitmask || null;
     this.state.fieldCount = count || 0;
@@ -646,7 +836,8 @@ export class GameStateStore {
       return result;
     }
 
-    const cycleTime = getRecipeBakeTime(s.upgrades, recipe.id, s.foundArtifacts);
+    const cozyMult = Array.isArray(s.barn?.modules) && s.barn.modules.includes('cozy_corner') ? 1.08 : 1.0;
+    const cycleTime = Math.max(0.28, getRecipeBakeTime(s.upgrades, recipe.id, s.foundArtifacts) / cozyMult);
     const maxBatch = getOvenBatchLoaves(s.upgrades);
     s.bakeryBakeProgress += dt;
 
@@ -759,9 +950,13 @@ export class GameStateStore {
       activeRecipeId: s.activeRecipeId || 'country_loaf',
       unlockedRecipes: [...(s.unlockedRecipes || ['country_loaf'])],
       vehiclePaint: s.cosmetics?.vehiclePaint || 'classic_red',
+      fenceStyle: s.cosmetics?.fenceStyle || 'classic_ranch',
       ownedPaints: [...(s.cosmetics?.ownedPaints || ['classic_red'])],
       ownedDecor: [...(s.cosmetics?.ownedDecor || [])],
       season: s.season || 1,
+      barn: JSON.parse(JSON.stringify(s.barn || { stage: 0, modules: [] })),
+      ownedAttachments: [...(s.ownedAttachments || ['none'])],
+      activeAttachmentId: s.activeAttachmentId || 'none',
       fieldBitmask: s.fieldBitmask || null,
       fieldCount: s.fieldCount || 0
     };
@@ -790,10 +985,14 @@ export class GameStateStore {
     clone.unlockedRecipes = [...(soloBackup.unlockedRecipes || ['country_loaf'])];
     if (clone.cosmetics) {
       clone.cosmetics.vehiclePaint = soloBackup.vehiclePaint || 'classic_red';
+      clone.cosmetics.fenceStyle = soloBackup.fenceStyle || 'classic_ranch';
       clone.cosmetics.ownedPaints = [...(soloBackup.ownedPaints || ['classic_red'])];
       clone.cosmetics.ownedDecor = [...(soloBackup.ownedDecor || [])];
     }
     clone.season = soloBackup.season || 1;
+    if (soloBackup.barn) clone.barn = JSON.parse(JSON.stringify(soloBackup.barn));
+    if (soloBackup.ownedAttachments) clone.ownedAttachments = [...soloBackup.ownedAttachments];
+    if (soloBackup.activeAttachmentId) clone.activeAttachmentId = soloBackup.activeAttachmentId;
     clone.fieldBitmask = soloBackup.fieldBitmask || null;
     clone.fieldCount = soloBackup.fieldCount || 0;
     return clone;

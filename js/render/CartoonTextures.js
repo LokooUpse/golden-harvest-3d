@@ -543,10 +543,11 @@ export function createSignTexture(title, accentHex = '#f6b728') {
   ctx.strokeRect(8, 8, 1008, 304);
 
   ctx.fillStyle = '#22150c';
-  ctx.font = '900 124px "GoldenHarvestDisplay", "Trebuchet MS", sans-serif';
+  const fontSize = title.length > 11 ? 96 : 124;
+  ctx.font = `900 ${fontSize}px "GoldenHarvestDisplay", "Trebuchet MS", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(title, 512, 168);
+  ctx.fillText(title, 512, 168, 900);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -921,6 +922,281 @@ function createMeadowGrassTexture(aniso) {
   return finalizeTexture(canvas, { repeat: [3, 3], anisotropy: aniso });
 }
 
+
+// === v2.7.0 ULTRA текстуры для Амбара, интерьера и навесного оборудования ===
+function createBarnUltraTextures(anisotropy) {
+  const S = 512;
+  const out = {};
+
+  // 1. barnRedPlanks: вертикальные красные доски с AO-швами и гвоздями
+  {
+    const c = makeCanvas(S, S), ctx = c.getContext('2d');
+    const planks = 8, pw = S / planks;
+    for (let i = 0; i < planks; i++) {
+      const x0 = i * pw;
+      const sh = ((i * 37) % 21) - 10;
+      const r = Math.min(255, Math.max(0, 198 + sh));
+      const g = Math.min(255, Math.max(0, 50 + (sh >> 1)));
+      const b = Math.min(255, Math.max(0, 40 + (sh >> 1)));
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.fillRect(x0, 0, pw, S);
+      ctx.strokeStyle = `rgba(80,18,14,0.32)`;
+      ctx.lineWidth = 2;
+      for (let k = 0; k < 10; k++) {
+        const gx = x0 + 6 + ((k * 17 + i * 11) % (pw - 12));
+        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, S); ctx.stroke();
+      }
+      // Baked AO возле шва
+      ctx.fillStyle = 'rgba(50,10,8,0.22)';
+      ctx.fillRect(x0 + pw - 6, 0, 6, S);
+      ctx.fillStyle = 'rgba(240,105,88,0.5)';
+      ctx.fillRect(x0 + 3, 0, 2, S);
+      ctx.fillStyle = '#52120e';
+      ctx.fillRect(x0, 0, 4, S);
+      for (const ny of [48, 256, 464]) {
+        ctx.fillStyle = '#401814';
+        ctx.beginPath(); ctx.arc(x0 + pw * 0.5, ny, 4.2, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    out.barnRedPlanks = finalizeTexture(c, { anisotropy });
+  }
+
+  // 2. barnSign (1024x256): резная вывеска «АМБАР»
+  {
+    const c = makeCanvas(1024, 256), ctx = c.getContext('2d');
+    ctx.fillStyle = '#5c361c';
+    ctx.fillRect(0, 0, 1024, 256);
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = i % 2 === 0 ? '#623a1e' : '#573219';
+      ctx.fillRect(0, i * 64, 1024, 64);
+      ctx.fillStyle = '#381e0e';
+      ctx.fillRect(0, i * 64, 1024, 3);
+    }
+    ctx.strokeStyle = '#301a0c';
+    ctx.lineWidth = 18;
+    ctx.strokeRect(9, 9, 1006, 238);
+    ctx.strokeStyle = '#f4c648';
+    ctx.lineWidth = 8;
+    ctx.beginPath(); ctx.roundRect(24, 22, 976, 212, 18); ctx.stroke();
+    ctx.strokeStyle = '#a87222';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(38, 36, 948, 184, 12); ctx.stroke();
+    for (const bx of [58, 966]) {
+      for (const by of [56, 200]) {
+        ctx.fillStyle = '#eebe3e';
+        ctx.beginPath(); ctx.arc(bx, by, 12, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#482a10'; ctx.lineWidth = 3; ctx.stroke();
+      }
+    }
+    for (const sx of [150, 874]) {
+      ctx.fillStyle = '#f4c648';
+      ctx.beginPath();
+      ctx.moveTo(sx, 96); ctx.lineTo(sx + 20, 128); ctx.lineTo(sx, 160); ctx.lineTo(sx - 20, 128);
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.font = '900 124px "GoldenHarvestDisplay", "Trebuchet MS", sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#281408';
+    ctx.fillText('АМБАР', 518, 136);
+    ctx.fillStyle = '#ffe076';
+    ctx.fillText('АМБАР', 512, 130);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.min(16, Math.max(1, anisotropy));
+    tex.needsUpdate = true;
+    out.barnSign = tex;
+  }
+
+  // 3. roofShingles: черепица с тенью нахлёста
+  {
+    const c = makeCanvas(S, S), ctx = c.getContext('2d');
+    ctx.fillStyle = '#703228'; ctx.fillRect(0, 0, S, S);
+    const rows = 10, cols = 8, rh = S / rows, cw = S / cols;
+    for (let r = 0; r < rows; r++) {
+      const off = (r % 2) ? cw * 0.5 : 0;
+      for (let ci = -1; ci <= cols; ci++) {
+        const x0 = ci * cw + off, y0 = r * rh;
+        const sh = ((r * 19 + ci * 29) % 20) - 10;
+        ctx.fillStyle = `rgb(${124 + sh},${56 + (sh >> 1)},${44 + (sh >> 1)})`;
+        ctx.fillRect(x0, y0, cw - 2, rh - 2);
+        ctx.fillStyle = 'rgba(170,96,78,0.65)';
+        ctx.fillRect(x0 + 3, y0 + 2, cw - 8, 3);
+        ctx.fillStyle = 'rgba(56,22,16,0.55)';
+        ctx.fillRect(x0 + 2, y0 + rh - 6, cw - 4, 4);
+        ctx.strokeStyle = '#2e120e'; ctx.lineWidth = 3;
+        ctx.strokeRect(x0, y0, cw - 2, rh - 2);
+      }
+    }
+    out.roofShingles = finalizeTexture(c, { anisotropy });
+  }
+
+  // 4. oakWood: медовые дубовые доски с сучками и AO
+  {
+    const c = makeCanvas(S, S), ctx = c.getContext('2d');
+    const ph = S / 6;
+    for (let i = 0; i < 6; i++) {
+      const y0 = i * ph;
+      const sh = ((i * 23) % 19) - 9;
+      ctx.fillStyle = `rgb(${224 + sh},${182 + sh},${132 + sh})`;
+      ctx.fillRect(0, y0, S, ph);
+      ctx.strokeStyle = 'rgba(130,86,44,0.28)'; ctx.lineWidth = 2;
+      for (let g = 0; g < 8; g++) {
+        const gy = y0 + 8 + g * 9;
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(S, gy); ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(110,72,34,0.28)';
+      ctx.fillRect(0, y0 + ph - 4, S, 4);
+      ctx.fillStyle = '#7c542e';
+      ctx.fillRect(0, y0, S, 3);
+    }
+    out.oakWood = finalizeTexture(c, { anisotropy });
+  }
+
+  // 5. stoneFoundation: речной камень фундамента
+  {
+    const c = makeCanvas(S, S), ctx = c.getContext('2d');
+    ctx.fillStyle = '#6e685e'; ctx.fillRect(0, 0, S, S);
+    const rows = 6, cols = 6, rh = S / rows, cw = S / cols;
+    for (let r = 0; r < rows; r++) {
+      const off = (r % 2) ? cw * 0.5 : 0;
+      for (let ci = -1; ci <= cols; ci++) {
+        const x0 = ci * cw + off + 4, y0 = r * rh + 4;
+        const sh = ((r * 31 + ci * 17) % 24) - 12;
+        ctx.fillStyle = `rgb(${176 + sh},${170 + sh},${158 + sh})`;
+        ctx.beginPath(); ctx.roundRect(x0, y0, cw - 8, rh - 8, 12); ctx.fill();
+        ctx.strokeStyle = '#524c44'; ctx.lineWidth = 3; ctx.stroke();
+      }
+    }
+    out.stoneFoundation = finalizeTexture(c, { anisotropy });
+  }
+
+  // 6. brickPallet: красные кирпичи
+  {
+    const c = makeCanvas(S, S), ctx = c.getContext('2d');
+    ctx.fillStyle = '#cec4b2'; ctx.fillRect(0, 0, S, S);
+    const rows = 10, cols = 5, rh = S / rows, cw = S / cols;
+    for (let r = 0; r < rows; r++) {
+      const off = (r % 2) ? cw * 0.5 : 0;
+      for (let ci = -1; ci <= cols; ci++) {
+        const x0 = ci * cw + off + 3, y0 = r * rh + 3;
+        const sh = ((r * 13 + ci * 27) % 22) - 11;
+        ctx.fillStyle = `rgb(${190 + sh},${72 + (sh >> 1)},${52 + (sh >> 1)})`;
+        ctx.fillRect(x0, y0, cw - 6, rh - 6);
+        ctx.strokeStyle = '#68261c'; ctx.lineWidth = 2; ctx.strokeRect(x0, y0, cw - 6, rh - 6);
+      }
+    }
+    out.brickPallet = finalizeTexture(c, { anisotropy });
+  }
+
+  // 7. strawBale
+  {
+    const c = makeCanvas(S, S), ctx = c.getContext('2d');
+    ctx.fillStyle = '#e6b83a'; ctx.fillRect(0, 0, S, S);
+    for (let i = 0; i < 320; i++) {
+      const x0 = (i * 89) % S, y0 = (i * 53) % S;
+      ctx.strokeStyle = i % 3 === 0 ? '#fce078' : i % 3 === 1 ? '#c99322' : '#9c6e14';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x0 + 70, y0 + ((i % 7) - 3) * 3); ctx.stroke();
+    }
+    out.strawBale = finalizeTexture(c, { anisotropy });
+  }
+
+  // 8. burlapSack
+  {
+    const c = makeCanvas(S, S), ctx = c.getContext('2d');
+    ctx.fillStyle = '#e4d4b2'; ctx.fillRect(0, 0, S, S);
+    ctx.strokeStyle = '#c0ae8a'; ctx.lineWidth = 3;
+    for (let k = 0; k < S; k += 12) {
+      ctx.beginPath(); ctx.moveTo(k, 0); ctx.lineTo(k, S); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, k); ctx.lineTo(S, k); ctx.stroke();
+    }
+    out.burlapSack = finalizeTexture(c, { anisotropy });
+  }
+
+  // 9. wovenRug: узорный ковёр
+  {
+    const c = makeCanvas(S, S), ctx = c.getContext('2d');
+    ctx.fillStyle = '#922424'; ctx.fillRect(0, 0, S, S);
+    ctx.strokeStyle = '#e8b83e'; ctx.lineWidth = 14; ctx.strokeRect(22, 22, S - 44, S - 44);
+    ctx.strokeStyle = '#f5e0a8'; ctx.lineWidth = 6; ctx.strokeRect(50, 50, S - 100, S - 100);
+    const cx = S / 2, cy = S / 2;
+    ctx.fillStyle = '#b6342a';
+    ctx.beginPath(); ctx.moveTo(cx, 95); ctx.lineTo(S - 95, cy); ctx.lineTo(cx, S - 95); ctx.lineTo(95, cy); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#eec044';
+    ctx.beginPath(); ctx.moveTo(cx, 155); ctx.lineTo(S - 155, cy); ctx.lineTo(cx, S - 155); ctx.lineTo(155, cy); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#922424';
+    ctx.beginPath(); ctx.moveTo(cx, 205); ctx.lineTo(S - 205, cy); ctx.lineTo(cx, S - 205); ctx.lineTo(205, cy); ctx.closePath(); ctx.fill();
+    out.wovenRug = finalizeTexture(c, { anisotropy });
+  }
+
+  // 10. farmMap: карта фермы на стол
+  {
+    const c = makeCanvas(S, S), ctx = c.getContext('2d');
+    ctx.fillStyle = '#f2e4c0'; ctx.fillRect(0, 0, S, S);
+    ctx.strokeStyle = '#764c2a'; ctx.lineWidth = 8; ctx.strokeRect(16, 16, S - 32, S - 32);
+    ctx.fillStyle = '#ecc656'; ctx.beginPath(); ctx.arc(256, 256, 190, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#92662e'; ctx.lineWidth = 5; ctx.stroke();
+    ctx.fillStyle = '#c4baa6'; ctx.beginPath(); ctx.arc(256, 256, 46, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#cc342a'; ctx.fillRect(232, 76, 48, 36);
+    ctx.strokeStyle = '#927048'; ctx.lineWidth = 10; ctx.beginPath(); ctx.moveTo(256, 210); ctx.lineTo(256, 112); ctx.stroke();
+    out.farmMap = finalizeTexture(c, { anisotropy });
+  }
+
+  // 11. blueprintTex: синий чертёж
+  {
+    const c = makeCanvas(S, S), ctx = c.getContext('2d');
+    ctx.fillStyle = '#2060b6'; ctx.fillRect(0, 0, S, S);
+    ctx.strokeStyle = '#347ad0'; ctx.lineWidth = 2;
+    for (let k = 0; k < S; k += 32) {
+      ctx.beginPath(); ctx.moveTo(k, 0); ctx.lineTo(k, S); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, k); ctx.lineTo(S, k); ctx.stroke();
+    }
+    ctx.strokeStyle = '#f5faff'; ctx.lineWidth = 6;
+    ctx.strokeRect(32, 32, S - 64, S - 64);
+    ctx.beginPath(); ctx.moveTo(110, 260); ctx.lineTo(165, 145); ctx.lineTo(256, 95); ctx.lineTo(347, 145); ctx.lineTo(402, 260); ctx.closePath(); ctx.stroke();
+    ctx.strokeRect(120, 260, 272, 155);
+    ctx.strokeRect(210, 315, 92, 100);
+    out.blueprintTex = finalizeTexture(c, { anisotropy });
+  }
+
+  // 12. paintedMetal
+  {
+    const c = makeCanvas(S, S), ctx = c.getContext('2d');
+    ctx.fillStyle = '#eceef2'; ctx.fillRect(0, 0, S, S);
+    ctx.strokeStyle = '#b0b6c0'; ctx.lineWidth = 6; ctx.strokeRect(10, 10, S - 20, S - 20);
+    for (const rx of [34, S - 34]) {
+      for (const ry of [34, S / 2, S - 34]) {
+        ctx.fillStyle = '#9ea4ae'; ctx.beginPath(); ctx.arc(rx, ry, 7, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    out.paintedMetal = finalizeTexture(c, { anisotropy });
+  }
+
+  // 13. hazardStripes
+  {
+    const c = makeCanvas(S, S), ctx = c.getContext('2d');
+    ctx.fillStyle = '#f5c026'; ctx.fillRect(0, 0, S, S);
+    ctx.fillStyle = '#26262a';
+    for (let k = -S; k < S * 2; k += 96) {
+      ctx.beginPath(); ctx.moveTo(k, 0); ctx.lineTo(k + 46, 0); ctx.lineTo(k - 94, S); ctx.lineTo(k - 140, S); ctx.closePath(); ctx.fill();
+    }
+    out.hazardStripes = finalizeTexture(c, { anisotropy });
+  }
+
+  // 14. windowGlass
+  {
+    const c = makeCanvas(S, S), ctx = c.getContext('2d');
+    ctx.fillStyle = '#7ccef6'; ctx.fillRect(0, 0, S, S);
+    ctx.fillStyle = '#d6f4ff';
+    ctx.beginPath(); ctx.moveTo(0, 180); ctx.lineTo(180, 0); ctx.lineTo(260, 0); ctx.lineTo(0, 260); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#baeafc';
+    ctx.beginPath(); ctx.moveTo(0, 320); ctx.lineTo(320, 0); ctx.lineTo(360, 0); ctx.lineTo(0, 360); ctx.closePath(); ctx.fill();
+    out.windowGlass = finalizeTexture(c, { anisotropy });
+  }
+
+  return out;
+}
+
 export function createCartoonTextureSet(anisotropy = 4) {
   return {
     gradientMap: createToonGradientMap(),
@@ -963,6 +1239,7 @@ export function createCartoonTextureSet(anisotropy = 4) {
     honeyPieTop: createHoneyPieTexture(anisotropy),
     meadowGrass: createMeadowGrassTexture(anisotropy),
     awning: createAwningTexture(anisotropy),
-    contactShadow: createContactShadowTexture()
+    contactShadow: createContactShadowTexture(),
+    ...createBarnUltraTextures(anisotropy)
   };
 }

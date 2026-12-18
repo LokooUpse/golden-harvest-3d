@@ -344,6 +344,7 @@ export class FirstPersonRig {
     g.position.set(0, -0.92, -1.15);
 
     const redMat = this._mat({ color: 0xd93829, rimStrength: 0.25 });
+    this._tractorBodyMat = redMat;
     const darkMat = this._mat({ color: 0x2b2d34 });
     const yellowMat = this._mat({ color: 0xffc837, rimStrength: 0.3 });
     const metalMat = this._mat({ color: 0xb8c5d0 });
@@ -419,6 +420,7 @@ export class FirstPersonRig {
     g.position.set(0, -1.05, -1.15);
 
     const goldMat = this._mat({ color: 0xf4a81d, rimStrength: 0.25 });
+    this._combineBodyMat = goldMat;
     const redMat = this._mat({ color: 0xd93829, rimStrength: 0.25 });
     const darkMat = this._mat({ color: 0x262930 });
     const glassFrameMat = this._mat({ color: 0x3b3f4a });
