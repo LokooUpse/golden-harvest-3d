@@ -224,6 +224,9 @@ export class CoopSession {
     this._claimedBaleIds = new Set();
     this._claimedTreasures = new Set();
     this._pendingSnapChunks = new Map();
+    this._hasFullSnap = this.isHost;
+    this._joinRetryAccum = 0;
+    this._joinRetryCount = 0;
   }
 
   setTransport(sendFn) {
@@ -283,12 +286,19 @@ export class CoopSession {
     this.publish({ k: 'swing', t: toolId, dur: Number((duration || 0.44).toFixed(2)) });
   }
 
-  sendFieldCut(indices) {
-    if (!Array.isArray(indices) || indices.length === 0) return;
-    this.publish({
+  sendFieldCut(indices, meta = null) {
+    if ((!Array.isArray(indices) || indices.length === 0) && !meta) return;
+    const payload = {
       k: this.isHost ? 'field_cut' : 'intent_field_cut',
-      idx: indices
-    });
+      idx: Array.isArray(indices) ? indices : []
+    };
+    if (meta && Number.isFinite(Number(meta.x)) && Number.isFinite(Number(meta.z))) {
+      payload.x = Number(Number(meta.x).toFixed(2));
+      payload.z = Number(Number(meta.z).toFixed(2));
+      if (Number.isFinite(Number(meta.r))) payload.r = Number(Number(meta.r).toFixed(2));
+    }
+    if (meta && Number(meta.fc) > 0) payload.fc = Number(meta.fc) | 0;
+    this.publish(payload);
   }
 
   requestVehicleLock(vehicleId, lock, pose = null) {
@@ -385,6 +395,15 @@ export class CoopSession {
   step(dt, localPose, getSharedWorldStateFn = null) {
     if (!this.connected) return;
 
+    if (!this.isHost && !this._hasFullSnap && this._joinRetryCount < 8) {
+      this._joinRetryAccum += dt;
+      if (this._joinRetryAccum >= 2.0) {
+        this._joinRetryAccum = 0;
+        this._joinRetryCount++;
+        this.publish({ k: 'join_req', name: this.playerName });
+      }
+    }
+
     if (localPose) {
       this._posAccum += dt;
       if (this._posAccum >= 0.1) {
@@ -433,8 +452,14 @@ export class CoopSession {
   sendFullSnapshotToGuest(targetPid, fullSnap) {
     if (!this.isHost) return;
     // Отправляем общий стейт + чанкованный битмаск поля
-    const { bitmask, fieldCount, ...rest } = fullSnap;
-    this.publish({ k: 'full_snap', to: targetPid, data: rest, fieldCount: fieldCount || 0 });
+    const { bitmask, fieldCount, fieldTargetCount, ...rest } = fullSnap;
+    this.publish({
+      k: 'full_snap',
+      to: targetPid,
+      data: rest,
+      fieldCount: fieldCount || 0,
+      fieldTargetCount: fieldTargetCount || 0
+    });
 
     if (typeof bitmask === 'string' && bitmask.length > 0) {
       const chunkSize = 1800;
@@ -510,10 +535,18 @@ export class CoopSession {
         return;
       }
 
-      if (msg.k === 'intent_field_cut' && Array.isArray(msg.idx)) {
-        const applied = this.handlers.onRemoteFieldCut?.(msg.idx, pid);
+      if (msg.k === 'intent_field_cut' && (Array.isArray(msg.idx) || Number.isFinite(Number(msg.x)))) {
+        const meta = { x: msg.x, z: msg.z, r: msg.r, fc: msg.fc };
+        const applied = this.handlers.onRemoteFieldCut?.(msg.idx || [], pid, meta);
         if (applied && applied.length > 0) {
-          this.publish({ k: 'field_cut', idx: applied, from: pid });
+          const out = { k: 'field_cut', idx: applied, from: pid };
+          if (Number.isFinite(Number(msg.x)) && Number.isFinite(Number(msg.z))) {
+            out.x = msg.x;
+            out.z = msg.z;
+            if (Number.isFinite(Number(msg.r))) out.r = msg.r;
+          }
+          if (Number(msg.fc) > 0) out.fc = msg.fc;
+          this.publish(out);
         }
         return;
       }
@@ -603,16 +636,24 @@ export class CoopSession {
     }
 
     // --- Гость принимает авторитетные коммиты от Хоста ---
-    if (!this.hostId && ['host_hello', 'full_snap', 'world_delta'].includes(msg.k)) {
+    if (!this.hostId && ['host_hello', 'full_snap', 'world_delta', 'field_cut', 'veh_lock', 'bale_spawn', 'season_reset'].includes(msg.k)) {
       this.hostId = pid;
+    }
+    if (msg.k === 'host_hello') {
+      this.hostId = pid;
+      if (!this._hasFullSnap) {
+        this.publish({ k: 'join_req', name: this.playerName });
+      }
+      return;
     }
     if (this.hostId && pid !== this.hostId) return;
 
     if (msg.k === 'full_snap' && (!msg.to || msg.to === this.playerId)) {
+      this._hasFullSnap = true;
       if (msg.data?.vehicleLocks) {
         this.vehicleLocks = { ...this.vehicleLocks, ...msg.data.vehicleLocks };
       }
-      this.handlers.onApplyFullSnapshot?.(msg.data, msg.fieldCount || 0);
+      this.handlers.onApplyFullSnapshot?.(msg.data, msg.fieldCount || 0, msg.fieldTargetCount || 0);
       return;
     }
 
@@ -635,8 +676,9 @@ export class CoopSession {
       return;
     }
 
-    if (msg.k === 'field_cut' && msg.from !== this.playerId && Array.isArray(msg.idx)) {
-      this.handlers.onRemoteFieldCut?.(msg.idx, msg.from || pid);
+    if (msg.k === 'field_cut' && msg.from !== this.playerId && (Array.isArray(msg.idx) || Number.isFinite(Number(msg.x)))) {
+      const meta = { x: msg.x, z: msg.z, r: msg.r, fc: msg.fc };
+      this.handlers.onRemoteFieldCut?.(msg.idx || [], msg.from || pid, meta);
       return;
     }
 

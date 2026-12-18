@@ -810,8 +810,84 @@ export class WheatField {
     return { cultivatedCount };
   }
 
-  applyRemoteCutIndices(indices) {
-    if (!Array.isArray(indices) || indices.length === 0 || !this.state) {
+  _cutFlowersNear(centerX, centerZ, radius = 2.2) {
+    if (!this.flowerGrid || this.flowerGrid.length === 0) return;
+    const r2 = radius * radius;
+    const minCx = Math.max(0, Math.floor((centerX - radius + FIELD_HALF_SIZE) / CELL_SIZE));
+    const maxCx = Math.min(GRID_DIM - 1, Math.floor((centerX + radius + FIELD_HALF_SIZE) / CELL_SIZE));
+    const minCz = Math.max(0, Math.floor((centerZ - radius + FIELD_HALF_SIZE) / CELL_SIZE));
+    const maxCz = Math.min(GRID_DIM - 1, Math.floor((centerZ + radius + FIELD_HALF_SIZE) / CELL_SIZE));
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const fBucket = this.flowerGrid[cz * GRID_DIM + cx];
+        if (!fBucket || fBucket.length === 0) continue;
+        for (let k = 0; k < fBucket.length; k++) {
+          const f = this.flowerData[fBucket[k]];
+          if (!f.standing) continue;
+          const dx = f.x - centerX;
+          const dz = f.z - centerZ;
+          if (dx * dx + dz * dz > r2) continue;
+          f.standing = false;
+          f.cutTime = this._elapsed;
+          this._setFlowerMatrix(f, false);
+        }
+      }
+    }
+  }
+
+  applyRemoteCutCircle(centerX, centerZ, radius = 2.4, maxTufts = 48) {
+    if (!this.state || !Number.isFinite(centerX) || !Number.isFinite(centerZ)) {
+      return { applied: [], sampleX: 0, sampleZ: 0 };
+    }
+    const r = Math.max(0.8, Math.min(8.0, Number(radius) || 2.4));
+    const r2 = r * r;
+    const minCx = Math.max(0, Math.floor((centerX - r + FIELD_HALF_SIZE) / CELL_SIZE));
+    const maxCx = Math.min(GRID_DIM - 1, Math.floor((centerX + r + FIELD_HALF_SIZE) / CELL_SIZE));
+    const minCz = Math.max(0, Math.floor((centerZ - r + FIELD_HALF_SIZE) / CELL_SIZE));
+    const maxCz = Math.min(GRID_DIM - 1, Math.floor((centerZ + r + FIELD_HALF_SIZE) / CELL_SIZE));
+    this._dirtyMeshes.clear();
+    const applied = [];
+    let sampleX = centerX;
+    let sampleZ = centerZ;
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const bucket = this.grid[cz * GRID_DIM + cx];
+        if (!bucket || bucket.length === 0) continue;
+        for (let k = 0; k < bucket.length; k++) {
+          const i = bucket[k];
+          if (this.state[i] === 0) continue;
+          const dx = this.posX[i] - centerX;
+          const dz = this.posZ[i] - centerZ;
+          if (dx * dx + dz * dz > r2) continue;
+          this.state[i] = 0;
+          this.cutTime[i] = this._elapsed;
+          this.cutCount++;
+          this._setTuftMatrix(i, false);
+          this._spawnFallingStalk(this.posX[i], this.posZ[i], this.rotY[i], this.baseScale[i], dx || 0.6, dz || 0.4, this.isGolden[i] === 1);
+          applied.push(i);
+          sampleX = this.posX[i];
+          sampleZ = this.posZ[i];
+          if (applied.length >= maxTufts) break;
+        }
+        if (applied.length >= maxTufts) break;
+      }
+      if (applied.length >= maxTufts) break;
+    }
+    this._cutFlowersNear(centerX, centerZ, r);
+    for (const m of this._dirtyMeshes) m.instanceMatrix.needsUpdate = true;
+    return { applied, sampleX, sampleZ };
+  }
+
+  applyRemoteCutIndices(indices, meta = null) {
+    if (!this.state) return { applied: [], sampleX: 0, sampleZ: 0 };
+    // Если количество колосьев у отправителя временно отличалось, режем по точным мировым координатам!
+    const senderCount = meta && Number(meta.fc) > 0 ? Number(meta.fc) : 0;
+    const hasPos = meta && Number.isFinite(Number(meta.x)) && Number.isFinite(Number(meta.z));
+    if (senderCount > 0 && senderCount !== this.count && hasPos) {
+      return this.applyRemoteCutCircle(Number(meta.x), Number(meta.z), Number(meta.r) || 2.4, Math.max(12, Array.isArray(indices) ? indices.length + 6 : 24));
+    }
+    if (!Array.isArray(indices) || indices.length === 0) {
+      if (hasPos) return this.applyRemoteCutCircle(Number(meta.x), Number(meta.z), Number(meta.r) || 2.4);
       return { applied: [], sampleX: 0, sampleZ: 0 };
     }
     this._dirtyMeshes.clear();
@@ -825,16 +901,22 @@ export class WheatField {
       this.cutTime[i] = this._elapsed;
       this.cutCount++;
       this._setTuftMatrix(i, false);
+      this._spawnFallingStalk(this.posX[i], this.posZ[i], this.rotY[i], this.baseScale[i], 0.65, 0.45, this.isGolden[i] === 1);
       applied.push(i);
       sampleX = this.posX[i];
       sampleZ = this.posZ[i];
+    }
+    if (applied.length > 0) {
+      this._cutFlowersNear(sampleX, sampleZ, Math.max(1.8, Number(meta?.r) || 2.2));
+    } else if (hasPos) {
+      return this.applyRemoteCutCircle(Number(meta.x), Number(meta.z), Number(meta.r) || 2.4);
     }
     for (const m of this._dirtyMeshes) m.instanceMatrix.needsUpdate = true;
     return { applied, sampleX, sampleZ };
   }
 
   exportBitmask() {
-    if (!this.state || this.count <= 0) return { bitmask: null, count: 0 };
+    if (!this.state || this.count <= 0) return { bitmask: null, count: 0, targetCount: this.targetCount };
     const byteLen = Math.ceil(this.count / 8);
     const bytes = new Uint8Array(byteLen);
     for (let i = 0; i < this.count; i++) {
@@ -845,9 +927,9 @@ export class WheatField {
     let bin = '';
     for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
     try {
-      return { bitmask: btoa(bin), count: this.count };
+      return { bitmask: btoa(bin), count: this.count, targetCount: this.targetCount };
     } catch (_) {
-      return { bitmask: null, count: 0 };
+      return { bitmask: null, count: 0, targetCount: this.targetCount };
     }
   }
 

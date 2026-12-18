@@ -19,10 +19,10 @@ const gameStateMod = await import(
   toDataUrl('js/state/GameState.js', (src) => src.replace('../config/balance.js', balanceDataUrl))
 );
 
-console.log('Running Golden Harvest 3D v2.8.2 unit tests...');
+console.log('Running Golden Harvest 3D v2.8.3 unit tests...');
 
 // 1. Линейка инструментов, жёсткий ребаланс экономики и медленная техника
-assert.equal(balance.GAME_VERSION, '2.8.2');
+assert.equal(balance.GAME_VERSION, '2.8.3');
 assert.equal(balance.TOOLS.length, 6);
 assert.equal(balance.TOOLS[0].id, 'rusty_scythe');
 assert.equal(balance.TOOLS[3].id, 'brushcutter');
@@ -608,6 +608,75 @@ assert.ok(mainSrc.includes("screenState === 'barn'"), 'Escape должен за�
   wheatField.update(15.0, 16.0, 20, 20, { x: 20, z: 20 });
   wheatField.replantAll();
 
+  // v2.8.3 Кооп-синхронизация поля пшеницы при разных пресетах плотности (Хост 6000 vs Гость 3800)
+  const hostField = new WheatField(scene, rendererCtx, textures, 6000);
+  const guestField = new WheatField(scene, rendererCtx, textures, 3800);
+  assert.notEqual(hostField.count, guestField.count, 'Исходные поля на разных пресетах имеют разное число колосьев');
+  const hostPreCut = hostField.mowArea(22, 18, 1, 0, 3.2, 2.2, 20, { active: false });
+  assert.ok(hostPreCut.cutTufts > 0, 'Хост должен скосить пшеницу перед подключением гостя');
+  const hostBm = hostField.exportBitmask();
+  assert.equal(hostBm.targetCount, 6000, 'exportBitmask должен возвращать targetCount для точного rebuild у гостя');
+
+  let guestAppliedBm = false;
+  const hostBus = [];
+  const guestBus = [];
+  const { CoopSession } = await import(`file://${tmpRoot}/js/net/SupabaseCoopClient.mjs`);
+  const hostSess = new CoopSession({
+    playerId: 'host_w', playerName: 'Хост', isHost: true, roomCode: 'SYNC',
+    sendFn: (m) => guestBus.push(m),
+    handlers: {
+      onBuildFullSnapshot: () => ({
+        season: 1,
+        fieldCount: hostBm.count,
+        fieldTargetCount: hostBm.targetCount,
+        bitmask: hostBm.bitmask
+      }),
+      onRemoteFieldCut: (idx, _pid, meta) => hostField.applyRemoteCutIndices(idx, meta).applied
+    }
+  });
+  const guestSess = new CoopSession({
+    playerId: 'guest_w', playerName: 'Гость', isHost: false, roomCode: 'SYNC',
+    sendFn: (m) => hostBus.push(m),
+    handlers: {
+      onApplyFullSnapshot: (_data, fieldCount, fieldTargetCount) => {
+        if (fieldTargetCount > 0 && guestField.targetCount !== fieldTargetCount) {
+          guestField.rebuild(fieldTargetCount);
+        }
+        assert.equal(guestField.count, fieldCount, 'После rebuild по fieldTargetCount число колосьев у гостя 1-в-1 как у хоста');
+      },
+      onApplyFieldBitmask: (bm) => {
+        guestAppliedBm = guestField.applyBitmask(bm, hostBm.count);
+      },
+      onRemoteFieldCut: (idx, _pid, meta) => guestField.applyRemoteCutIndices(idx, meta).applied
+    }
+  });
+  const flushCoop = () => {
+    for (let guard = 0; guard < 12 && (hostBus.length || guestBus.length); guard++) {
+      while (hostBus.length) hostSess.handleMessage(hostBus.shift());
+      while (guestBus.length) guestSess.handleMessage(guestBus.shift());
+    }
+  };
+  hostSess.markConnected();
+  guestSess.markConnected();
+  flushCoop();
+  assert.equal(guestAppliedBm, true, 'Битмаск поля хоста должен успешно примениться на госте');
+  assert.equal(guestField.cutCount, hostField.cutCount, 'Число скошенных колосьев после full_snap совпадает');
+
+  // Гость косит новый участок -> у хоста те же самые колосья мгновенно исчезают!
+  const guestCut = guestField.mowArea(-24, 20, 0, 1, 3.0, 2.0, 15, { active: false });
+  assert.ok(guestCut.cutTufts > 0);
+  guestSess.sendFieldCut(guestCut.cutIndices, { x: guestCut.sampleX, z: guestCut.sampleZ, r: 3.0, fc: guestField.count });
+  flushCoop();
+  for (const idx of guestCut.cutIndices) {
+    assert.equal(hostField.state[idx], 0, `Колос #${idx}, скошенный гостем, должен исчезнуть у хоста`);
+  }
+
+  // Фоллбэк по мировым координатам, даже если fc временно не совпал
+  const fallbackField = new WheatField(scene, rendererCtx, textures, 3800);
+  const beforeFb = fallbackField.cutCount;
+  const fbRes = fallbackField.applyRemoteCutIndices([999999], { x: 24, z: -22, r: 3.2, fc: 99999 });
+  assert.ok(fbRes.applied.length > 0 && fallbackField.cutCount > beforeFb, 'Фоллбэк по мировым координатам должен косить пшеницу даже при расхождении счётчика');
+
   const particles = new ParticleSystem(scene, rendererCtx, textures);
   particles.spawnWheatBurst(10, 10, 10);
   particles.spawnStarBurst(10, 1.2, 10, 8);
@@ -693,6 +762,6 @@ const fRes2 = fenceStore.setFenceStyle('wattle_log');
 assert.equal(fRes2.ok, true);
 assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 
-console.log('✅ All v2.8.2 unit + 3D smoke + static audit tests passed!');
+console.log('✅ All v2.8.3 unit + 3D smoke + static audit tests passed!');
 
 

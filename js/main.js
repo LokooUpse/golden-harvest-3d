@@ -114,6 +114,7 @@ async function boot() {
   let remotePlayers = null;
   let soloFarmBackup = null;
   let pendingHostFieldCount = 0;
+  let pendingHostFieldTargetCount = 0;
   let rendererCtx = null;
   let postFx = null;
   let scene = null;
@@ -306,6 +307,8 @@ async function boot() {
       unlockedRecipes: store.state.unlockedRecipes || ['country_loaf'],
       vehiclePaint: store.state.cosmetics?.vehiclePaint || 'classic_red',
       ownedDecor: store.state.cosmetics?.ownedDecor || [],
+      fenceStyle: store.state.cosmetics?.fenceStyle || 'classic_ranch',
+      fieldTargetCount: wheatField ? wheatField.targetCount : 0,
       market: {
         label: store.market.label,
         multiplier: store.market.multiplier,
@@ -327,6 +330,7 @@ async function boot() {
         const bm = wheatField.exportBitmask();
         snap.bitmask = bm.bitmask;
         snap.fieldCount = bm.count;
+        snap.fieldTargetCount = bm.targetCount || wheatField.targetCount;
       }
     }
     return snap;
@@ -383,6 +387,13 @@ async function boot() {
     }
     if (Array.isArray(d.ownedDecor) && store.state.cosmetics) {
       store.state.cosmetics.ownedDecor = Array.from(new Set([...store.state.cosmetics.ownedDecor, ...d.ownedDecor]));
+    }
+    if (typeof d.fenceStyle === 'string' && store.state.cosmetics) {
+      store.state.cosmetics.fenceStyle = d.fenceStyle;
+      if (Array.isArray(store.state.cosmetics.ownedFences) && !store.state.cosmetics.ownedFences.includes(d.fenceStyle)) {
+        store.state.cosmetics.ownedFences.push(d.fenceStyle);
+      }
+      farmWorld?.setFenceStyle?.(d.fenceStyle);
     }
     if (typeof d.bakeryHopperWheat === 'number') store.state.bakeryHopperWheat = d.bakeryHopperWheat;
     if (typeof d.bakeryBakeProgress === 'number') store.state.bakeryBakeProgress = d.bakeryBakeProgress;
@@ -456,6 +467,7 @@ async function boot() {
     const wasGuest = Boolean(coopSession && !coopSession.isHost);
     coopSession = null;
     pendingHostFieldCount = 0;
+    pendingHostFieldTargetCount = 0;
     remotePlayers?.clearAll();
     if (wasGuest && soloFarmBackup) {
       const backup = soloFarmBackup;
@@ -463,7 +475,7 @@ async function boot() {
       store.restoreSoloFarmBackup(backup);
       farmWorld?.clearAllFieldBales();
       const desiredCount = WHEAT_DENSITY_COUNTS[settings.wheatDensity] || 11000;
-      if (wheatField && wheatField.count !== desiredCount) {
+      if (wheatField && wheatField.targetCount !== desiredCount) {
         wheatField.rebuild(desiredCount);
       }
       if (wheatField) {
@@ -528,7 +540,7 @@ async function boot() {
           ui.showToast(`${name} покинул ферму`);
         },
         onBuildFullSnapshot: () => buildSharedWorldSnapshot(true),
-        onApplyFullSnapshot: (data, fieldCount) => {
+        onApplyFullSnapshot: (data, fieldCount, fieldTargetCount) => {
           if (!soloFarmBackup) {
             if (wheatField) {
               const bm = wheatField.exportBitmask();
@@ -537,7 +549,11 @@ async function boot() {
             soloFarmBackup = store.captureSoloFarmBackup();
           }
           pendingHostFieldCount = fieldCount || 0;
-          if (wheatField && fieldCount > 0 && wheatField.count !== fieldCount) {
+          const resolvedTarget = Number(fieldTargetCount) || Number(data?.fieldTargetCount) || 0;
+          pendingHostFieldTargetCount = resolvedTarget;
+          if (wheatField && resolvedTarget > 0 && wheatField.targetCount !== resolvedTarget) {
+            wheatField.rebuild(resolvedTarget);
+          } else if (wheatField && !resolvedTarget && fieldCount > 0 && wheatField.count !== fieldCount) {
             wheatField.rebuild(fieldCount);
           }
           applySharedWorldDelta(data, true);
@@ -545,16 +561,19 @@ async function boot() {
         },
         onApplyFieldBitmask: (bitmask) => {
           if (wheatField && bitmask) {
-            const targetCount = pendingHostFieldCount || wheatField.count;
-            if (wheatField.count !== targetCount) wheatField.rebuild(targetCount);
-            wheatField.applyBitmask(bitmask, targetCount);
+            if (pendingHostFieldTargetCount > 0 && wheatField.targetCount !== pendingHostFieldTargetCount) {
+              wheatField.rebuild(pendingHostFieldTargetCount);
+            }
+            const expectedCount = pendingHostFieldCount || wheatField.count;
+            wheatField.applyBitmask(bitmask, expectedCount);
           }
         },
         onApplyWorldDelta: (d) => applySharedWorldDelta(d, false),
-        onRemoteFieldCut: (indices) => {
+        onRemoteFieldCut: (indices, _fromPid, meta) => {
           if (!wheatField) return [];
-          const res = wheatField.applyRemoteCutIndices(indices);
+          const res = wheatField.applyRemoteCutIndices(indices, meta);
           if (res.applied.length > 0) {
+            wheatField.triggerCutWave(res.sampleX, res.sampleZ, 0.95);
             particles?.spawnWheatBurst(res.sampleX, res.sampleZ, Math.min(18, 4 + res.applied.length * 2));
             if (playerCtrl) sound.playAt('harvest_snip', res.sampleX, res.sampleZ, playerCtrl.position.x, playerCtrl.position.z, { volume: 0.7, listenerYaw: playerCtrl.yaw });
           }
@@ -1406,7 +1425,10 @@ async function boot() {
     ui.applyMobileControlTuning(cfg);
 
     if (rebuildWheat) {
-      wheatField.rebuild(WHEAT_DENSITY_COUNTS[cfg.wheatDensity] || 11000);
+      const keepHostGrid = coopSession?.connected && !coopSession.isHost && pendingHostFieldTargetCount > 0;
+      if (!keepHostGrid) {
+        wheatField.rebuild(WHEAT_DENSITY_COUNTS[cfg.wheatDensity] || 11000);
+      }
     }
   }
 
@@ -1526,7 +1548,12 @@ async function boot() {
         hitStopTimer = 0.028;
       }
       if (coopSession?.connected && res.cutIndices?.length > 0) {
-        coopSession.sendFieldCut(res.cutIndices);
+        coopSession.sendFieldCut(res.cutIndices, {
+          x: res.sampleX,
+          z: res.sampleZ,
+          r: Math.max(tool.reach || 2.2, (tool.width || 1.6) * 0.65),
+          fc: wheatField.count
+        });
       }
       if (tool.isVehicle || tool.id === 'brushcutter') {
         fpRig.triggerMowVibration();
