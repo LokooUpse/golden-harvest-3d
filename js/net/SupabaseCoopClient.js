@@ -471,7 +471,7 @@ export class CoopSession {
         pid,
         name: msg.name || prev.name || 'Друг',
         x: Number(msg.x) || 0,
-        y: Number(msg.y) || 1.72,
+        y: Number.isFinite(Number(msg.y)) ? Math.max(0, Number(msg.y)) : 0,
         z: Number(msg.z) || 0,
         yaw: Number(msg.yaw) || 0,
         toolId: msg.t || 'rusty_scythe',
@@ -499,7 +499,7 @@ export class CoopSession {
         const peer = {
           pid,
           name: msg.name || 'Друг',
-          x: 0, y: 1.72, z: 7.2, yaw: 0,
+          x: 0, y: 0, z: 7.2, yaw: 0,
           toolId: 'rusty_scythe', carriedBales: 0, isMoving: false,
           lastSeen: Date.now()
         };

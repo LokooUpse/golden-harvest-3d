@@ -226,7 +226,8 @@ export class RemotePlayerManager {
           isMoving: rec.isMoving,
           isSwinging: rec.isSwinging,
           swingProgress,
-          carriedBales: rec.carriedBales
+          carriedBales: rec.carriedBales,
+          toolId: rec.toolId
         });
         for (let i = 0; i < rec.farmer.baleMeshes.length; i++) {
           rec.farmer.baleMeshes[i].visible = i < rec.carriedBales;

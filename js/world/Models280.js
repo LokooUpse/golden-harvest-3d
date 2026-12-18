@@ -570,20 +570,85 @@ export function buildRiggedFarmer280(matFactory, tex) {
   const leftArm = buildArm(-1);
   const rightArm = buildArm(1);
 
-  // Коса в правой руке (toolSocket)
+  // Реальные ручные инструменты в правой руке (toolSocket): переключаются по rec.toolId!
   const toolSocket = new THREE.Group();
   toolSocket.position.set(0, -0.06, 0.04);
+  // Наклон вниз-вперёд, чтобы инструмент смотрел к пшенице, а не торчал вверх в лицо!
+  toolSocket.rotation.x = 0.58;
   rightArm.hand.add(toolSocket);
 
-  const scytheHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.030, 1.38, 8), woodMat);
-  scytheHandle.rotation.x = Math.PI / 2;
-  scytheHandle.position.set(0, -0.04, 0.48);
-  toolSocket.add(scytheHandle);
+  const rustyMat = matFactory({ color: 0x8b5a3c });
+  const goldBladeMat = matFactory({ color: 0xffd23f, emissive: 0xd99b18, emissiveIntensity: 0.25 });
+  const trimmerRedMat = matFactory({ color: 0xe64833 });
+  const trimmerDarkMat = matFactory({ map: tex.castIron, color: 0xffffff });
 
-  const scytheBlade = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.03, 0.14), steelMat);
-  scytheBlade.position.set(-0.30, -0.04, 1.12);
-  scytheBlade.rotation.y = 0.24;
-  toolSocket.add(scytheBlade);
+  const buildScytheTool = (bladeMat, isDouble = false) => {
+    const tg = new THREE.Group();
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 1.36, 8), woodMat);
+    shaft.rotation.x = Math.PI / 2;
+    shaft.position.set(0, 0, 0.42);
+    tg.add(shaft);
+    // Поперечная рукоятка (лучок)
+    const nib = noOut(new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.18, 6), woodMat));
+    nib.rotation.z = Math.PI / 2;
+    nib.position.set(-0.08, 0.02, 0.18);
+    tg.add(nib);
+    // Лезвие внизу спереди
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.028, 0.13), bladeMat);
+    blade.position.set(-0.28, 0, 1.06);
+    blade.rotation.y = 0.24;
+    tg.add(blade);
+    if (isDouble) {
+      const blade2 = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.028, 0.13), bladeMat);
+      blade2.position.set(0.28, 0, 1.06);
+      blade2.rotation.y = -0.24;
+      tg.add(blade2);
+    }
+    return tg;
+  };
+
+  // 4. Электротриммер (brushcutter)
+  const buildTrimmerTool = () => {
+    const tg = new THREE.Group();
+    // Красный моторный блок сзади у локтя
+    const motor = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.26), trimmerRedMat);
+    motor.position.set(0, 0.04, -0.18);
+    tg.add(motor);
+    // Длинная алюминиевая штанга
+    const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 1.32, 8), steelMat);
+    boom.rotation.x = Math.PI / 2;
+    boom.position.set(0, 0, 0.44);
+    tg.add(boom);
+    // D-образная рукоятка
+    const handleLoop = noOut(new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.018, 6, 12), trimmerDarkMat));
+    handleLoop.position.set(0, 0.08, 0.24);
+    tg.add(handleLoop);
+    // Красный защитный кожух у земли
+    const guard = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.21, 0.06, 12, 1, false, -Math.PI * 0.6, Math.PI * 1.2), trimmerRedMat);
+    guard.position.set(0, -0.02, 1.08);
+    tg.add(guard);
+    // Вращающаяся режущая головка с леской
+    const head = new THREE.Group();
+    head.position.set(0, -0.06, 1.08);
+    const spool = noOut(new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.06, 10), trimmerDarkMat));
+    head.add(spool);
+    const line = noOut(new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.012, 0.016), goldBladeMat));
+    head.add(line);
+    tg.add(head);
+    tg.userData.trimmerHead = head;
+    return tg;
+  };
+
+  const toolMeshes = {
+    rusty_scythe: buildScytheTool(rustyMat, false),
+    steel_scythe: buildScytheTool(steelMat, false),
+    golden_scythe: buildScytheTool(goldBladeMat, true),
+    brushcutter: buildTrimmerTool(),
+  };
+  for (const [id, mesh] of Object.entries(toolMeshes)) {
+    mesh.visible = id === 'rusty_scythe';
+    toolSocket.add(mesh);
+  }
 
   // --- НОГИ (бедро -> голень -> сапог) ---
   const buildLeg = (side) => {
@@ -644,6 +709,7 @@ export function buildRiggedFarmer280(matFactory, tex) {
   return {
     group: root,
     joints: { hips, spine, chest, neck, head, leftArm, rightArm, leftLeg, rightLeg, toolSocket },
+    toolMeshes,
     // Обратная совместимость со старыми полями RemotePlayerManager
     leftLeg: leftLeg.thigh,
     rightLeg: rightLeg.thigh,
@@ -718,8 +784,18 @@ export function updateRiggedFarmerAnimation(rig, dt, state = {}) {
   j.leftLeg.foot.rotation.x = lerp(j.leftLeg.foot.rotation.x, -lKnee * 0.35, blend);
   j.rightLeg.foot.rotation.x = lerp(j.rightLeg.foot.rotation.x, -rKnee * 0.35, blend);
 
-  // 3. Руки: перенос тюков / замах косой / мах при беге / стойка Idle
+  // 3. Руки и активный инструмент: перенос тюков / замах косой / триммер / бег / стойка Idle
+  const activeToolId = state.toolId || 'rusty_scythe';
   j.toolSocket.visible = !carrying;
+  if (rig.toolMeshes) {
+    for (const [tid, tMesh] of Object.entries(rig.toolMeshes)) {
+      const show = !carrying && tid === activeToolId;
+      tMesh.visible = show;
+      if (show && tMesh.userData?.trimmerHead) {
+        tMesh.userData.trimmerHead.rotation.y += safeDt * (isMoving || isSwinging ? 26 : 8);
+      }
+    }
+  }
 
   if (carrying) {
     // Обе руки сгибаются в локтях и обхватывают стопку тюков перед грудью
