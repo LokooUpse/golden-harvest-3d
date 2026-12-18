@@ -582,9 +582,26 @@ export function buildRiggedFarmer280(matFactory, tex) {
   const trimmerRedMat = matFactory({ color: 0xe64833 });
   const trimmerDarkMat = matFactory({ map: tex.castIron, color: 0xffffff });
 
+  const makeCurvedBladeGeo = (mirror = 1) => {
+    const sh = new THREE.Shape();
+    sh.moveTo(0, 0);
+    sh.quadraticCurveTo(-0.28 * mirror, 0.02, -0.66 * mirror, -0.22);
+    sh.quadraticCurveTo(-0.34 * mirror, -0.08, -0.02 * mirror, -0.11);
+    sh.closePath();
+    const geo = new THREE.ExtrudeGeometry(sh, {
+      depth: 0.022,
+      bevelEnabled: false,
+      curveSegments: 10
+    });
+    geo.rotateX(Math.PI / 2);
+    return geo;
+  };
+  const bladeGeoL = makeCurvedBladeGeo(1);
+  const bladeGeoR = makeCurvedBladeGeo(-1);
+
   const buildScytheTool = (bladeMat, isDouble = false) => {
     const tg = new THREE.Group();
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 1.36, 8), woodMat);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 1.38, 8), woodMat);
     shaft.rotation.x = Math.PI / 2;
     shaft.position.set(0, 0, 0.42);
     tg.add(shaft);
@@ -593,15 +610,18 @@ export function buildRiggedFarmer280(matFactory, tex) {
     nib.rotation.z = Math.PI / 2;
     nib.position.set(-0.08, 0.02, 0.18);
     tg.add(nib);
-    // Лезвие внизу спереди
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.028, 0.13), bladeMat);
-    blade.position.set(-0.28, 0, 1.06);
-    blade.rotation.y = 0.24;
+    // Железное кольцо-муфта крепления лезвия
+    const ferrule = noOut(new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.038, 0.09, 8), trimmerDarkMat));
+    ferrule.rotation.x = Math.PI / 2;
+    ferrule.position.set(0, 0, 1.08);
+    tg.add(ferrule);
+    // Изогнутое заострённое лезвие косы (полумесяц, а не клюшка!)
+    const blade = new THREE.Mesh(bladeGeoL, bladeMat);
+    blade.position.set(0, 0.012, 1.09);
     tg.add(blade);
     if (isDouble) {
-      const blade2 = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.028, 0.13), bladeMat);
-      blade2.position.set(0.28, 0, 1.06);
-      blade2.rotation.y = -0.24;
+      const blade2 = new THREE.Mesh(bladeGeoR, bladeMat);
+      blade2.position.set(0, 0.012, 1.09);
       tg.add(blade2);
     }
     return tg;

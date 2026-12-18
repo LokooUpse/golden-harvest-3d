@@ -61,8 +61,33 @@ export class RemotePlayerManager {
     return createCartoonMaterial(this.rendererCtx, this.textures, opts);
   }
 
+  _enableAvatarShadows(group) {
+    group.traverse((obj) => {
+      if (obj.isMesh && !obj.userData?.isOutline) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+  }
+
+  _createContactShadow() {
+    const geo = new THREE.CircleGeometry(0.56, 20);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x1a140d,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.y = 0.03;
+    m.userData.noOutline = true;
+    return m;
+  }
+
   _buildFarmerGroup() {
     const rig = buildRiggedFarmer280((opts) => this._mat(opts), this.textures280);
+    this._enableAvatarShadows(rig.group);
     this.outlineMgr.addOutlineToGroup(rig.group, 0.030);
     return rig;
   }
@@ -71,6 +96,7 @@ export class RemotePlayerManager {
     const built = isCombine
       ? buildCombine280((opts) => this._mat(opts), this.textures280, this._vehiclePaintId)
       : buildTractor280((opts) => this._mat(opts), this.textures280, this._vehiclePaintId);
+    this._enableAvatarShadows(built.group);
     this.outlineMgr.addOutlineToGroup(built.group, isCombine ? 0.042 : 0.036);
     built.group.visible = false;
     return built;
@@ -89,6 +115,8 @@ export class RemotePlayerManager {
       root.add(farmer.group);
       root.add(tractor.group);
       root.add(combine.group);
+      const contactShadow = this._createContactShadow();
+      root.add(contactShadow);
       root.add(nameTag);
       root.position.set(peer.x || 0, Number.isFinite(peer.y) ? peer.y : 0, peer.z || 0);
       this.scene.add(root);
@@ -101,6 +129,7 @@ export class RemotePlayerManager {
         tractor,
         combine,
         nameTag,
+        contactShadow,
         targetX: peer.x || 0,
         targetY: peer.y || 0,
         targetZ: peer.z || 0,
@@ -200,6 +229,11 @@ export class RemotePlayerManager {
       rec.tractor.group.visible = isTr;
       rec.combine.group.visible = isCb;
       rec.nameTag.position.y = isCb ? 3.8 : isTr ? 2.85 : 2.45;
+      if (rec.contactShadow) {
+        const sx = isCb ? 3.4 : isTr ? 2.4 : 1.0;
+        const sz = isCb ? 4.4 : isTr ? 3.0 : 1.0;
+        rec.contactShadow.scale.set(sx, 1, sz);
+      }
 
       if (isTr) {
         rec.tractor.cutter.rotation.x -= (rec.isMoving ? 7.5 : 1.5) * dt;

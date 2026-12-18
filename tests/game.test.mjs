@@ -19,10 +19,10 @@ const gameStateMod = await import(
   toDataUrl('js/state/GameState.js', (src) => src.replace('../config/balance.js', balanceDataUrl))
 );
 
-console.log('Running Golden Harvest 3D v2.8.1 unit tests...');
+console.log('Running Golden Harvest 3D v2.8.2 unit tests...');
 
 // 1. Линейка инструментов, жёсткий ребаланс экономики и медленная техника
-assert.equal(balance.GAME_VERSION, '2.8.1');
+assert.equal(balance.GAME_VERSION, '2.8.2');
 assert.equal(balance.TOOLS.length, 6);
 assert.equal(balance.TOOLS[0].id, 'rusty_scythe');
 assert.equal(balance.TOOLS[3].id, 'brushcutter');
@@ -693,6 +693,6 @@ const fRes2 = fenceStore.setFenceStyle('wattle_log');
 assert.equal(fRes2.ok, true);
 assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 
-console.log('✅ All v2.8.1 unit + 3D smoke + static audit tests passed!');
+console.log('✅ All v2.8.2 unit + 3D smoke + static audit tests passed!');
 
 
