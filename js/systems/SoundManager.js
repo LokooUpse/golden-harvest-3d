@@ -93,17 +93,23 @@ export class SoundManager {
     // Готовность под фоновую акустическую музыку
     this._musicTracks = [];
     this._musicIndex = 0;
+    this._radioEnabled = true;
+    this._radioTrackNames = [
+      'Золотая нива · 91.4 FM',
+      'Полевой драйв · 98.6 FM',
+      'Вечерний закат · 104.2 FM'
+    ];
     this._musicEl = null;
     this._musicSource = null;
     this._musicStarted = false;
 
     if (typeof window !== 'undefined') {
       this._bindUnlockListeners();
-      document.addEventListener('visibilitychange', () => {
+      document.addEventListener?.('visibilitychange', () => {
         if (!this._musicEl) return;
         if (document.hidden) {
           this._musicEl.pause();
-        } else if (this._musicStarted && !this.muted && this.musicVolume > 0.005) {
+        } else if (this._musicStarted && this._radioEnabled && !this.muted && this.musicVolume > 0.005) {
           this._musicEl.play().catch(() => {});
         }
       });
@@ -151,7 +157,7 @@ export class SoundManager {
       this._unlocked = true;
       this.preloadCore();
     }
-    if (this._musicTracks.length > 0 && (!this._musicStarted || this._musicEl?.paused) && !this.muted && this.musicVolume > 0.005) {
+    if (this._musicTracks.length > 0 && this._radioEnabled && (!this._musicStarted || this._musicEl?.paused) && !this.muted && this.musicVolume > 0.005) {
       this._startMusicPlayback();
     }
   }
@@ -162,13 +168,13 @@ export class SoundManager {
     if (typeof settings.audioMuted === 'boolean') this.muted = settings.audioMuted;
     this._applyGains();
 
-    if (!this._musicEl && this._unlocked && this._musicTracks.length > 0 && !this.muted && this.musicVolume > 0.005) {
+    if (!this._musicEl && this._unlocked && this._radioEnabled && this._musicTracks.length > 0 && !this.muted && this.musicVolume > 0.005) {
       this._startMusicPlayback();
     } else if (this._musicEl) {
       if (!this._musicSource) {
         this._musicEl.volume = this.muted ? 0 : this.musicVolume;
       }
-      if (this.muted || this.musicVolume <= 0.005) {
+      if (this.muted || !this._radioEnabled || this.musicVolume <= 0.005) {
         this._musicEl.pause();
       } else if (!document.hidden && (this._musicStarted || this._unlocked)) {
         this._musicEl.play().then(() => { this._musicStarted = true; }).catch(() => {});
@@ -370,6 +376,61 @@ export class SoundManager {
    * Подключает плейлист акустических треков (если добавлены в assets/audio/music/).
    * @param {string[]} trackUrls
    */
+  getRadioTracks() {
+    const count = Math.max(this._musicTracks.length, this._radioTrackNames.length);
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      out.push({
+        index: i,
+        name: this._radioTrackNames[i] || `Волна #${i + 1}`,
+        url: this._musicTracks[i] || null
+      });
+    }
+    return out;
+  }
+
+  getRadioState() {
+    return {
+      isOn: Boolean(this._radioEnabled && !this.muted),
+      trackIndex: this._musicIndex || 0,
+      trackCount: Math.max(1, this._musicTracks.length || this._radioTrackNames.length),
+      volume: this.musicVolume
+    };
+  }
+
+  setRadioPower(isOn) {
+    this._radioEnabled = Boolean(isOn);
+    if (!this._radioEnabled) {
+      if (this._musicEl) this._musicEl.pause();
+    } else if (this._musicTracks.length > 0 && !this.muted && this.musicVolume > 0.005) {
+      this._startMusicPlayback();
+    }
+    return this.getRadioState();
+  }
+
+  setRadioTrack(index, autoPlay = true) {
+    const total = Math.max(1, this._musicTracks.length || this._radioTrackNames.length);
+    const nextIdx = ((Math.floor(Number(index) || 0) % total) + total) % total;
+    this._musicIndex = nextIdx;
+    if (autoPlay) this._radioEnabled = true;
+    if (this._musicEl && this._musicTracks[nextIdx]) {
+      this._musicEl.src = this._musicTracks[nextIdx];
+      this._musicEl.currentTime = 0;
+      if (this._radioEnabled && !this.muted && this.musicVolume > 0.005 && (typeof document === 'undefined' || !document.hidden)) {
+        this._musicEl.play().then(() => { this._musicStarted = true; }).catch(() => {});
+      }
+    } else if (this._radioEnabled && this._musicTracks.length > 0 && !this.muted && this.musicVolume > 0.005) {
+      this._startMusicPlayback();
+    }
+    return this.getRadioState();
+  }
+
+  setRadioVolume(vol) {
+    const v = clamp01(vol);
+    this.applySettings({ musicVolume: v });
+    return this.getRadioState();
+  }
+
   setMusicTracks(trackUrls = []) {
     this._musicTracks = Array.isArray(trackUrls) ? trackUrls.filter(Boolean) : [];
     this._musicIndex = 0;

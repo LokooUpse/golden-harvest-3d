@@ -563,13 +563,13 @@ export function createCartoonMaterial(rendererCtx, textures, {
         gradientMap: textures.gradientMap,
         side
       };
-      if (pbr?.normalMap) {
+      if (pbr?.normalMap?.isTexture) {
         matOpts.normalMap = pbr.normalMap;
         matOpts.normalScale = new THREE.Vector2(effNormalScale, effNormalScale);
       }
 
       const mat = new MeshToonNodeMaterial(matOpts);
-      if (pbr?.normalMap) {
+      if (pbr?.normalMap?.isTexture) {
         _pbrMaterialRegistry.push({ mat, baseScale: effNormalScale });
       }
 
@@ -595,12 +595,12 @@ export function createCartoonMaterial(rendererCtx, textures, {
     gradientMap: textures.gradientMap,
     side
   };
-  if (pbr?.normalMap) {
+  if (pbr?.normalMap?.isTexture) {
     toonOpts.normalMap = pbr.normalMap;
     toonOpts.normalScale = new THREE.Vector2(effNormalScale, effNormalScale);
   }
   const toonMat = new THREE.MeshToonMaterial(toonOpts);
-  if (pbr?.normalMap) {
+  if (pbr?.normalMap?.isTexture) {
     _pbrMaterialRegistry.push({ mat: toonMat, baseScale: effNormalScale });
   }
   return toonMat;

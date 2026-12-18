@@ -46,6 +46,7 @@ import { ParticleSystem } from './world/ParticleSystem.js';
 import { FirstPersonRig } from './systems/FirstPersonRig.js';
 import { PlayerController } from './systems/PlayerController.js';
 import { SoundManager } from './systems/SoundManager.js';
+import { BALE_PHYSICS, computeBaleLaunch } from './systems/BalePhysics.js';
 import { UIManager } from './ui/UIManager.js';
 import { RemotePlayerManager } from './world/RemotePlayerManager.js';
 import {
@@ -83,7 +84,7 @@ if ('serviceWorker' in navigator) {
   if (isLocal) {
     navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
   } else {
-    navigator.serviceWorker.register('./sw.js?v=2.6.2').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=2.9.0').catch(() => {});
   }
 }
 
@@ -131,6 +132,15 @@ async function boot() {
   let nearStation = null;
   let nearTreasure = null;
   let nearBale = null;
+  let heldBale = null;          // { baleId, wheatValue, isHeavy }
+  let isChargingThrow = false;
+  let throwChargeTime = 0;
+  let throwSeqCounter = 0;
+  let throwTargetHint = '';
+  const _throwAimDir = new THREE.Vector3();
+  const _throwOrigin = new THREE.Vector3();
+  let _prevPlayerX = 0, _prevPlayerY = 0, _prevPlayerZ = 0;
+  const _playerVel = { x: 0, y: 0, z: 0 };
   let nearTrailer = null;
   let lastPitchKick = 0;
   let loafSteamTimer = 0;
@@ -288,6 +298,7 @@ async function boot() {
     }
     const snap = {
       season: store.state.season,
+      radio: { on: sound.getRadioState().isOn ? 1 : 0, idx: sound.getRadioState().trackIndex },
       barn: store.state.barn || { stage: 0, modules: [] },
       activeAttachmentId: store.state.activeAttachmentId || 'none',
       sharedVehicles,
@@ -339,6 +350,14 @@ async function boot() {
   function applySharedWorldDelta(d, isFullSnap = false) {
     if (!d) return;
     if (typeof d.season === 'number') store.state.season = d.season;
+    if (d.radio && typeof d.radio.idx === 'number') {
+      const curR = sound.getRadioState();
+      const wantOn = Boolean(d.radio.on);
+      if (curR.trackIndex !== d.radio.idx || curR.isOn !== wantOn) {
+        sound.setRadioTrack(d.radio.idx, wantOn);
+        sound.setRadioPower(wantOn);
+      }
+    }
     if (d.barn && typeof d.barn === 'object') {
       store.state.barn = {
         stage: Math.max(0, Math.min(4, Math.floor(Number(d.barn.stage) || 0))),
@@ -603,6 +622,57 @@ async function boot() {
             if (pos) particles?.spawnStarBurst(pos.x, pos.y + 0.3, pos.z, 8);
           }
         },
+        onRemoteBaleHold: (msg) => {
+          if (!msg || msg.by === session.playerId) return;
+          if (msg.hold) {
+            farmWorld?.hideBaleById(msg.bid);
+            remotePlayers?.setHeldBale(msg.by, { visible: true, isHeavy: Boolean(msg.h) });
+          } else {
+            remotePlayers?.setHeldBale(msg.by, { visible: false });
+          }
+        },
+        onRemoteBaleThrow: (msg) => {
+          if (!msg || msg.from === session.playerId) return;
+          remotePlayers?.setHeldBale(msg.from, { visible: false });
+          farmWorld?.launchThrownBale({
+            baleId: msg.bid,
+            x: msg.x,
+            y: msg.y,
+            z: msg.z,
+            vx: msg.vx,
+            vy: msg.vy,
+            vz: msg.vz,
+            wx: msg.wx || 0,
+            wy: msg.wy || 0,
+            wz: msg.wz || 0,
+            wheatValue: msg.val || WHEAT_PER_TRACTOR_BALE,
+            isHeavy: Boolean(msg.h),
+            throwerId: msg.from,
+            seq: msg.seq || 1
+          });
+          if (playerCtrl) {
+            sound.playAt('mow_swing', msg.x, msg.z, playerCtrl.position.x, playerCtrl.position.z, { volume: 0.72, pitch: 0.85, listenerYaw: playerCtrl.yaw });
+          }
+        },
+        onRemoteBaleCatch: (msg) => {
+          if (!msg || msg.by === session.playerId) return;
+          farmWorld?.hideBaleById(msg.bid);
+          remotePlayers?.setHeldBale(msg.by, { visible: true, isHeavy: Boolean(msg.h) });
+          const peer = remotePlayers?.getPeerTargets?.().find((pt) => pt.pid === msg.by);
+          if (peer) {
+            particles?.spawnStarBurst(peer.x, (peer.y || 0) + 1.2, peer.z, 10);
+            if (playerCtrl) {
+              sound.playAt('bale_pack', peer.x, peer.z, playerCtrl.position.x, playerCtrl.position.z, { volume: 0.78, pitch: 1.12, listenerYaw: playerCtrl.yaw });
+            }
+          }
+        },
+        onRemoteRadioState: ({ isOn, trackIndex }) => {
+          sound.setRadioTrack(trackIndex, isOn);
+          sound.setRadioPower(isOn);
+          if (screenState === 'radio') {
+            ui.renderRadioModal(sound.getRadioState(), sound.getRadioTracks());
+          }
+        },
         onRemoteTrailerAdd: (vid, vals) => {
           if (!Array.isArray(vals)) return;
           const cap = store.getTrailerCapacity();
@@ -802,6 +872,7 @@ async function boot() {
     },
     onOpenPause: () => {
       if (screenState === 'playing') {
+        cancelBaleCharge();
         sound.play('ui_pause');
         screenState = 'pause';
         playerCtrl?.setEnabled(false);
@@ -809,6 +880,7 @@ async function boot() {
       }
     },
     onReturnMainMenu: () => {
+      clearHeldBale({ dropToGround: false });
       sound.play('ui_cancel');
       persistFullSave();
       screenState = 'menu';
@@ -914,6 +986,9 @@ async function boot() {
       if (targetTool.isVehicle && coopSession?.connected && coopSession.isVehicleLockedByOther(toolId)) {
         ui.showToast('Этой техникой сейчас управляет друг', 'warn');
         return;
+      }
+      if (targetTool.isVehicle && heldBale) {
+        clearHeldBale({ dropToGround: true });
       }
       const prevTool = getToolById(store.state.equippedToolId);
       const res = store.buyOrEquipTool(toolId);
@@ -1127,7 +1202,16 @@ async function boot() {
       persistFullSave();
     },
     onInteract: () => handleInteract(),
-    onExitVehicle: () => exitVehicle(),
+    onExitVehicle: () => {
+      const curTool = getToolById(store.state.equippedToolId);
+      if (curTool.isVehicle) {
+        exitVehicle();
+      } else if (heldBale) {
+        if (!isChargingThrow) startBaleThrowCharge();
+      } else {
+        tryPickupBaleToHands();
+      }
+    },
     onReplantField: () => {
       const pct = wheatField ? wheatField.getClearedPercent() : 0;
       if (coopSession?.connected && !coopSession.isHost) {
@@ -1144,6 +1228,7 @@ async function boot() {
         ui.showToast(`Для Нового сезона нужно выкосить ${SEASON_CLEAR_THRESHOLD}% поля`, 'warn');
         return;
       }
+      clearHeldBale({ dropToGround: false });
       sound.play('level_up');
       wheatField?.replantAll();
       if (coopSession?.connected && coopSession.isHost) {
@@ -1282,6 +1367,36 @@ async function boot() {
   });
 
   farmWorld = new FarmWorld(scene, rendererCtx, textures, outlineMgr);
+  farmWorld.onBaleBounce = (bale, impactSpeed) => {
+    if (!playerCtrl) return;
+    const vol = Math.min(0.85, 0.25 + impactSpeed * 0.06);
+    sound.playAt('bale_pack', bale.x, bale.z, playerCtrl.position.x, playerCtrl.position.z, {
+      volume: vol,
+      pitch: 0.82 + Math.min(0.24, impactSpeed * 0.02),
+      listenerYaw: playerCtrl.yaw
+    });
+    particles?.spawnSteamPuff?.(bale.x, 0.12, bale.z);
+  };
+  farmWorld.onBaleBakeryDunk = (bale) => {
+    if (!bale || !bale.active) return;
+    const val = bale.wheatValue || WHEAT_PER_TRACTOR_BALE;
+    const localId = coopSession?.connected ? coopSession.playerId : 'local';
+    const isMine = bale.thrownBy === localId || bale.thrownBy === 'local';
+    farmWorld.hideBaleById(bale.baleId);
+    particles?.spawnStarBurst(HUB_STATIONS.bakery.interactPos.x, 1.15, HUB_STATIONS.bakery.interactPos.z, 16);
+    sound.play('ui_success', { volume: 0.78 });
+    sound.play('bale_pack', { volume: 0.72, pitch: 1.1 });
+    if (isMine) {
+      store.state.bakeryHopperWheat += val;
+      if (coopSession?.connected) {
+        coopSession.sendBakeryDeposit(val, 1, null);
+      }
+      ui.spawnFloatingNumber(`+${val} в пекарню!`);
+      ui.showToast(`Тюк заброшен в пекарню! +${val} зёрен`, 'gold', 'bale_dunk');
+      runAchievementCheck();
+      persistFullSave();
+    }
+  };
   wheatField = new WheatField(
     scene,
     rendererCtx,
@@ -1301,9 +1416,18 @@ async function boot() {
   playerCtrl = new PlayerController({
     camera,
     domElement: rendererCtx.renderer.domElement,
-    onActionTrigger: () => tryMowNow(true),
+    onActionTrigger: () => { if (!heldBale) tryMowNow(true); },
     onInteract: () => handleInteract(),
-    onExitVehicle: () => exitVehicle(),
+    onExitVehicle: () => {
+      const curTool = getToolById(store.state.equippedToolId);
+      if (curTool.isVehicle) {
+        exitVehicle();
+      } else if (heldBale) {
+        if (!isChargingThrow) startBaleThrowCharge();
+      } else {
+        tryPickupBaleToHands();
+      }
+    },
     onToggleShop: () => {
       if (screenState === 'playing') ui.cb.onOpenShop();
       else if (screenState === 'shop') ui.cb.onResumeGame();
@@ -1317,6 +1441,42 @@ async function boot() {
         setCruiseState(!playerCtrl?.cruiseControl, true);
       }
     },
+    onRadioTogglePower: () => {
+      const cur = sound.getRadioState();
+      const next = sound.setRadioPower(!cur.isOn);
+      sound.play('ui_wood_click');
+      ui.renderRadioModal(next, sound.getRadioTracks());
+      if (coopSession?.connected) {
+        coopSession.sendRadioState({ isOn: next.isOn, trackIndex: next.trackIndex });
+      }
+    },
+    onRadioSelectTrack: (idx) => {
+      const next = sound.setRadioTrack(idx, true);
+      sound.play('slot_tick');
+      ui.renderRadioModal(next, sound.getRadioTracks());
+      if (coopSession?.connected) {
+        coopSession.sendRadioState({ isOn: next.isOn, trackIndex: next.trackIndex });
+      }
+    },
+    onRadioVolumeChange: (vol) => {
+      const next = sound.setRadioVolume(vol);
+      settings.musicVolume = next.volume;
+      saveStoredSettings(settings);
+      ui.syncSettingsControls(settings);
+    },
+    onMobileBalePressStart: () => {
+      if (screenState !== 'playing') return;
+      if (heldBale) {
+        startBaleThrowCharge();
+      } else {
+        tryPickupBaleToHands();
+      }
+    },
+    onMobileBalePressEnd: () => {
+      if (isChargingThrow && heldBale) {
+        releaseBaleThrow();
+      }
+    },
     onToggleMute: () => {
       settings.audioMuted = !settings.audioMuted;
       saveStoredSettings(settings);
@@ -1326,6 +1486,7 @@ async function boot() {
       ui.showToast(settings.audioMuted ? 'Звук выключен [M]' : 'Звук включён [M]');
     },
     onPointerLockLost: () => {
+      cancelBaleCharge();
       if (screenState === 'playing' && !isTouchDevice) {
         resumeOverlayActive = true;
         ui.setResumeOverlayVisible(true);
@@ -1337,7 +1498,7 @@ async function boot() {
     },
     onTogglePause: () => {
       if (screenState === 'playing') ui.cb.onOpenPause();
-      else if (screenState === 'pause' || screenState === 'shop' || screenState === 'achievements' || screenState === 'barn') ui.cb.onResumeGame();
+      else if (screenState === 'pause' || screenState === 'shop' || screenState === 'achievements' || screenState === 'barn' || screenState === 'radio') ui.cb.onResumeGame();
       else if (screenState === 'settings') ui.cb.onCloseSettings();
       else if (screenState === 'coop') ui.cb.onCloseCoop();
     }
@@ -1667,6 +1828,205 @@ async function boot() {
     }
   }
 
+  function computeCurrentThrowLaunch(chargeNorm) {
+    if (!playerCtrl || !heldBale) return null;
+    camera.getWorldDirection(_throwAimDir);
+    _throwOrigin.set(
+      playerCtrl.position.x + _throwAimDir.x * 0.75,
+      playerCtrl.position.y + 1.38 + _throwAimDir.y * 0.28,
+      playerCtrl.position.z + _throwAimDir.z * 0.75
+    );
+    // Ищем ближайшего напарника в конусе броска для мягкого паса
+    let bestPeer = null;
+    if (coopSession?.connected && remotePlayers) {
+      const peers = remotePlayers.getPeerTargets();
+      let bestDist = Infinity;
+      for (const peer of peers) {
+        if (peer.inVehicle || peer.holdingBale) continue;
+        const d = Math.hypot(peer.x - _throwOrigin.x, peer.z - _throwOrigin.z);
+        if (d >= 2.8 && d <= 24.0 && d < bestDist) {
+          bestDist = d;
+          bestPeer = peer;
+        }
+      }
+    }
+    const res = computeBaleLaunch({
+      origin: _throwOrigin,
+      aimDir: _throwAimDir,
+      playerVel: _playerVel,
+      chargeNorm,
+      isHeavy: heldBale.isHeavy,
+      peerTarget: bestPeer
+    });
+    return {
+      x: _throwOrigin.x,
+      y: _throwOrigin.y,
+      z: _throwOrigin.z,
+      ...res,
+      radius: heldBale.isHeavy ? 0.58 : 0.48
+    };
+  }
+
+  function tryPickupBaleToHands() {
+    if (screenState !== 'playing' || heldBale || !farmWorld || !playerCtrl) return false;
+    const curTool = getToolById(store.state.equippedToolId);
+    if (curTool.isVehicle) return false;
+    const targetBale = nearBale || farmWorld.findNearestBale(playerCtrl.position, 3.8);
+    if (!targetBale || !targetBale.active) return false;
+
+    const info = farmWorld.hideBaleById(targetBale.baleId);
+    if (!info) return false;
+    heldBale = info;
+    isChargingThrow = false;
+    throwChargeTime = 0;
+    fpRig?.setHeldBale({ visible: true, isHeavy: heldBale.isHeavy });
+    sound.play('bale_pack', { volume: 0.85, pitch: 1.05 });
+    ui.showToast('Тюк в руках! Держи [ЛКМ / F], чтобы бросить', '', 'bale_hold');
+    if (coopSession?.connected) {
+      coopSession.sendBaleHold({
+        baleId: heldBale.baleId,
+        wheatValue: heldBale.wheatValue,
+        isHeavy: heldBale.isHeavy,
+        holding: true
+      });
+    }
+    return true;
+  }
+
+  function cancelBaleCharge() {
+    if (!isChargingThrow) return;
+    isChargingThrow = false;
+    throwChargeTime = 0;
+    throwTargetHint = '';
+    fpRig?.setThrowCharge(0);
+    farmWorld?.clearThrowArcPreview();
+    ui.updateThrowHud({ visible: false });
+  }
+
+  function clearHeldBale({ dropToGround = false } = {}) {
+    if (!heldBale) {
+      cancelBaleCharge();
+      return;
+    }
+    const prev = heldBale;
+    heldBale = null;
+    isChargingThrow = false;
+    throwChargeTime = 0;
+    throwTargetHint = '';
+    fpRig?.setHeldBale({ visible: false });
+    fpRig?.setThrowCharge(0);
+    farmWorld?.clearThrowArcPreview();
+    ui.updateThrowHud({ visible: false });
+    if (coopSession?.connected) {
+      coopSession.sendBaleHold({ baleId: prev.baleId, holding: false });
+    }
+    if (dropToGround && farmWorld && playerCtrl) {
+      const fx = -Math.sin(playerCtrl.yaw);
+      const fz = -Math.cos(playerCtrl.yaw);
+      const dx = playerCtrl.position.x + fx * 1.4;
+      const dz = playerCtrl.position.z + fz * 1.4;
+      farmWorld.spawnFieldBale(dx, dz, fx, fz, {
+        baleId: prev.baleId,
+        wheatValue: prev.wheatValue,
+        isHeavy: prev.isHeavy
+      });
+      if (coopSession?.connected) {
+        coopSession.sendBaleSpawn({
+          baleId: prev.baleId,
+          x: dx,
+          z: dz,
+          backX: fx,
+          backZ: fz,
+          wheatValue: prev.wheatValue,
+          isHeavy: prev.isHeavy
+        });
+      }
+    }
+  }
+
+  function startBaleThrowCharge() {
+    if (!heldBale || screenState !== 'playing' || isChargingThrow) return;
+    isChargingThrow = true;
+    throwChargeTime = 0;
+  }
+
+  function releaseBaleThrow() {
+    if (!heldBale || !isChargingThrow) return;
+    const chargeNorm = Math.min(1, throwChargeTime / BALE_PHYSICS.CHARGE_TIME);
+    const launch = computeCurrentThrowLaunch(chargeNorm);
+    const throwing = heldBale;
+    heldBale = null;
+    isChargingThrow = false;
+    throwChargeTime = 0;
+    throwTargetHint = '';
+    fpRig?.setHeldBale({ visible: false });
+    farmWorld?.clearThrowArcPreview();
+    ui.updateThrowHud({ visible: false });
+    if (!launch) return;
+
+    throwSeqCounter += 1;
+    const throwerId = coopSession?.connected ? coopSession.playerId : 'local';
+    farmWorld.launchThrownBale({
+      baleId: throwing.baleId,
+      x: launch.x,
+      y: launch.y,
+      z: launch.z,
+      vx: launch.vx,
+      vy: launch.vy,
+      vz: launch.vz,
+      wx: launch.wx,
+      wy: launch.wy,
+      wz: launch.wz,
+      wheatValue: throwing.wheatValue,
+      isHeavy: throwing.isHeavy,
+      throwerId,
+      seq: throwSeqCounter
+    });
+    sound.play('mow_swing', { volume: 0.88, pitch: 0.78 + chargeNorm * 0.25 });
+    if (coopSession?.connected) {
+      coopSession.sendBaleThrow({
+        baleId: throwing.baleId,
+        x: launch.x,
+        y: launch.y,
+        z: launch.z,
+        vx: launch.vx,
+        vy: launch.vy,
+        vz: launch.vz,
+        wx: launch.wx,
+        wy: launch.wy,
+        wz: launch.wz,
+        wheatValue: throwing.wheatValue,
+        isHeavy: throwing.isHeavy,
+        seq: throwSeqCounter
+      });
+    }
+  }
+
+  // Десктопное управление броском тюка (ЛКМ зажать/отпустить, ПКМ взять в руки, F отпустить)
+  if (typeof window !== 'undefined') {
+    window.addEventListener('mousedown', (e) => {
+      if (screenState !== 'playing' || isTouchDevice) return;
+      if (e.button === 0 && heldBale) {
+        startBaleThrowCharge();
+      } else if (e.button === 2 && !heldBale) {
+        tryPickupBaleToHands();
+      }
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 0 && isChargingThrow && heldBale) {
+        releaseBaleThrow();
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'KeyF' && isChargingThrow && heldBale) {
+        releaseBaleThrow();
+      }
+    });
+    window.addEventListener('contextmenu', (e) => {
+      if (screenState === 'playing') e.preventDefault();
+    });
+  }
+
   function handleInteract() {
     if (screenState !== 'playing') return;
 
@@ -1676,6 +2036,55 @@ async function boot() {
       ui.setScreen('barn');
       ui.renderBarn(store.state);
       sound.play('ui_menu_open');
+      return;
+    }
+    if (nearStation === 'radio') {
+      screenState = 'radio';
+      playerCtrl?.setEnabled(false);
+      ui.setScreen('radio');
+      ui.renderRadioModal(sound.getRadioState(), sound.getRadioTracks());
+      sound.play('ui_menu_open');
+      return;
+    }
+    if (heldBale) {
+      // Если игрок держит тюк и нажал [E] у Пекарни — сдаём прямо в пекарню, иначе в мешок!
+      if (nearStation === 'bakery') {
+        const val = heldBale.wheatValue || WHEAT_PER_TRACTOR_BALE;
+        const bid = heldBale.baleId;
+        heldBale = null;
+        isChargingThrow = false;
+        fpRig?.setHeldBale({ visible: false });
+        farmWorld?.clearThrowArcPreview();
+        ui.updateThrowHud({ visible: false });
+        store.state.bakeryHopperWheat += val;
+        if (coopSession?.connected) {
+          coopSession.sendBaleHold({ baleId: bid, holding: false });
+          coopSession.sendBakeryDeposit(val, 1, null);
+        }
+        sound.play('ui_success', { volume: 0.75 });
+        ui.spawnFloatingNumber(`+${val} в пекарню!`);
+        ui.showToast(`Тюк сдан в пекарню! +${val} зёрен`, 'gold');
+        runAchievementCheck();
+        persistFullSave();
+        return;
+      }
+      const res = store.pickupBale(heldBale.wheatValue || WHEAT_PER_TRACTOR_BALE);
+      if (res.ok) {
+        const bid = heldBale.baleId;
+        heldBale = null;
+        isChargingThrow = false;
+        fpRig?.setHeldBale({ visible: false });
+        farmWorld?.clearThrowArcPreview();
+        ui.updateThrowHud({ visible: false });
+        if (coopSession?.connected) {
+          coopSession.sendBaleHold({ baleId: bid, holding: false });
+        }
+        sound.play('bag_zip', { volume: 0.8 });
+        ui.showToast(`Тюк убран в мешок (+${res.addedWheat} зёрен)`);
+        persistFullSave();
+      } else {
+        ui.showToast('Мешок полон — брось тюк в Пекарню или другу!', 'warn');
+      }
       return;
     }
     if (nearStation === 'barn_workbench') {
@@ -2223,6 +2632,10 @@ async function boot() {
           if (td <= HUB_STATIONS.parkedTractor.interactRadius) nearStation = 'parked_tractor';
         }
       }
+      if (!nearStation && !tool.isVehicle) {
+        const rd = Math.hypot(playerCtrl.position.x - HUB_STATIONS.radio.interactPos.x, playerCtrl.position.z - HUB_STATIONS.radio.interactPos.z);
+        if (rd <= HUB_STATIONS.radio.interactRadius) nearStation = 'radio';
+      }
       if (!nearStation) {
         const cbPos = farmWorld.getParkedVehicleWorldPos('combine_harvester');
         if (cbPos) {
@@ -2263,6 +2676,8 @@ async function boot() {
         nearStation,
         nearTreasure,
         nearTrailer,
+        holdingBale: Boolean(heldBale),
+        throwTargetHint,
         isDrivingVehicle: Boolean(tool.isVehicle),
         isDrivingCombine: tool.id === 'combine_harvester',
         cruiseActive: Boolean(playerCtrl.cruiseControl && tool.id === 'combine_harvester'),
@@ -2334,6 +2749,86 @@ async function boot() {
       });
     }
 
+    // v2.9.0: Скорость игрока (для инерции броска тюка), дуга прицеливания, ловля на лету и анимация радио
+    if (playerCtrl && dt > 0.001) {
+      const invDt = 1 / dt;
+      _playerVel.x = _playerVel.x * 0.55 + ((playerCtrl.position.x - _prevPlayerX) * invDt) * 0.45;
+      _playerVel.y = _playerVel.y * 0.55 + ((playerCtrl.position.y - _prevPlayerY) * invDt) * 0.45;
+      _playerVel.z = _playerVel.z * 0.55 + ((playerCtrl.position.z - _prevPlayerZ) * invDt) * 0.45;
+      _prevPlayerX = playerCtrl.position.x;
+      _prevPlayerY = playerCtrl.position.y;
+      _prevPlayerZ = playerCtrl.position.z;
+    }
+
+    farmWorld.updateRadio(dt, sound.getRadioState());
+
+    if (screenState === 'playing' && heldBale && playerCtrl) {
+      if (isChargingThrow) {
+        throwChargeTime = Math.min(BALE_PHYSICS.CHARGE_TIME, throwChargeTime + dt);
+      }
+      const chNorm = isChargingThrow ? (throwChargeTime / BALE_PHYSICS.CHARGE_TIME) : 0.35;
+      fpRig?.setThrowCharge(isChargingThrow ? chNorm : 0);
+      const previewLaunch = computeCurrentThrowLaunch(chNorm);
+      if (previewLaunch) {
+        const peerLocked = Boolean(previewLaunch.assistTargetId);
+        const landing = farmWorld.updateThrowArcPreview(previewLaunch, { peerLocked, bakeryLocked: false });
+        let bakeryLocked = false;
+        if (!peerLocked && landing) {
+          const bdx = landing.x - HUB_STATIONS.bakery.interactPos.x;
+          const bdz = landing.z - HUB_STATIONS.bakery.interactPos.z;
+          if (bdx * bdx + bdz * bdz <= BALE_PHYSICS.BAKERY_DUNK_RADIUS * BALE_PHYSICS.BAKERY_DUNK_RADIUS) {
+            bakeryLocked = true;
+            farmWorld.updateThrowArcPreview(previewLaunch, { peerLocked: false, bakeryLocked: true });
+          }
+        }
+        throwTargetHint = peerLocked ? 'peer' : bakeryLocked ? 'bakery' : '';
+      }
+      ui.updateThrowHud({ visible: isChargingThrow, chargeNorm: chNorm, targetHint: throwTargetHint });
+    } else {
+      throwTargetHint = '';
+      farmWorld.clearThrowArcPreview();
+      ui.updateThrowHud({ visible: false });
+    }
+
+    // Автоматическая ловля летящего тюка в руки (от напарника сразу, своего — после 0.55с подброса)
+    if (screenState === 'playing' && !heldBale && playerCtrl) {
+      const curTool = getToolById(store.state.equippedToolId);
+      if (!curTool.isVehicle) {
+        const localId = coopSession?.connected ? coopSession.playerId : 'local';
+        const flying = farmWorld.getActiveThrownBales();
+        for (let i = 0; i < flying.length; i++) {
+          const fb = flying[i];
+          const isOwn = fb.thrownBy === localId || fb.thrownBy === 'local';
+          if (isOwn && (fb.flightTime || 0) < 0.55) continue;
+          if (!isOwn && (fb.flightTime || 0) < 0.08) continue;
+          const dx = fb.x - playerCtrl.position.x;
+          const dy = fb.y - (playerCtrl.position.y + 1.05);
+          const dz = fb.z - playerCtrl.position.z;
+          if (dx * dx + dy * dy + dz * dz <= BALE_PHYSICS.CATCH_RADIUS * BALE_PHYSICS.CATCH_RADIUS) {
+            const caught = farmWorld.hideBaleById(fb.baleId);
+            if (caught) {
+              heldBale = caught;
+              isChargingThrow = false;
+              throwChargeTime = 0;
+              fpRig?.setHeldBale({ visible: true, isHeavy: caught.isHeavy });
+              sound.play('bale_pack', { volume: 0.92, pitch: 1.16 });
+              sound.play('ui_success', { volume: 0.55 });
+              particles?.spawnStarBurst(playerCtrl.position.x, playerCtrl.position.y + 1.2, playerCtrl.position.z, 12);
+              ui.showToast(isOwn ? 'Поймал свой тюк!' : 'Поймал пас от напарника!', 'gold', 'bale_catch');
+              if (coopSession?.connected) {
+                coopSession.sendBaleCatch({
+                  baleId: caught.baleId,
+                  wheatValue: caught.wheatValue,
+                  isHeavy: caught.isHeavy
+                });
+              }
+              break;
+            }
+          }
+        }
+      }
+    }
+
     farmWorld.update(dt, elapsed, {
       isBaking,
       hopperFillRatio: Math.min(1, store.state.bakeryHopperWheat / 60),
@@ -2342,7 +2837,7 @@ async function boot() {
     particles.update(dt, camera, elapsed, playerCtrl.position);
     remotePlayers?.update(rawDt);
     if (coopSession?.connected) {
-      const localPose = screenState === 'playing' ? {
+      const localPose = (screenState !== 'menu' && playerCtrl) ? {
         x: playerCtrl.position.x,
         y: Math.max(0, playerCtrl.position.y - fpRig.getEyeHeight()),
         z: playerCtrl.position.z,
@@ -2350,7 +2845,8 @@ async function boot() {
         toolId: store.state.equippedToolId,
         carriedBales: store.state.carriedBales || 0,
         outfitId: store.state.cosmetics?.farmerOutfit || 'classic',
-        isMoving: Math.hypot(playerCtrl.velX || 0, playerCtrl.velZ || 0) > 0.25
+        holdingBale: Boolean(heldBale),
+        isMoving: screenState === 'playing' && Math.hypot(playerCtrl.velX || 0, playerCtrl.velZ || 0) > 0.25
       } : null;
       coopSession.step(
         rawDt,

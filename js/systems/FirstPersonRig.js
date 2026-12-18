@@ -79,6 +79,10 @@ export class FirstPersonRig {
 
     this.root = new THREE.Group();
     this.camera.add(this.root);
+    this._heldBaleVisible = false;
+    this._throwCharge = 0;
+    this._heldBaleGroup = this._createHeldBaleGroup();
+    this.camera.add(this._heldBaleGroup);
 
     this.models = {};
     this.activeId = 'rusty_scythe';
@@ -663,6 +667,43 @@ export class FirstPersonRig {
     this.cutArcMesh.material.opacity = isFever ? 0.56 : 0.34;
   }
 
+
+  _createHeldBaleGroup() {
+    const g = new THREE.Group();
+    const strawMat = new THREE.MeshToonMaterial({ color: 0xe8bc52 });
+    const twineMat = new THREE.MeshToonMaterial({ color: 0x8b5a2b });
+    const cyl = new THREE.CylinderGeometry(0.20, 0.20, 0.42, 12);
+    cyl.rotateZ(Math.PI / 2);
+    g.add(new THREE.Mesh(cyl, strawMat));
+    const bandGeo = new THREE.TorusGeometry(0.206, 0.015, 6, 14);
+    bandGeo.rotateY(Math.PI / 2);
+    for (const bx of [-0.10, 0.10]) {
+      const b = new THREE.Mesh(bandGeo, twineMat);
+      b.position.x = bx;
+      g.add(b);
+    }
+    g.position.set(0, -0.34, -0.72);
+    g.rotation.set(0.14, 0.08, 0);
+    g.visible = false;
+    return g;
+  }
+
+  setHeldBale({ visible = false, isHeavy = false } = {}) {
+    this._heldBaleVisible = Boolean(visible);
+    if (this._heldBaleGroup) {
+      this._heldBaleGroup.visible = this._heldBaleVisible;
+      this._heldBaleGroup.scale.setScalar(isHeavy ? 1.12 : 0.94);
+    }
+    if (this.root) {
+      this.root.visible = !this._heldBaleVisible;
+    }
+    if (!this._heldBaleVisible) this._throwCharge = 0;
+  }
+
+  setThrowCharge(chargeNorm = 0) {
+    this._throwCharge = Math.max(0, Math.min(1, Number(chargeNorm) || 0));
+  }
+
   update(dt, { isMoving = false, speedRatio = 0, isActionHeld = false, steerInput = 0 } = {}) {
     const activeGroup = this.models[this.activeId];
     if (!activeGroup) return { fovKick: 0, rollKick: 0 };
@@ -799,6 +840,16 @@ export class FirstPersonRig {
     this.root.position.set(bobX + posX, -bobY + posY, posZ);
     this.root.rotation.set(rotX, rotY, rotZ);
 
+    if (this._heldBaleVisible && this._heldBaleGroup) {
+      const ch = this._throwCharge || 0;
+      const shake = ch > 0.65 ? (Math.sin(performance.now() * 0.045) * 0.008 * (ch - 0.65)) : 0;
+      this._heldBaleGroup.position.set(
+        bobX * 0.6 + shake,
+        -0.34 - bobY * 0.55 - ch * 0.06,
+        -0.72 + ch * 0.16
+      );
+      this._heldBaleGroup.rotation.set(0.14 - ch * 0.32, 0.08 + shake * 2, 0);
+    }
     return {
       fovKick: this.cameraPunch * 1.4,
       rollKick,

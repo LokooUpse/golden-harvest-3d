@@ -102,6 +102,55 @@ export class RemotePlayerManager {
     return built;
   }
 
+  _buildHeldBaleMesh() {
+    const g = new THREE.Group();
+    const strawMat = new THREE.MeshToonMaterial({ color: 0xe6b84c });
+    const twineMat = new THREE.MeshToonMaterial({ color: 0x8c5a2b });
+    const cyl = new THREE.CylinderGeometry(0.32, 0.32, 0.62, 10);
+    cyl.rotateZ(Math.PI / 2);
+    g.add(new THREE.Mesh(cyl, strawMat));
+    const bandGeo = new THREE.TorusGeometry(0.328, 0.024, 6, 12);
+    bandGeo.rotateY(Math.PI / 2);
+    for (const bx of [-0.15, 0.15]) {
+      const b = new THREE.Mesh(bandGeo, twineMat);
+      b.position.x = bx;
+      g.add(b);
+    }
+    g.position.set(0, 1.15, 0.56);
+    g.visible = false;
+    this._enableAvatarShadows(g);
+    this.outlineMgr.addOutlineToGroup(g, 0.025);
+    return g;
+  }
+
+  setHeldBale(pid, { visible = false, isHeavy = false } = {}) {
+    const rec = this.avatars.get(pid);
+    if (!rec || !rec.heldBaleGroup) return;
+    rec.holdingBale = Boolean(visible);
+    rec.heldBaleGroup.visible = rec.holdingBale;
+    rec.heldBaleGroup.scale.setScalar(isHeavy ? 1.12 : 0.92);
+  }
+
+  getPeerTargets() {
+    const out = [];
+    for (const rec of this.avatars.values()) {
+      const inVehicle = rec.toolId === 'mini_tractor' || rec.toolId === 'combine_harvester';
+      out.push({
+        pid: rec.pid,
+        name: rec.name || 'Напарник',
+        x: rec.root.position.x,
+        y: rec.root.position.y,
+        z: rec.root.position.z,
+        vx: rec.vx || 0,
+        vy: rec.vy || 0,
+        vz: rec.vz || 0,
+        inVehicle,
+        holdingBale: Boolean(rec.holdingBale),
+      });
+    }
+    return out;
+  }
+
   upsertPeer(peer) {
     let rec = this.avatars.get(peer.pid);
     if (!rec) {
@@ -112,6 +161,8 @@ export class RemotePlayerManager {
       const nameTag = createNameTagSprite(peer.name);
       nameTag.position.set(0, 2.45, 0);
 
+      const heldBaleGroup = this._buildHeldBaleMesh();
+      farmer.group.add(heldBaleGroup);
       root.add(farmer.group);
       root.add(tractor.group);
       root.add(combine.group);
@@ -137,6 +188,11 @@ export class RemotePlayerManager {
         curYaw: (peer.yaw || 0) + Math.PI,
         toolId: peer.toolId || 'rusty_scythe',
         carriedBales: peer.carriedBales || 0,
+        heldBaleGroup,
+        holdingBale: false,
+        vx: 0,
+        vy: 0,
+        vz: 0,
         isMoving: Boolean(peer.isMoving),
         walkPhase: 0,
         isSwinging: false,
@@ -212,9 +268,18 @@ export class RemotePlayerManager {
   update(dt) {
     const k = Math.min(1, dt * 12);
     for (const rec of this.avatars.values()) {
+      const prevX = rec.root.position.x;
+      const prevY = rec.root.position.y;
+      const prevZ = rec.root.position.z;
       rec.root.position.x += (rec.targetX - rec.root.position.x) * k;
       rec.root.position.y += ((rec.targetY || 0) - rec.root.position.y) * k;
       rec.root.position.z += (rec.targetZ - rec.root.position.z) * k;
+      if (dt > 0.001) {
+        const inv = 1 / dt;
+        rec.vx = (rec.vx || 0) * 0.65 + ((rec.root.position.x - prevX) * inv) * 0.35;
+        rec.vy = (rec.vy || 0) * 0.65 + ((rec.root.position.y - prevY) * inv) * 0.35;
+        rec.vz = (rec.vz || 0) * 0.65 + ((rec.root.position.z - prevZ) * inv) * 0.35;
+      }
 
       // Кратчайшая угловая интерполяция
       let diff = rec.targetYaw - rec.curYaw;

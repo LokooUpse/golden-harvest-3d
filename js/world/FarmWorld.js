@@ -7,6 +7,13 @@
 // - Настоящие 3D-тюки сена, вылетающие сзади комбайна на поле для ручного подбора
 
 import { createTextures280 } from '../render/CartoonTextures280.js';
+import { createTextures290 } from '../render/CartoonTextures290.js';
+import {
+  buildSignpost290,
+  buildChairWithRadio290,
+  buildRemodeledCartWithTv290
+} from './Models290.js';
+import { BALE_PHYSICS, stepBalePhysics, predictBaleTrajectory } from '../systems/BalePhysics.js';
 import {
   buildScarecrow280,
   buildHubFenceRing280,
@@ -93,6 +100,13 @@ export const HUB_STATIONS = {
     pos: new THREE.Vector3(-4.5, 0.42, -23.5),
     interactPos: new THREE.Vector3(-3.0, 0.42, -23.5),
     interactRadius: 3.1
+  },
+  radio: {
+    id: 'radio',
+    name: 'Радио «Колос-FM»',
+    pos: new THREE.Vector3(-10.8, 0, -4.4),
+    interactPos: new THREE.Vector3(-9.7, 0, -3.5),
+    interactRadius: 3.1
   }
 };
 
@@ -172,6 +186,12 @@ export class FarmWorld {
     this.shopTierGroups = { 1: null, 2: null };
 
     this.textures280 = createTextures280(4);
+    this.textures290 = createTextures290();
+    this._balePhysAccum = 0;
+    this._radioObj = null;
+    this._throwArcGroup = null;
+    this._throwArcDots = [];
+    this._throwLandingRing = null;
     this.hubFenceStyleGroups = {};
     this._parkedTractorObj = null;
     this._parkedCombineObj = null;
@@ -1741,41 +1761,14 @@ export class FarmWorld {
     const strawMat = this._mat({ map: this.textures.wheat, color: 0xf4c44e });
     const waterMat = this._mat({ color: 0x3fa7f5, rimColor: 0xccf0ff, rimStrength: 0.35 });
 
-    // 1. Указатель у южного выхода в поле (таблички вынесены на переднюю грань столба — без протыкания!)
-    const signGroup = new THREE.Group();
+    // 1. Переработанный указатель хаба v2.9.0 (каменный цоколь, натуральный дуб, кованый фонарь)
+    const signBuilt = buildSignpost290((opts) => this._mat(opts), this.textures290);
+    const signGroup = signBuilt.group;
     signGroup.position.set(-2.9, 0, 10.6);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 2.75, 8), darkWoodMat);
-    pole.position.y = 1.375;
-    signGroup.add(pole);
-
-    const poleCap = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.22, 8), darkWoodMat);
-    poleCap.position.y = 2.86;
-    signGroup.add(poleCap);
-
-    const arrowSpecs = [
-      { text: '← ПЕКАРНЯ', y: 2.34, rotY: 0.26, bg: '#f6b728' },
-      { text: 'МАГАЗИН →', y: 1.88, rotY: -0.24, bg: '#3fa7f5' },
-      { text: 'ПОЛЕ ↑', y: 1.42, rotY: 0.04, bg: '#57b847' }
-    ];
-    for (const a of arrowSpecs) {
-      const holder = new THREE.Group();
-      holder.position.set(0, a.y, 0);
-      holder.rotation.y = a.rotY;
-
-      const tex = createSignTexture(a.text, a.bg);
-      const faceMat = new THREE.MeshBasicMaterial({ map: tex });
-      const plank = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.35, 0.08), [
-        darkWoodMat, darkWoodMat, darkWoodMat, darkWoodMat, faceMat, darkWoodMat
-      ]);
-      // Смещаем дощечку вперёд от столба (+0.17 по локальной Z), чтобы столб не перекрывал буквы
-      plank.position.set(0, 0, 0.17);
-      holder.add(plank);
-      signGroup.add(holder);
-    }
     enableShadowsRecursive(signGroup, true, true);
-    this.outlineMgr.addOutlineToGroup(signGroup, 0.030);
+    this.outlineMgr.addOutlineToGroup(signGroup, 0.026);
     this.root.add(signGroup);
-    this.obstacles.push({ x: -2.9, z: 10.6, r: 0.55 });
+    this.obstacles.push({ x: -2.9, z: 10.6, r: 0.62 });
 
     // 2. Полый каменный колодец с голубой водой, верёвкой, воротом и ведром (свободно слева у хаба)
     const well = new THREE.Group();
@@ -1860,69 +1853,44 @@ export class FarmWorld {
     this.root.add(well);
     this.obstacles.push({ x: -12.2, z: 2.2, r: 1.35 });
 
-    // 3. Детализированная деревянная телега с округлым стогом сена и спицами колёс (свободный край южной площади)
-    const cart = new THREE.Group();
+    // 3. Переработанная деревянная телега v2.9.0 с круглыми тюками, наклоном вверх и ЭЛТ-теликом «Колос-310»
+    const cartBuilt = buildRemodeledCartWithTv290((opts) => this._mat(opts), this.textures290, strawMat, ropeMat);
+    const cart = cartBuilt.group;
     cart.position.set(4.6, 0, 10.2);
     cart.rotation.y = -2.45;
-    const bed = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.22, 2.48), woodMat);
-    bed.position.y = 0.72;
-    cart.add(bed);
-
-    // Боковые и задние бортики телеги
-    for (const bx of [-0.82, 0.82]) {
-      const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.42, 2.48), darkWoodMat);
-      sideRail.position.set(bx, 1.02, 0);
-      cart.add(sideRail);
-    }
-    const backRail = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.42, 0.10), darkWoodMat);
-    backRail.position.set(0, 1.02, -1.20);
-    cart.add(backRail);
-
-    // Пышный округлый мультяшный стог сена из 3 мягких снопов
-    const hayLobes = [
-      [0, 1.32, -0.22, 0.82, 0.62, 0.86],
-      [-0.28, 1.24, 0.42, 0.60, 0.50, 0.62],
-      [0.30, 1.22, 0.36, 0.58, 0.48, 0.60]
-    ];
-    for (const [hx, hy, hz, sx, sy, sz] of hayLobes) {
-      const lobe = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), strawMat);
-      lobe.scale.set(sx, sy, sz);
-      lobe.position.set(hx, hy, hz);
-      cart.add(lobe);
-    }
-
-    // Колёса со спицами и осью
-    const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.1, 8), darkWoodMat);
-    axle.rotation.z = Math.PI / 2;
-    axle.position.set(0, 0.58, 0);
-    cart.add(axle);
-
-    for (const wx of [-0.98, 0.98]) {
-      const wg = new THREE.Group();
-      wg.position.set(wx, 0.58, 0);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.54, 0.08, 7, 14), darkWoodMat);
-      rim.rotation.y = Math.PI / 2;
-      wg.add(rim);
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.16, 8), woodMat);
-      hub.rotation.z = Math.PI / 2;
-      wg.add(hub);
-      for (let sp = 0; sp < 4; sp++) {
-        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.98, 0.07), woodMat);
-        spoke.rotation.x = (sp * Math.PI) / 4;
-        wg.add(spoke);
-      }
-      cart.add(wg);
-    }
-    for (const sx of [-0.45, 0.45]) {
-      const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 1.45), darkWoodMat);
-      shaft.position.set(sx, 0.64, 1.85);
-      shaft.rotation.x = 0.22;
-      cart.add(shaft);
-    }
     enableShadowsRecursive(cart, true, true);
-    this.outlineMgr.addOutlineToGroup(cart, 0.036);
+    this.outlineMgr.addOutlineToGroup(cart, 0.026);
     this.root.add(cart);
-    this.obstacles.push({ x: 4.6, z: 10.2, r: 1.65 });
+    this.obstacles.push({ x: 4.6, z: 10.2, r: 1.72 });
+
+    // 4. Сельский дубовый стул со спинкой + интерактивное радио «Колос-FM» слева от Пекарни-мельницы
+    const radioBuilt = buildChairWithRadio290((opts) => this._mat(opts), this.textures290);
+    radioBuilt.group.position.copy(HUB_STATIONS.radio.pos);
+    radioBuilt.group.rotation.y = 0.62;
+    enableShadowsRecursive(radioBuilt.group, true, true);
+    this.outlineMgr.addOutlineToGroup(radioBuilt.group, 0.020);
+    this.root.add(radioBuilt.group);
+    this._radioObj = radioBuilt;
+    this.obstacles.push({ x: HUB_STATIONS.radio.pos.x, z: HUB_STATIONS.radio.pos.z, r: 0.68 });
+
+    // Мягкое золотистое кольцо взаимодействия возле радио
+    const rRingGeo = new THREE.RingGeometry(0.68, 0.88, 24);
+    const rRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffd166,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false
+    });
+    this.radioRing = new THREE.Mesh(rRingGeo, rRingMat);
+    this.radioRing.rotation.x = -Math.PI / 2;
+    this.radioRing.position.set(HUB_STATIONS.radio.interactPos.x, 0.045, HUB_STATIONS.radio.interactPos.z);
+    this.radioRing.userData.noOutline = true;
+    this.radioRing.userData.noShadow = true;
+    this.root.add(this.radioRing);
+
+    // 3D-дуга прицеливания броска тюка (скрыта, пока игрок не целится тюком)
+    this._initThrowArcPreview();
   }
 
   _buildParkedVehicles() {
@@ -2815,6 +2783,144 @@ export class FarmWorld {
     return slot;
   }
 
+  _initThrowArcPreview() {
+    if (this._throwArcGroup) return;
+    const g = new THREE.Group();
+    g.visible = false;
+    const dotGeo = new THREE.SphereGeometry(0.11, 8, 8);
+    const dotMat = new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.88 });
+    this._throwArcDots = [];
+    for (let i = 0; i < 24; i++) {
+      const m = new THREE.Mesh(dotGeo, dotMat);
+      m.visible = false;
+      m.userData.noOutline = true;
+      m.userData.noShadow = true;
+      g.add(m);
+      this._throwArcDots.push(m);
+    }
+    const ringGeo = new THREE.RingGeometry(0.55, 0.78, 24);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xffe066,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false
+    });
+    this._throwLandingRing = new THREE.Mesh(ringGeo, ringMat);
+    this._throwLandingRing.rotation.x = -Math.PI / 2;
+    this._throwLandingRing.userData.noOutline = true;
+    this._throwLandingRing.userData.noShadow = true;
+    g.add(this._throwLandingRing);
+    this._throwArcGroup = g;
+    this._throwArcDotMat = dotMat;
+    this._throwLandingRingMat = ringMat;
+    this.root.add(g);
+  }
+
+  updateThrowArcPreview(launch, { peerLocked = false, bakeryLocked = false } = {}) {
+    if (!this._throwArcGroup) this._initThrowArcPreview();
+    if (!launch) {
+      this._throwArcGroup.visible = false;
+      return null;
+    }
+    const { points, landing } = predictBaleTrajectory(launch, {
+      maxSteps: 160,
+      sampleEvery: 5,
+      obstacles: this.obstacles
+    });
+    const colHex = peerLocked ? 0x5ce882 : bakeryLocked ? 0xff9f1c : 0xffe066;
+    this._throwArcDotMat.color.setHex(colHex);
+    this._throwLandingRingMat.color.setHex(colHex);
+    this._throwArcGroup.visible = true;
+    for (let i = 0; i < this._throwArcDots.length; i++) {
+      const dot = this._throwArcDots[i];
+      if (i < points.length) {
+        const pt = points[i];
+        dot.position.set(pt.x, pt.y, pt.z);
+        const sc = Math.max(0.55, 1.05 - (i / Math.max(1, points.length)) * 0.45);
+        dot.scale.setScalar(sc);
+        dot.visible = true;
+      } else {
+        dot.visible = false;
+      }
+    }
+    if (this._throwLandingRing && landing) {
+      this._throwLandingRing.position.set(landing.x, 0.055, landing.z);
+      this._throwLandingRing.visible = true;
+    }
+    return landing;
+  }
+
+  clearThrowArcPreview() {
+    if (this._throwArcGroup) this._throwArcGroup.visible = false;
+  }
+
+  hideBaleById(baleId) {
+    if (!baleId) return null;
+    const b = this.combineBales.find((x) => x.active && x.baleId === baleId);
+    if (!b) return null;
+    b.active = false;
+    b.group.visible = false;
+    if (b.shadowMesh) b.shadowMesh.visible = false;
+    return { baleId: b.baleId, wheatValue: b.wheatValue, isHeavy: b.isHeavy };
+  }
+
+  launchThrownBale({ baleId, x, y, z, vx, vy, vz, wx = 0, wy = 0, wz = 0, wheatValue = 45, isHeavy = false, throwerId = 'local', seq = 1 }) {
+    let slot = baleId ? this.combineBales.find((b) => b.baleId === baleId) : null;
+    if (!slot) slot = this.combineBales.find((b) => !b.active);
+    if (!slot) {
+      slot = this.combineBales.reduce((oldest, cur) => (cur.age > oldest.age ? cur : oldest), this.combineBales[0]);
+    }
+    slot.active = true;
+    slot.baleId = baleId || `throw_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    slot.landed = false;
+    slot.age = 0;
+    slot.bounces = 0;
+    slot.wheatValue = Math.max(10, Math.round(wheatValue));
+    slot.isHeavy = Boolean(isHeavy);
+    slot.mass = isHeavy ? BALE_PHYSICS.HEAVY_MASS : BALE_PHYSICS.STD_MASS;
+    slot.radius = isHeavy ? 0.58 : 0.48;
+    slot.thrownBy = throwerId || 'local';
+    slot.throwSeq = seq | 0;
+    slot.flightTime = 0;
+
+    const sc = isHeavy ? 1.12 : 0.88;
+    slot.group.scale.setScalar(sc);
+    const bandMat = isHeavy ? this._baleHeavyBandMat : this._baleTwineMat;
+    if (slot.bands) {
+      for (const band of slot.bands) band.material = bandMat;
+    }
+
+    slot.x = x;
+    slot.y = Math.max(slot.radius, y);
+    slot.z = z;
+    slot.vx = vx;
+    slot.vy = vy;
+    slot.vz = vz;
+    slot.wx = wx;
+    slot.wy = wy;
+    slot.wz = wz;
+    slot.group.position.set(slot.x, slot.y, slot.z);
+    slot.group.rotation.set(0, Math.atan2(vx, vz) + Math.PI * 0.5, 0);
+    slot.group.visible = true;
+    if (slot.shadowMesh) {
+      slot.shadowMesh.visible = true;
+      slot.shadowMesh.position.set(slot.x, 0.035, slot.z);
+      slot.shadowMesh.scale.set(0.75 * sc, 1, 0.64 * sc);
+    }
+    return slot;
+  }
+
+  getActiveThrownBales() {
+    return this.combineBales.filter((b) => b.active && !b.landed && b.thrownBy);
+  }
+
+  updateRadio(dt, radioState) {
+    if (this._radioObj) {
+      this._radioObj.updateRadioVisuals(dt, radioState);
+    }
+  }
+
   spawnCombineBale(originX, originZ, backX, backZ) {
     return this.spawnFieldBale(originX, originZ, backX, backZ, { wheatValue: 85, isHeavy: true });
   }
@@ -3400,18 +3506,19 @@ export class FarmWorld {
       if (!b.active) continue;
       b.age += dt;
       if (!b.landed) {
-        b.vy -= 14.5 * dt;
-        b.x += b.vx * dt;
-        b.y += b.vy * dt;
-        b.z += b.vz * dt;
-        const maxBaleR = WORLD_RADIUS - 3.2;
-        const bDistSq = b.x * b.x + b.z * b.z;
-        if (bDistSq > maxBaleR * maxBaleR) {
-          const bd = Math.sqrt(bDistSq);
-          b.x = (b.x / bd) * maxBaleR;
-          b.z = (b.z / bd) * maxBaleR;
-          b.vx *= -0.35;
-          b.vz *= -0.35;
+        b.flightTime = (b.flightTime || 0) + dt;
+        if (b.radius === undefined) b.radius = b.isHeavy ? 0.58 : 0.48;
+        if (b.mass === undefined) b.mass = b.isHeavy ? BALE_PHYSICS.HEAVY_MASS : BALE_PHYSICS.STD_MASS;
+        const subSteps = Math.max(1, Math.min(4, Math.ceil(dt / BALE_PHYSICS.FIXED_DT)));
+        const subDt = dt / subSteps;
+        let bouncedNow = false;
+        let maxImpact = 0;
+        for (let st = 0; st < subSteps && !b.landed; st++) {
+          const stepOut = stepBalePhysics(b, subDt, this.obstacles, WORLD_RADIUS - 3.2);
+          if (stepOut.bounced) {
+            bouncedNow = true;
+            if (stepOut.impactSpeed > maxImpact) maxImpact = stepOut.impactSpeed;
+          }
         }
         for (let k = 0; k < FIELD_ISLANDS.length; k++) {
           const isl = FIELD_ISLANDS[k];
@@ -3427,22 +3534,26 @@ export class FarmWorld {
             b.vz *= 0.25;
           }
         }
-        b.group.rotation.x += dt * 4.5;
-        if (b.y <= 0.54) {
-          b.y = 0.54;
-          if (Math.abs(b.vy) > 1.8) {
-            b.vy = -b.vy * 0.34;
-            b.vx *= 0.55;
-            b.vz *= 0.55;
-          } else {
-            b.vy = 0;
-            b.vx = 0;
-            b.vz = 0;
-            b.landed = true;
+        b.group.rotation.x += (b.wx || 3.5) * dt;
+        b.group.rotation.y += (b.wy || 0) * dt;
+        b.group.rotation.z += (b.wz || 0) * dt;
+        b.group.position.set(b.x, b.y, b.z);
+        if (b.shadowMesh) {
+          b.shadowMesh.position.set(b.x, 0.035, b.z);
+          const hScale = Math.max(0.42, 1.0 - (b.y - b.radius) * 0.09);
+          const baseSc = b.isHeavy ? 1.12 : 0.88;
+          b.shadowMesh.scale.set(0.75 * baseSc * hScale, 1, 0.64 * baseSc * hScale);
+        }
+        if (bouncedNow && this.onBaleBounce) {
+          this.onBaleBounce(b, maxImpact);
+        }
+        if (b.thrownBy && b.flightTime > 0.14 && this.onBaleBakeryDunk) {
+          const bdx = b.x - HUB_STATIONS.bakery.interactPos.x;
+          const bdz = b.z - HUB_STATIONS.bakery.interactPos.z;
+          if (bdx * bdx + bdz * bdz <= BALE_PHYSICS.BAKERY_DUNK_RADIUS * BALE_PHYSICS.BAKERY_DUNK_RADIUS && b.y <= 3.2) {
+            this.onBaleBakeryDunk(b);
           }
         }
-        b.group.position.set(b.x, b.y, b.z);
-        if (b.shadowMesh) b.shadowMesh.position.set(b.x, 0.035, b.z);
       }
     }
 
@@ -3451,6 +3562,7 @@ export class FarmWorld {
     if (this.shopRing) this.shopRing.scale.set(ringScale, ringScale, 1);
     if (this.achievementsRing) this.achievementsRing.scale.set(ringScale, ringScale, 1);
     if (this.barnRing) this.barnRing.scale.set(ringScale, ringScale, 1);
+    if (this.radioRing) this.radioRing.scale.set(ringScale, ringScale, 1);
 
     if (this.cloudsGroup.visible) {
       for (let i = 0; i < this.clouds.length; i++) {
@@ -3465,13 +3577,25 @@ export class FarmWorld {
     // Брусчатая дорожка и площадка под амбар без перекрытия (стык на z = -18.2, верх на y = 0.06)
     // и с пропорциональным повторением текстуры брусчатки, как на площади хаба (0.24 тайла/метр).
     const makeCobbleMat = (w, d) => {
-      let map = this.textures.cobble;
-      if (map && typeof map.clone === 'function') {
-        map = map.clone();
+      const srcCobble = this.textures.cobble;
+      let map = srcCobble;
+      if (srcCobble && typeof srcCobble.clone === 'function') {
+        const savedPbr = srcCobble.userData?.pbr;
+        if (srcCobble.userData) delete srcCobble.userData.pbr;
+        map = srcCobble.clone();
+        if (savedPbr && srcCobble.userData) srcCobble.userData.pbr = savedPbr;
         map.wrapS = THREE.RepeatWrapping;
         map.wrapT = THREE.RepeatWrapping;
         map.repeat.set(w * 0.24, d * 0.24);
         map.needsUpdate = true;
+        if (savedPbr?.normalMap?.isTexture && typeof savedPbr.normalMap.clone === 'function') {
+          const nClone = savedPbr.normalMap.clone();
+          nClone.wrapS = THREE.RepeatWrapping;
+          nClone.wrapT = THREE.RepeatWrapping;
+          nClone.repeat.set(w * 0.24, d * 0.24);
+          nClone.needsUpdate = true;
+          map.userData = { pbr: { normalMap: nClone } };
+        }
       }
       const m = this._mat({ map, color: 0xe6d8be });
       m.polygonOffset = true;

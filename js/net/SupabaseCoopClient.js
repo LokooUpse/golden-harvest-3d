@@ -267,7 +267,7 @@ export class CoopSession {
 
   // --- Отправка событий от локального игрока ---
 
-  sendPlayerPose({ x, y, z, yaw, toolId, carriedBales, isMoving, outfitId = 'classic' }) {
+  sendPlayerPose({ x, y, z, yaw, toolId, carriedBales, isMoving, outfitId = 'classic', holdingBale = false }) {
     this.publish({
       k: 'pos',
       name: this.playerName,
@@ -278,7 +278,8 @@ export class CoopSession {
       t: toolId,
       b: carriedBales | 0,
       mv: isMoving ? 1 : 0,
-      sk: outfitId || 'classic'
+      sk: outfitId || 'classic',
+      hb: holdingBale ? 1 : 0
     });
   }
 
@@ -334,6 +335,57 @@ export class CoopSession {
     }
     this.publish({ k: 'intent_bale_pick', bid: baleId, val: wheatValue });
     return true;
+  }
+
+
+  sendBaleHold({ baleId, wheatValue = 45, isHeavy = false, holding = true }) {
+    this.publish({
+      k: this.isHost ? 'bale_hold' : 'intent_bale_hold',
+      bid: baleId,
+      val: Math.round(wheatValue),
+      h: isHeavy ? 1 : 0,
+      hold: holding ? 1 : 0,
+      by: this.playerId
+    });
+  }
+
+  sendBaleThrow({ baleId, x, y, z, vx, vy, vz, wx = 0, wy = 0, wz = 0, wheatValue = 45, isHeavy = false, seq = 1 }) {
+    this.publish({
+      k: this.isHost ? 'bale_throw' : 'intent_bale_throw',
+      bid: baleId,
+      x: Number(x.toFixed(3)),
+      y: Number(y.toFixed(3)),
+      z: Number(z.toFixed(3)),
+      vx: Number(vx.toFixed(3)),
+      vy: Number(vy.toFixed(3)),
+      vz: Number(vz.toFixed(3)),
+      wx: Number(wx.toFixed(3)),
+      wy: Number(wy.toFixed(3)),
+      wz: Number(wz.toFixed(3)),
+      val: Math.round(wheatValue),
+      h: isHeavy ? 1 : 0,
+      seq: seq | 0,
+      from: this.playerId
+    });
+  }
+
+  sendBaleCatch({ baleId, wheatValue = 45, isHeavy = false }) {
+    this.publish({
+      k: this.isHost ? 'bale_catch' : 'intent_bale_catch',
+      bid: baleId,
+      val: Math.round(wheatValue),
+      h: isHeavy ? 1 : 0,
+      by: this.playerId
+    });
+  }
+
+  sendRadioState({ isOn, trackIndex }) {
+    this.publish({
+      k: this.isHost ? 'radio_state' : 'intent_radio_state',
+      on: isOn ? 1 : 0,
+      idx: Math.max(0, Math.floor(Number(trackIndex) || 0)),
+      from: this.playerId
+    });
   }
 
   sendTrailerLoad(vehicleId, baleValues) {
@@ -456,6 +508,7 @@ export class CoopSession {
     this.publish({
       k: 'full_snap',
       to: targetPid,
+      hostName: this.playerName,
       data: rest,
       fieldCount: fieldCount || 0,
       fieldTargetCount: fieldTargetCount || 0
@@ -482,6 +535,8 @@ export class CoopSession {
     if (!msg || !msg.k || msg.pid === this.playerId) return;
 
     const pid = msg.pid;
+    const _seenPeer = this.peers.get(pid);
+    if (_seenPeer) _seenPeer.lastSeen = Date.now();
 
     if (msg.k === 'bye') {
       const peer = this.peers.get(pid);
@@ -502,6 +557,7 @@ export class CoopSession {
         toolId: msg.t || 'rusty_scythe',
         carriedBales: Number(msg.b) || 0,
         isMoving: Boolean(msg.mv),
+        holdingBale: Boolean(msg.hb),
         outfitId: msg.sk || prev.outfitId || 'classic',
         lastSeen: Date.now()
       };
@@ -532,6 +588,7 @@ export class CoopSession {
         this.handlers.onPeerJoined?.(peer);
         const snap = this.handlers.onBuildFullSnapshot?.();
         if (snap) this.sendFullSnapshotToGuest(pid, snap);
+        this._posAccum = 99;
         return;
       }
 
@@ -582,6 +639,32 @@ export class CoopSession {
           this.handlers.onRemoteBalePick?.(msg.bid, pid);
           this.publish({ k: 'bale_pick', bid: msg.bid, by: pid, val: msg.val || 45 });
         }
+        return;
+      }
+
+
+      if (msg.k === 'intent_bale_hold' && msg.bid) {
+        this.handlers.onRemoteBaleHold?.({ ...msg, by: pid });
+        this.publish({ ...msg, k: 'bale_hold', by: pid });
+        return;
+      }
+
+      if (msg.k === 'intent_bale_throw' && msg.bid) {
+        this._claimedBaleIds.delete(msg.bid);
+        this.handlers.onRemoteBaleThrow?.({ ...msg, from: pid });
+        this.publish({ ...msg, k: 'bale_throw', from: pid });
+        return;
+      }
+
+      if (msg.k === 'intent_bale_catch' && msg.bid) {
+        this.handlers.onRemoteBaleCatch?.({ ...msg, by: pid });
+        this.publish({ ...msg, k: 'bale_catch', by: pid });
+        return;
+      }
+
+      if (msg.k === 'intent_radio_state') {
+        this.handlers.onRemoteRadioState?.({ isOn: Boolean(msg.on), trackIndex: msg.idx || 0, from: pid });
+        this.publish({ k: 'radio_state', on: msg.on ? 1 : 0, idx: msg.idx || 0, from: pid });
         return;
       }
 
@@ -636,7 +719,7 @@ export class CoopSession {
     }
 
     // --- Гость принимает авторитетные коммиты от Хоста ---
-    if (!this.hostId && ['host_hello', 'full_snap', 'world_delta', 'field_cut', 'veh_lock', 'bale_spawn', 'season_reset'].includes(msg.k)) {
+    if (!this.hostId && ['host_hello', 'full_snap', 'world_delta', 'field_cut', 'veh_lock', 'bale_spawn', 'bale_hold', 'bale_throw', 'bale_catch', 'radio_state', 'season_reset'].includes(msg.k)) {
       this.hostId = pid;
     }
     if (msg.k === 'host_hello') {
@@ -650,6 +733,17 @@ export class CoopSession {
 
     if (msg.k === 'full_snap' && (!msg.to || msg.to === this.playerId)) {
       this._hasFullSnap = true;
+      if (!this.peers.has(pid)) {
+        const hostPeer = {
+          pid,
+          name: msg.hostName || 'Хост',
+          x: 0, y: 0, z: 7.2, yaw: 0,
+          toolId: 'rusty_scythe', carriedBales: 0, isMoving: false, holdingBale: false,
+          lastSeen: Date.now()
+        };
+        this.peers.set(pid, hostPeer);
+        this.handlers.onPeerJoined?.(hostPeer);
+      }
       if (msg.data?.vehicleLocks) {
         this.vehicleLocks = { ...this.vehicleLocks, ...msg.data.vehicleLocks };
       }
@@ -695,6 +789,27 @@ export class CoopSession {
 
     if (msg.k === 'bale_pick') {
       this.handlers.onRemoteBalePick?.(msg.bid, msg.by, msg.val || 45);
+      return;
+    }
+
+
+    if (msg.k === 'bale_hold' && msg.by !== this.playerId) {
+      this.handlers.onRemoteBaleHold?.(msg);
+      return;
+    }
+
+    if (msg.k === 'bale_throw' && msg.from !== this.playerId) {
+      this.handlers.onRemoteBaleThrow?.(msg);
+      return;
+    }
+
+    if (msg.k === 'bale_catch' && msg.by !== this.playerId) {
+      this.handlers.onRemoteBaleCatch?.(msg);
+      return;
+    }
+
+    if (msg.k === 'radio_state' && msg.from !== this.playerId) {
+      this.handlers.onRemoteRadioState?.({ isOn: Boolean(msg.on), trackIndex: msg.idx || 0, from: msg.from || pid });
       return;
     }
 

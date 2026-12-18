@@ -185,6 +185,7 @@ export class UIManager {
     this.el.mobileInteractBtn?.addEventListener('click', () => this.cb.onInteract?.());
     this.el.mobileExitBtn?.addEventListener('click', () => this.cb.onExitVehicle?.());
     this.el.mobileCruiseBtn?.addEventListener('click', () => this.cb.onToggleCruise?.());
+    this._initV290UI();
 
     this.el.resumeOverlay?.addEventListener('click', (e) => {
       if (e.target.closest('#btn-pause-from-overlay')) return;
@@ -324,6 +325,7 @@ export class UIManager {
     this.el.achievementsModal?.classList.toggle('hidden', screen !== 'achievements');
     this.el.settingsModal?.classList.toggle('hidden', screen !== 'settings');
     this.el.coopModal?.classList.toggle('hidden', screen !== 'coop');
+    this.el.radioModal?.classList.toggle('hidden', screen !== 'radio');
     this.el.hud?.classList.toggle('hidden', screen === 'menu' || screen === 'coop');
     if (screen !== 'playing') this.el.speedlines?.classList.add('hidden');
     this.updateMobileVisibility(screen === 'playing');
@@ -477,6 +479,8 @@ export class UIManager {
     nearStation,
     nearTreasure = null,
     nearTrailer = null,
+    holdingBale = false,
+    throwTargetHint = '',
     isDrivingVehicle = false,
     isDrivingCombine = false,
     cruiseActive = false,
@@ -701,6 +705,9 @@ export class UIManager {
     } else if (nearStation === 'barn_workbench') {
       desktopPrompt = '[E] Верстак механика — сменить навесное трактора';
       mobileBtnHtml = `${iconSlot('mini_tractor')}<span>Верстак</span>`;
+    } else if (nearStation === 'radio') {
+      desktopPrompt = '[E] Радио «Колос-FM» — волны, громкость, вкл/выкл';
+      mobileBtnHtml = `<span>Радио FM</span>`;
     } else if (nearStation === 'parked_tractor') {
       desktopPrompt = '[E] Сесть в Мини-трактор';
       mobileBtnHtml = `${iconSlot('mini_tractor')}<span>Сесть в трактор</span>`;
@@ -721,14 +728,23 @@ export class UIManager {
     } else if (nearStation === 'field_treasure' && nearTreasure) {
       desktopPrompt = '[E] Открыть редкий сундук в пшенице';
       mobileBtnHtml = `${iconSlot('coin')}<span>Сундук</span>`;
+    } else if (holdingBale) {
+      if (throwTargetHint === 'peer') {
+        desktopPrompt = 'ПАС НАПАРНИКУ! Держи [ЛКМ / F] для броска · [E] положить в мешок';
+      } else if (throwTargetHint === 'bakery') {
+        desktopPrompt = 'В ПЕКАРНЮ! Держи [ЛКМ / F] для броска · [E] сдать сразу';
+      } else {
+        desktopPrompt = 'Тюк в руках · Держи [ЛКМ / F] — сила броска · [E] в мешок';
+      }
+      mobileBtnHtml = `${iconSlot('wheat')}<span>В мешок</span>`;
     } else if (nearStation === 'field_bale') {
       if (isDrivingVehicle) {
         desktopPrompt = '[F] Выйди из техники, чтобы подобрать тюк';
       } else if (bales < maxBales) {
-        desktopPrompt = `[E] Подобрать тюк сена (${bales}/${maxBales})`;
-        mobileBtnHtml = `${iconSlot('wheat')}<span>Взять тюк</span>`;
+        desktopPrompt = `[E] В мешок (${bales}/${maxBales}) · [F / ПКМ] Взять в руки и кинуть`;
+        mobileBtnHtml = `${iconSlot('wheat')}<span>В мешок</span>`;
       } else {
-        desktopPrompt = `Руки заняты (${maxBales}/${maxBales} тюк.) — отнеси в Пекарню`;
+        desktopPrompt = `[F / ПКМ] Взять тюк и кинуть · Мешок полон (${maxBales}/${maxBales})`;
       }
     } else if (isDrivingVehicle) {
       desktopPrompt = isDrivingCombine
@@ -736,7 +752,7 @@ export class UIManager {
         : '[F] Выйти из техники (останется на этом месте)';
     }
 
-    const promptKey = `${this.isTouchUI}|${isDrivingVehicle}|${isDrivingCombine}|${cruiseActive}|${desktopPrompt}|${mobileBtnHtml}`;
+    const promptKey = `${this.isTouchUI}|${isDrivingVehicle}|${isDrivingCombine}|${cruiseActive}|${holdingBale}|${nearStation}|${desktopPrompt}|${mobileBtnHtml}`;
     if (this._cache.promptKey !== promptKey) {
       this._cache.promptKey = promptKey;
       const showDesktop = !this.isTouchUI && Boolean(desktopPrompt);
@@ -755,6 +771,12 @@ export class UIManager {
         this.el.mobileCruiseBtn.classList.toggle('hidden', !(this.isTouchUI && isDrivingCombine));
         this.el.mobileCruiseBtn.classList.toggle('active', Boolean(cruiseActive));
         this.el.mobileCruiseBtn.textContent = cruiseActive ? 'Круиз ВКЛ' : 'Круиз';
+      }
+      if (this.el.mobileThrowBtn) {
+        const canCarryMob = !isDrivingVehicle && (holdingBale || nearStation === 'field_bale');
+        this.el.mobileThrowBtn.classList.toggle('hidden', !(this.isTouchUI && canCarryMob));
+        this.el.mobileThrowBtn.classList.toggle('is-holding', Boolean(holdingBale));
+        this.el.mobileThrowBtn.textContent = holdingBale ? 'Бросить' : 'В руки';
       }
     }
 
@@ -1417,4 +1439,303 @@ export class UIManager {
     };
     this._activeToasts.set(toastKey, rec);
   }
+
+  _initV290UI() {
+    if (typeof document === 'undefined') return;
+    if (!document.getElementById('v290-style')) {
+      const style = document.createElement('style');
+      style.id = 'v290-style';
+      style.textContent = `
+        #bale-throw-hud {
+          position: fixed;
+          left: 50%;
+          bottom: 118px;
+          transform: translateX(-50%);
+          width: 240px;
+          padding: 8px 12px;
+          border-radius: 14px;
+          background: rgba(48, 30, 16, 0.90);
+          border: 3px solid #2b1a0e;
+          box-shadow: 0 6px 18px rgba(0,0,0,0.35);
+          z-index: 25;
+          pointer-events: none;
+          text-align: center;
+          font-family: var(--font-ui, sans-serif);
+        }
+        #bale-throw-hud .throw-label {
+          font-size: 12px;
+          font-weight: 800;
+          letter-spacing: 0.05em;
+          color: #fff3cf;
+          margin-bottom: 5px;
+        }
+        #bale-throw-hud .throw-track {
+          width: 100%;
+          height: 12px;
+          border-radius: 8px;
+          background: rgba(20, 12, 6, 0.72);
+          border: 2px solid #2b1a0e;
+          overflow: hidden;
+        }
+        #bale-throw-hud .throw-fill {
+          height: 100%;
+          width: 0%;
+          border-radius: 6px;
+          background: linear-gradient(90deg, #ffd166, #ff9f1c);
+          transition: background 0.12s ease;
+        }
+        #bale-throw-hud.target-peer .throw-fill {
+          background: linear-gradient(90deg, #5ce882, #22c55e);
+        }
+        #bale-throw-hud.target-bakery .throw-fill {
+          background: linear-gradient(90deg, #ffbe0b, #fb5607);
+        }
+        #mobile-throw-btn {
+          position: fixed;
+          right: 18px;
+          bottom: 168px;
+          min-width: 96px;
+          height: 48px;
+          padding: 0 14px;
+          border-radius: 16px;
+          border: 3px solid #2b1a0e;
+          background: linear-gradient(180deg, #ffcf5c, #e69820);
+          color: #2b1a0e;
+          font-weight: 900;
+          font-size: 14px;
+          z-index: 30;
+          box-shadow: 0 4px 0 #2b1a0e;
+          touch-action: none;
+          user-select: none;
+        }
+        #mobile-throw-btn.is-holding {
+          background: linear-gradient(180deg, #74e888, #2fb852);
+          color: #132818;
+        }
+        .radio-panel-card {
+          max-width: 440px;
+          width: 92vw;
+        }
+        .radio-dial-box {
+          position: relative;
+          background: linear-gradient(180deg, #fff6dc, #ecd194);
+          border: 3px solid #3a2414;
+          border-radius: 12px;
+          padding: 14px 16px 18px;
+          margin: 10px 0 14px;
+          color: #3a2414;
+        }
+        .radio-dial-box.is-off {
+          background: linear-gradient(180deg, #989386, #7a766c);
+          color: #2e2d29;
+        }
+        .radio-dial-head {
+          display: flex;
+          justify-content: space-between;
+          font-weight: 900;
+          font-size: 13px;
+          margin-bottom: 10px;
+        }
+        .radio-dial-scale {
+          position: relative;
+          height: 22px;
+          border-bottom: 3px solid currentColor;
+          display: flex;
+          justify-content: space-between;
+          align-items: flex-end;
+          font-size: 11px;
+          font-weight: 800;
+          padding-bottom: 3px;
+        }
+        .radio-dial-needle {
+          position: absolute;
+          top: 2px;
+          bottom: -4px;
+          width: 4px;
+          background: #d62828;
+          border-radius: 2px;
+          box-shadow: 0 0 6px rgba(214,40,40,0.65);
+          transition: left 0.25s cubic-bezier(.22,1,.36,1);
+        }
+        .radio-stations {
+          display: grid;
+          gap: 8px;
+          margin-bottom: 14px;
+        }
+        .radio-station-btn {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          width: 100%;
+          padding: 10px 14px;
+          border-radius: 12px;
+          border: 3px solid #3a2414;
+          background: #f8eed4;
+          color: #3a2414;
+          font-weight: 800;
+          font-size: 14px;
+          cursor: pointer;
+        }
+        .radio-station-btn.active {
+          background: linear-gradient(180deg, #ffe07d, #f4b63c);
+          box-shadow: inset 0 0 0 2px #fff6dc;
+        }
+        .radio-vol-row {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          background: rgba(58, 36, 20, 0.08);
+          padding: 10px 12px;
+          border-radius: 12px;
+          margin-bottom: 12px;
+        }
+        .radio-vol-row input[type=range] {
+          flex: 1;
+          accent-color: #d97706;
+        }
+      `;
+      document.head.appendChild(style);
+    }
+
+    // Throw charge HUD
+    if (!document.getElementById('bale-throw-hud')) {
+      const hud = document.createElement('div');
+      hud.id = 'bale-throw-hud';
+      hud.className = 'hidden';
+      hud.innerHTML = `<div class="throw-label">СИЛА БРОСКА</div><div class="throw-track"><div class="throw-fill"></div></div>`;
+      document.body.appendChild(hud);
+      this.el.baleThrowHud = hud;
+      this.el.baleThrowLabel = hud.querySelector('.throw-label');
+      this.el.baleThrowFill = hud.querySelector('.throw-fill');
+    }
+
+    // Mobile hold / throw bale button
+    if (!document.getElementById('mobile-throw-btn')) {
+      const mBtn = document.createElement('button');
+      mBtn.id = 'mobile-throw-btn';
+      mBtn.className = 'hidden';
+      mBtn.type = 'button';
+      mBtn.textContent = 'В руки';
+      mBtn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.cb.onMobileBalePressStart?.();
+      });
+      const endPress = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.cb.onMobileBalePressEnd?.();
+      };
+      mBtn.addEventListener('pointerup', endPress);
+      mBtn.addEventListener('pointercancel', endPress);
+      (this.el.mobileControls || document.body).appendChild(mBtn);
+      this.el.mobileThrowBtn = mBtn;
+    }
+
+    // Radio «Колос-FM» modal
+    if (!document.getElementById('radio-modal')) {
+      const modal = document.createElement('div');
+      modal.id = 'radio-modal';
+      modal.className = 'modal-backdrop hidden';
+      modal.innerHTML = `
+        <div class="modal-card radio-panel-card">
+          <div class="modal-header">
+            <h2 style="display:flex;align-items:center;gap:8px;">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="12" rx="3"/><path d="M7 8l9-5"/><circle cx="8.5" cy="14" r="2.5"/><path d="M14 12h4M14 16h4"/></svg>
+              <span>Радио «Колос-FM»</span>
+            </h2>
+            <button id="btn-close-radio" class="icon-close-btn" type="button" aria-label="Закрыть">✕</button>
+          </div>
+          <div class="modal-body">
+            <div id="radio-dial-box" class="radio-dial-box">
+              <div class="radio-dial-head">
+                <span>КОЛОС-FM · STEREO</span>
+                <span id="radio-status-badge">ВКЛ</span>
+              </div>
+              <div class="radio-dial-scale">
+                <span>88</span><span>94</span><span>100</span><span>104</span><span>108</span>
+                <div id="radio-dial-needle" class="radio-dial-needle" style="left:16%"></div>
+              </div>
+            </div>
+            <div id="radio-stations-list" class="radio-stations"></div>
+            <div class="radio-vol-row">
+              <strong>Громкость</strong>
+              <input id="radio-vol-slider" type="range" min="0" max="100" step="1" value="45" />
+              <span id="radio-vol-val" style="min-width:38px;text-align:right;font-weight:800;">45%</span>
+            </div>
+            <div style="display:flex;gap:10px;justify-content:space-between;">
+              <button id="btn-radio-power" class="cartoon-btn primary-btn" type="button" style="flex:1;">Выключить радио</button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+      this.el.radioModal = modal;
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) this.cb.onCloseModals?.();
+      });
+      modal.querySelector('#btn-close-radio')?.addEventListener('click', () => this.cb.onCloseModals?.());
+      modal.querySelector('#btn-radio-power')?.addEventListener('click', () => this.cb.onRadioTogglePower?.());
+      modal.querySelector('#radio-vol-slider')?.addEventListener('input', (e) => {
+        const val = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+        const lbl = modal.querySelector('#radio-vol-val');
+        if (lbl) lbl.textContent = `${val}%`;
+        this.cb.onRadioVolumeChange?.(val / 100);
+      });
+    }
+  }
+
+  renderRadioModal(radioState, tracks = []) {
+    const modal = this.el.radioModal;
+    if (!modal || !radioState) return;
+    const isOn = Boolean(radioState.isOn);
+    const idx = radioState.trackIndex || 0;
+    const total = Math.max(1, tracks.length || radioState.trackCount || 3);
+    const pct = total > 1 ? 14 + (idx / (total - 1)) * 72 : 50;
+
+    const dialBox = modal.querySelector('#radio-dial-box');
+    const badge = modal.querySelector('#radio-status-badge');
+    const needle = modal.querySelector('#radio-dial-needle');
+    const pwrBtn = modal.querySelector('#btn-radio-power');
+    const slider = modal.querySelector('#radio-vol-slider');
+    const volLbl = modal.querySelector('#radio-vol-val');
+    const list = modal.querySelector('#radio-stations-list');
+
+    if (dialBox) dialBox.classList.toggle('is-off', !isOn);
+    if (badge) badge.textContent = isOn ? 'В ЭФИРЕ' : 'ВЫКЛ';
+    if (needle) needle.style.left = `${pct.toFixed(1)}%`;
+    if (pwrBtn) pwrBtn.textContent = isOn ? 'Выключить радио' : 'Включить радио';
+
+    const volPct = Math.round((radioState.volume ?? 0.45) * 100);
+    if (slider && document.activeElement !== slider) slider.value = String(volPct);
+    if (volLbl) volLbl.textContent = `${volPct}%`;
+
+    if (list) {
+      list.innerHTML = '';
+      for (const tr of tracks) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `radio-station-btn${isOn && tr.index === idx ? ' active' : ''}`;
+        btn.innerHTML = `<span>${tr.name}</span><span>${isOn && tr.index === idx ? 'ИГРАЕТ' : 'Выбрать'}</span>`;
+        btn.addEventListener('click', () => this.cb.onRadioSelectTrack?.(tr.index));
+        list.appendChild(btn);
+      }
+    }
+  }
+
+  updateThrowHud({ visible = false, chargeNorm = 0, targetHint = '' } = {}) {
+    if (!this.el.baleThrowHud) return;
+    this.el.baleThrowHud.classList.toggle('hidden', !visible);
+    if (!visible) return;
+    this.el.baleThrowHud.classList.toggle('target-peer', targetHint === 'peer');
+    this.el.baleThrowHud.classList.toggle('target-bakery', targetHint === 'bakery');
+    const pct = Math.round(Math.max(0, Math.min(1, chargeNorm)) * 100);
+    if (this.el.baleThrowFill) this.el.baleThrowFill.style.width = `${pct}%`;
+    if (this.el.baleThrowLabel) {
+      if (targetHint === 'peer') this.el.baleThrowLabel.textContent = `ПАС НАПАРНИКУ · ${pct}%`;
+      else if (targetHint === 'bakery') this.el.baleThrowLabel.textContent = `В ПЕКАРНЮ · ${pct}%`;
+      else this.el.baleThrowLabel.textContent = `СИЛА БРОСКА · ${pct}%`;
+    }
+  }
+
 }

@@ -19,10 +19,10 @@ const gameStateMod = await import(
   toDataUrl('js/state/GameState.js', (src) => src.replace('../config/balance.js', balanceDataUrl))
 );
 
-console.log('Running Golden Harvest 3D v2.8.3 unit tests...');
+console.log('Running Golden Harvest 3D v2.9.0 unit tests...');
 
 // 1. Линейка инструментов, жёсткий ребаланс экономики и медленная техника
-assert.equal(balance.GAME_VERSION, '2.8.3');
+assert.equal(balance.GAME_VERSION, '2.9.0');
 assert.equal(balance.TOOLS.length, 6);
 assert.equal(balance.TOOLS[0].id, 'rusty_scythe');
 assert.equal(balance.TOOLS[3].id, 'brushcutter');
@@ -545,6 +545,7 @@ assert.ok(mainSrc.includes("screenState === 'barn'"), 'Escape должен за�
   };
 
   const tmpRoot = '/tmp/gh3d_real3d_boot';
+
   fs.rmSync(tmpRoot, { recursive: true, force: true });
   fs.mkdirSync(tmpRoot, { recursive: true });
   fs.copyFileSync(path.join(rootDir, 'vendor/three/three.core.js'), path.join(tmpRoot, 'three.core.mjs'));
@@ -706,6 +707,127 @@ assert.ok(mainSrc.includes("screenState === 'barn'"), 'Escape должен за�
   assert.ok(modelsMod.buildCultivatorAttachment().children.length > 0);
   assert.ok(modelsMod.buildBalerAttachment().children.length > 0);
   assert.ok(modelsMod.buildConstructionMaterials().children.length > 0);
+  // v2.9.0 TESTS: BalePhysics, Models290, Radio SoundManager, Co-op Bale Throw/Catch/Radio
+  {
+    const { BALE_PHYSICS, evalChargeCurve, computeBaleLaunch, stepBalePhysics, predictBaleTrajectory } = await import(`file://${tmpRoot}/js/systems/BalePhysics.mjs`);
+    const { createTextures290 } = await import(`file://${tmpRoot}/js/render/CartoonTextures290.mjs`);
+    const { buildSignpost290, buildChairWithRadio290, buildRetroTv290, buildRemodeledCartWithTv290 } = await import(`file://${tmpRoot}/js/world/Models290.mjs`);
+    const { SoundManager } = await import(`file://${tmpRoot}/js/systems/SoundManager.mjs`);
+    const { CoopSession } = await import(`file://${tmpRoot}/js/net/SupabaseCoopClient.mjs`);
+
+    assert.ok(evalChargeCurve(0) >= BALE_PHYSICS.MIN_CHARGE - 1e-6);
+    assert.ok(evalChargeCurve(1) <= 1.0 + 1e-6);
+    assert.ok(evalChargeCurve(0.8) > evalChargeCurve(0.2));
+
+    const standLaunch = computeBaleLaunch({
+      origin: { x: 0, y: 1.4, z: 0 },
+      aimDir: { x: 0, y: 0.1, z: -1 },
+      playerVel: { x: 0, y: 0, z: 0 },
+      chargeNorm: 0.8,
+      isHeavy: false
+    });
+    const runLaunch = computeBaleLaunch({
+      origin: { x: 0, y: 1.4, z: 0 },
+      aimDir: { x: 0, y: 0.1, z: -1 },
+      playerVel: { x: 0, y: 0, z: -7.5 },
+      chargeNorm: 0.8,
+      isHeavy: false
+    });
+    assert.ok(Math.abs(runLaunch.vz) > Math.abs(standLaunch.vz) + 3.0, 'Running inertia must boost throw speed');
+
+    const heavyLaunch = computeBaleLaunch({
+      origin: { x: 0, y: 1.4, z: 0 },
+      aimDir: { x: 0, y: 0.1, z: -1 },
+      chargeNorm: 0.8,
+      isHeavy: true
+    });
+    assert.ok(heavyLaunch.mass > standLaunch.mass);
+    assert.ok(Math.abs(heavyLaunch.vz) < Math.abs(standLaunch.vz));
+
+    const pred = predictBaleTrajectory({ x: 0, y: 1.4, z: 0, ...standLaunch, radius: 0.48 });
+    assert.ok(pred.points.length >= 4);
+    const realSim = { x: 0, y: 1.4, z: 0, ...standLaunch, radius: 0.48, landed: false, bounces: 0 };
+    let firstBouncePos = null;
+    for (let i = 0; i < 400 && !realSim.landed; i++) {
+      const o = stepBalePhysics(realSim, BALE_PHYSICS.FIXED_DT);
+      if (o.bounced && !firstBouncePos) firstBouncePos = { x: realSim.x, z: realSim.z };
+    }
+    assert.ok(firstBouncePos, 'Bale must bounce on landing');
+    assert.ok(realSim.landed, 'Bale must settle to landed=true');
+    assert.ok(Math.hypot(firstBouncePos.x - pred.landing.x, firstBouncePos.z - pred.landing.z) < 0.05, 'Aim arc landing must match real bounce');
+
+    const passLaunch = computeBaleLaunch({
+      origin: { x: 0, y: 1.4, z: 0 },
+      aimDir: { x: 0.05, y: 0.1, z: -1 },
+      chargeNorm: 0.7,
+      peerTarget: { pid: 'peer_2', x: 0.8, y: 0, z: -11.0, vx: 1.2, vy: 0, vz: 0 }
+    });
+    assert.equal(passLaunch.assistTargetId, 'peer_2');
+
+    const tex290 = createTextures290();
+    const mk = (opts) => new THREE.MeshStandardMaterial(opts);
+    const sign = buildSignpost290(mk, tex290);
+    const chairRadio = buildChairWithRadio290(mk, tex290);
+    const tv = buildRetroTv290(mk, tex290);
+    const cart = buildRemodeledCartWithTv290(mk, tex290, mk({ color: 0xe6b84c }), mk({ color: 0x8c5a2b }));
+    assert.ok(sign.group.children.length >= 6);
+    assert.ok(chairRadio.group.children.length >= 2);
+    assert.ok(tv.children.length >= 10);
+    assert.ok(cart.group.children.length >= 4);
+
+    const needleBefore = chairRadio.dialNeedle.position.x;
+    const volBefore = chairRadio.knobVol.rotation.z;
+    for (let i = 0; i < 20; i++) chairRadio.updateRadioVisuals(0.05, { isOn: true, trackIndex: 2, trackCount: 3, volume: 0.9 });
+    assert.ok(chairRadio.dialNeedle.position.x > needleBefore + 0.05, 'FM needle must slide');
+    assert.notEqual(chairRadio.knobVol.rotation.z, volBefore, 'Volume knob must rotate');
+
+    const sm = new SoundManager({ musicVolume: 0.45 });
+    assert.equal(sm.getRadioTracks().length, 3);
+    sm.setRadioTrack(2, true);
+    assert.equal(sm.getRadioState().trackIndex, 2);
+    sm.setRadioPower(false);
+    assert.equal(sm.getRadioState().isOn, false);
+    sm.setRadioVolume(0.75);
+    assert.ok(Math.abs(sm.getRadioState().volume - 0.75) < 0.01);
+
+    const relayed = [];
+    const receivedGuest = { hold: 0, thr: 0, cat: 0, radio: 0 };
+    const host = new CoopSession({ handlers: {
+      onRemoteBaleHold: () => {},
+      onRemoteBaleThrow: () => {},
+      onRemoteBaleCatch: () => {},
+      onRemoteRadioState: () => {}
+    } });
+    host.isHost = true;
+    host.connected = true;
+    host.playerId = 'host_1';
+    host.publish = (msg) => relayed.push(msg);
+
+    const guest = new CoopSession({ handlers: {
+      onRemoteBaleHold: () => { receivedGuest.hold++; },
+      onRemoteBaleThrow: () => { receivedGuest.thr++; },
+      onRemoteBaleCatch: () => { receivedGuest.cat++; },
+      onRemoteRadioState: () => { receivedGuest.radio++; }
+    } });
+    guest.isHost = false;
+    guest.connected = true;
+    guest.playerId = 'guest_2';
+    guest.hostId = 'host_1';
+
+    host.handleMessage({ k: 'intent_bale_hold', bid: 'b99', h: 0, val: 45, hold: 1, pid: 'guest_3' });
+    host.handleMessage({ k: 'intent_bale_throw', bid: 'b99', x: 1, y: 1.5, z: 2, vx: 3, vy: 5, vz: -8, val: 45, h: 0, seq: 1, pid: 'guest_3' });
+    host.handleMessage({ k: 'intent_bale_catch', bid: 'b99', val: 45, h: 0, pid: 'guest_3' });
+    host.handleMessage({ k: 'intent_radio_state', on: 1, idx: 2, pid: 'guest_3' });
+
+    for (const m of relayed) {
+      guest.handleMessage({ ...m, pid: 'host_1' });
+    }
+    assert.equal(receivedGuest.hold, 1);
+    assert.equal(receivedGuest.thr, 1);
+    assert.equal(receivedGuest.cat, 1);
+    assert.equal(receivedGuest.radio, 1);
+  }
+
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }
 
@@ -762,6 +884,7 @@ const fRes2 = fenceStore.setFenceStyle('wattle_log');
 assert.equal(fRes2.ok, true);
 assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 
-console.log('✅ All v2.8.3 unit + 3D smoke + static audit tests passed!');
+
+console.log('✅ All v2.9.0 unit + 3D smoke + static audit tests passed!');
 
 

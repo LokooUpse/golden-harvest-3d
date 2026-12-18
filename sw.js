@@ -1,5 +1,5 @@
-const CACHE_VERSION = 'golden-harvest-v2.8.3';
-const VENDOR_CACHE = 'golden-harvest-vendor-v2.8.3';
+const CACHE_VERSION = 'golden-harvest-v2.9.0';
+const VENDOR_CACHE = 'golden-harvest-vendor-v2.9.0';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
