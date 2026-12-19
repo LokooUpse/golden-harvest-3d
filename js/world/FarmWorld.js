@@ -238,7 +238,7 @@ export class FarmWorld {
 
     this.textures280 = createTextures280(4);
     this.textures290 = createTextures290();
-    this.textures300 = createTextures300('3.5.0');
+    this.textures300 = createTextures300('3.5.2');
     this._matCache = new Map();
     this._distanceCulledGroups = [];
     this._managedPointLights = [];
@@ -1080,8 +1080,17 @@ export class FarmWorld {
       const r = 22 + (i % 4) * 7;
       const h = 11 + (i % 3) * 5;
       const hillGeo = new THREE.SphereGeometry(r, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55);
+      let hx = Math.cos(a) * dist;
+      let hz = Math.sin(a) * dist;
+      const hillMinLakeDist = r * 1.28 + LAKE_ZONE.shoreRadius + 14.0;
+      const distToLake = Math.hypot(hx - LAKE_ZONE.x, hz - LAKE_ZONE.z);
+      if (distToLake < hillMinLakeDist) {
+        const pushDist = dist + (hillMinLakeDist - distToLake) + 4.0;
+        hx = Math.cos(a) * pushDist;
+        hz = Math.sin(a) * pushDist;
+      }
       const hill = new THREE.Mesh(hillGeo, hillMat);
-      hill.position.set(Math.cos(a) * dist, -2, Math.sin(a) * dist);
+      hill.position.set(hx, -2, hz);
       hill.scale.set(1.25, h / r, 1.0);
       hill.rotation.y = a;
       hill.receiveShadow = false;

@@ -87,7 +87,7 @@ if ('serviceWorker' in navigator) {
   if (isLocal) {
     navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
   } else {
-    navigator.serviceWorker.register('./sw.js?v=3.5.0').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.5.2').catch(() => {});
   }
 }
 
@@ -1724,13 +1724,25 @@ async function boot() {
   let adaptiveDprMult = 1.0;
   let adaptiveLowFpsAccum = 0;
   let adaptiveHighFpsAccum = 0;
+  function getViewportSize() {
+    const vv = window.visualViewport;
+    const cw = container?.clientWidth || 0;
+    const ch = container?.clientHeight || 0;
+    const w = Math.max(1, Math.floor(cw || vv?.width || window.innerWidth || 1));
+    const h = Math.max(1, Math.floor(ch || vv?.height || window.innerHeight || 1));
+    return { w, h };
+  }
+
+  let lastViewportW = 0;
+  let lastViewportH = 0;
   function applyEffectivePixelRatio(cfg = settings) {
-    const w = Math.max(1, Math.floor(window.innerWidth || 1));
-    const h = Math.max(1, Math.floor(window.innerHeight || 1));
+    const { w, h } = getViewportSize();
+    lastViewportW = w;
+    lastViewportH = h;
     const cappedMaxDpr = Math.min(cfg.maxDpr || 2.0, isTouchDevice ? 1.75 : 2.0);
     const dpr = Math.min(window.devicePixelRatio || 1, cappedMaxDpr) * (cfg.renderScale || 1.0) * adaptiveDprMult;
     rendererCtx.renderer.setPixelRatio(Math.max(0.5, dpr));
-    rendererCtx.renderer.setSize(w, h);
+    rendererCtx.renderer.setSize(w, h, false);
   }
 
   function applyLiveGraphicsSettings(cfg, rebuildWheat = false) {
@@ -2590,17 +2602,38 @@ async function boot() {
   ui.setScreen('menu');
 
   const handleViewportResize = () => {
-    const w = Math.max(1, window.innerWidth || 1);
-    const h = Math.max(1, window.innerHeight || 1);
+    if (window.scrollX !== 0 || window.scrollY !== 0) {
+      window.scrollTo(0, 0);
+    }
+    const { w, h } = getViewportSize();
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     applyEffectivePixelRatio(settings);
   };
   window.addEventListener('resize', handleViewportResize);
+  document.addEventListener('fullscreenchange', () => {
+    handleViewportResize();
+    setTimeout(handleViewportResize, 140);
+  });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', handleViewportResize);
+    window.visualViewport.addEventListener('scroll', () => {
+      if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
+    });
+  }
+  if (typeof ResizeObserver !== 'undefined' && container) {
+    new ResizeObserver(handleViewportResize).observe(container);
+  }
   window.addEventListener('orientationchange', () => {
     setTimeout(handleViewportResize, 120);
     setTimeout(handleViewportResize, 360);
   });
+  // Блокируем случайный браузерный pinch-zoom двумя пальцами во время игры на Firefox Android
+  document.addEventListener('touchmove', (e) => {
+    if (e.touches && e.touches.length > 1 && screenState === 'playing') {
+      e.preventDefault();
+    }
+  }, { passive: false });
 
   const handleAppExit = () => {
     if (coopSession?.connected) coopSession.sendBye();
@@ -2613,6 +2646,10 @@ async function boot() {
   });
 
   rendererCtx.setAnimationLoop((nowMs) => {
+    const vpNow = getViewportSize();
+    if (vpNow.w !== lastViewportW || vpNow.h !== lastViewportH) {
+      handleViewportResize();
+    }
     const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
     lastFrameMs = nowMs;
 

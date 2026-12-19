@@ -19,10 +19,10 @@ const gameStateMod = await import(
   toDataUrl('js/state/GameState.js', (src) => src.replace('../config/balance.js', balanceDataUrl))
 );
 
-console.log('Running Golden Harvest 3D v3.5.0 unit tests...');
+console.log('Running Golden Harvest 3D v3.5.2 unit tests...');
 
 // 1. Линейка инструментов, жёсткий ребаланс экономики и медленная техника
-assert.equal(balance.GAME_VERSION, '3.5.0');
+assert.equal(balance.GAME_VERSION, '3.5.2');
 assert.equal(balance.TOOLS.length, 6);
 assert.equal(balance.TOOLS[0].id, 'rusty_scythe');
 assert.equal(balance.TOOLS[3].id, 'brushcutter');
@@ -611,7 +611,7 @@ assert.ok(mainSrc.includes("screenState === 'barn'"), 'Escape должен за�
   farmWorld.update(0.016, 1.0, { x: 0, z: 0 }, 0.2);
   // v3.4.0: 3D-финал (Кубок Золотой Жатвы, гирлянды, золотой флюгер-колос)
   assert.ok(farmWorld.finaleGroup, 'FarmWorld должен содержать группу финального декора finaleGroup');
-  assert.ok(farmWorld._beachLake350 && typeof farmWorld._beachLake350.update === 'function', 'FarmWorld должен содержать живой пляж и озеро v3.5.0');
+  assert.ok(farmWorld._beachLake350 && typeof farmWorld._beachLake350.update === 'function', 'FarmWorld должен содержать живой пляж и озеро v3.5.2');
   farmWorld._beachLake350.update(0.05, 1.25, 0.3);
   assert.equal(farmWorld.finaleGroup.visible, false, 'До финала декор скрыт');
   farmWorld.setBarnState(4, ['hayloft', 'workshop', 'silo']);
@@ -951,7 +951,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
     'Рыбацкие предметы не должны быть добавлены в v3.3.0 до отдельной команды');
 
   const swSrc = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swSrc.includes('golden-harvest-v3.5.0'), 'sw.js должен иметь CACHE_VERSION v3.5.0');
+  assert.ok(swSrc.includes('golden-harvest-v3.5.2'), 'sw.js должен иметь CACHE_VERSION v3.5.2');
   assert.ok(swSrc.includes('/assets/textures/'), 'sw.js должен кэшировать /assets/textures/');
 }
 
@@ -1164,7 +1164,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 
 // === v3.3.0: Категория Г — Динамическая погода, настройки и бонус редкой рыбы в дождь ===
 {
-  assert.equal(balance.GAME_VERSION, '3.5.0', 'Версия должна быть 3.4.0');
+  assert.equal(balance.GAME_VERSION, '3.5.2', 'Версия должна быть 3.4.0');
   const defCfg = graphics.createDefaultSettings();
   assert.equal(defCfg.weatherMode, 'auto', 'По умолчанию погода в режиме auto');
 
@@ -1220,7 +1220,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 }
 
 
-// --- v3.5.0: Детализированный солнечный пляж, живая вода, аксессуары и фикс стогов сена ---
+// --- v3.5.2: Детализированный солнечный пляж, живая вода, аксессуары и фикс стогов сена ---
 {
   const beachSrc = fs.readFileSync(new URL('../js/world/BeachLake350.js', import.meta.url), 'utf8');
   assert.ok(beachSrc.includes('export function buildBeachAndLake350('), 'BeachLake350.js должен экспортировать buildBeachAndLake350');
@@ -1237,7 +1237,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
   assert.ok(!fwSrc.includes('[50, 48]'), 'Старый стог сена [50, 48] в озере должен быть убран');
   assert.ok(fwSrc.includes('lakeClearR'), 'Должна быть защита от спавна стогов сена в LAKE_ZONE');
 
-  // Проверяем наличие WebP-текстур v3.5.0 на диске
+  // Проверяем наличие WebP-текстур v3.5.2 на диске
   const texDir = new URL('../assets/textures/v300/', import.meta.url);
   for (const fn of [
     'reeds350_t1.webp', 'lantern350_t1.webp', 'sand350_t1.webp',
@@ -1248,4 +1248,4 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
   }
 }
 
-console.log('✅ All v3.5.0 unit + 3D smoke + static audit tests passed!');
+console.log('✅ All v3.5.2 unit + 3D smoke + static audit tests passed!');

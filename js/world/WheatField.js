@@ -381,6 +381,16 @@ export class WheatField {
         if (distSq < HUB_CLEAR_RADIUS * HUB_CLEAR_RADIUS) continue;
         if (isInsideFieldIsland(x, z)) continue;
         if (Math.abs(x) < 8.4 && z > -32.2 && z < -14.0) continue;
+      let inIsland = false;
+      for (let k = 0; k < FIELD_ISLANDS.length; k++) {
+        const isl = FIELD_ISLANDS[k];
+        const cr = (isl.clearRadius || 6.0) + 1.4;
+        if ((x - isl.x) * (x - isl.x) + (z - isl.z) * (z - isl.z) < cr * cr) {
+          inIsland = true;
+          break;
+        }
+      }
+      if (inIsland) continue;
         if (distSq > FIELD_HALF_SIZE * FIELD_HALF_SIZE) continue;
 
         const patchVal = Math.sin(x * 0.13) * Math.cos(z * 0.13);

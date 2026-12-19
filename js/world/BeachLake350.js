@@ -39,15 +39,15 @@ export function beachShoreRadiusAt(angle, baseR = 9.8) {
 
 // Волновая высота живой 3D-воды в локальных координатах озера
 export function evalLivingWaterY(x, z, elapsed, baseR = 9.8) {
-  const p = elapsed * 2.15;
-  const w1 = Math.sin(x * 0.56 + z * 0.34 + p) * 0.048;
-  const w2 = Math.cos(x * 0.40 - z * 0.68 - p * 0.85) * 0.036;
-  const w3 = Math.sin(Math.hypot(x, z) * 0.85 - p * 1.45) * 0.020;
+  const p = elapsed * 2.05;
+  const w1 = Math.sin(x * 0.56 + z * 0.34 + p) * 0.028;
+  const w2 = Math.cos(x * 0.40 - z * 0.68 - p * 0.85) * 0.020;
+  const w3 = Math.sin(Math.hypot(x, z) * 0.85 - p * 1.45) * 0.011;
   const ang = Math.atan2(z, x);
   const rEdge = beachShoreRadiusAt(ang, baseR);
   const r = Math.hypot(x, z);
   const shoreFade = Math.max(0.0, Math.min(1.0, (rEdge - r) / 2.2));
-  return 0.068 + (w1 + w2 + w3) * (0.30 + 0.70 * shoreFade);
+  return 0.145 + (w1 + w2 + w3) * (0.28 + 0.72 * shoreFade);
 }
 
 // Органичное кольцо с правильными нормалями +Y (CCW сверху)
@@ -2404,10 +2404,20 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
   const wetSandMat = matSand(0xffffff, 2, { flags: 2 });
   const grassRimMat = matSand(0xffffff, 3, { flags: 2 });
 
+  // Непрозрачное дно озера на y=0.045 — полностью перекрывает вспаханную землю под водой!
+  const lakebedGeo = new THREE.CircleGeometry(waterR + 1.6, 40);
+  lakebedGeo.rotateX(-Math.PI * 0.5);
+  const lakebedMat = new THREE.MeshBasicMaterial({ color: 0x16789c });
+  const lakebedMesh = new THREE.Mesh(lakebedGeo, lakebedMat);
+  lakebedMesh.position.y = 0.045;
+  lakebedMesh.userData.noOutline = true;
+  lakebedMesh.userData.noShadow = true;
+  lakeGroup.add(lakebedMesh);
+
   const wetGeo = buildOrganicRingGeo(
-    (a) => beachShoreRadiusAt(a, waterR) - 0.35,
+    (a) => beachShoreRadiusAt(a, waterR) - 0.45,
     (a) => beachShoreRadiusAt(a, waterR) + 1.35,
-    -0.02, 0.045, 56, 0.16
+    0.06, 0.155, 56, 0.16
   );
   const wetMesh = new THREE.Mesh(wetGeo, wetSandMat);
   wetMesh.receiveShadow = true;
@@ -2417,7 +2427,7 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
   const dryGeo = buildOrganicRingGeo(
     (a) => beachShoreRadiusAt(a, waterR) + 1.25,
     (a) => beachShoreRadiusAt(a, shoreR),
-    0.042, 0.11, 56, 0.14
+    0.152, 0.21, 56, 0.14
   );
   const dryMesh = new THREE.Mesh(dryGeo, drySandMat);
   dryMesh.receiveShadow = true;
@@ -2426,8 +2436,8 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
 
   const rimGeo = buildOrganicRingGeo(
     (a) => beachShoreRadiusAt(a, shoreR) - 0.15,
-    (a) => beachShoreRadiusAt(a, shoreR + 2.3),
-    0.105, 0.015, 56, 0.18
+    (a) => beachShoreRadiusAt(a, shoreR + 2.1),
+    0.205, 0.025, 56, 0.18
   );
   const rimMesh = new THREE.Mesh(rimGeo, grassRimMat);
   rimMesh.receiveShadow = true;
@@ -2496,10 +2506,12 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const causticGeo = new THREE.CircleGeometry(waterR - 0.15, 36);
-  causticGeo.rotateX(-Math.PI * 0.5);
+  const causticGeo = waterGeo.clone();
+  const cPosInit = causticGeo.attributes.position;
+  for (let i = 0; i < cPosInit.count; i++) {
+    cPosInit.setY(i, cPosInit.getY(i) + 0.016);
+  }
   const causticMesh = new THREE.Mesh(causticGeo, causticMat);
-  causticMesh.position.y = 0.095;
   causticMesh.userData.noOutline = true;
   causticMesh.userData.noShadow = true;
   lakeGroup.add(causticMesh);
@@ -2547,8 +2559,8 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
       const rIn = baseEdge - 0.26 + surge;
       const rOut = rIn + 0.36 + 0.12 * Math.sin(a * 7.0 + pRad);
       const idx0 = i * 2;
-      posAttr.setXYZ(idx0, ca * rIn, 0.088, sa * rIn);
-      posAttr.setXYZ(idx0 + 1, ca * rOut, 0.072, sa * rOut);
+      posAttr.setXYZ(idx0, ca * rIn, 0.162, sa * rIn);
+      posAttr.setXYZ(idx0 + 1, ca * rOut, 0.148, sa * rOut);
     }
     posAttr.needsUpdate = true;
   }
@@ -2598,12 +2610,12 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
   const petalCreamMat = makeMat({ color: 0xfff2d2 });
   const flowerGoldMat = makeMat({ color: 0xffcf38 });
   const lilyConfigs = [
-    [4.4, 3.3, 1.25, true, petalPinkMat, 0.4],
-    [5.5, 2.3, 0.95, false, petalPinkMat, 2.1],
-    [3.4, 4.4, 1.05, true, petalCreamMat, 4.2],
-    [-4.6, 4.1, 1.15, true, petalPinkMat, 1.2],
-    [-3.5, 5.1, 0.88, false, petalPinkMat, 3.6],
-    [5.1, -4.2, 1.10, true, petalCreamMat, 5.1],
+    [4.4, 3.3, 0.82, true, petalPinkMat, 0.4],
+    [5.5, 2.3, 0.65, false, petalPinkMat, 2.1],
+    [3.4, 4.4, 0.72, true, petalCreamMat, 4.2],
+    [-4.6, 4.1, 0.78, true, petalPinkMat, 1.2],
+    [-3.5, 5.1, 0.62, false, petalPinkMat, 3.6],
+    [5.1, -4.2, 0.74, true, petalCreamMat, 5.1],
   ];
   const floatingLilies = [];
   for (const [fx, fz, sc, hasFl, pMat, rotY] of lilyConfigs) {
@@ -2655,7 +2667,7 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
     if (sz < 0.0) continue; // задние сваи на сухом песке
     const colMesh = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.035, 5, 16), collarMat);
     colMesh.rotation.x = Math.PI * 0.5;
-    colMesh.position.set(sx, 0.095, sz);
+    colMesh.position.set(sx, 0.168, sz);
     colMesh.userData.noOutline = true;
     colMesh.userData.noShadow = true;
     pierGroup.add(colMesh);
@@ -2664,8 +2676,9 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
 
   // Одобренный детализированный фонарный столб на краю пирса!
   const pierLantern = buildPierLanternPost350();
-  pierLantern.position.set(-2.15, 0.0, -2.0);
+  pierLantern.position.set(-2.15, 0.14, -2.0);
   pierLantern.rotation.y = 0.45;
+  pierLantern.scale.setScalar(0.76);
   outlineMgr.addOutlineToGroup(pierLantern, 0.018);
   pierGroup.add(pierLantern);
   const hangingLantern = pierLantern.userData.hangingLantern || null;
@@ -2703,9 +2716,9 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
     const rz = Math.sin(ang) * rr;
 
     const reed = reedBuilders[i % 4]();
-    reed.position.set(rx, 0.02, rz);
+    reed.position.set(rx, 0.12, rz);
     reed.rotation.y = ang + i * 0.7;
-    reed.scale.setScalar(0.88 + (i % 3) * 0.12);
+    reed.scale.setScalar(0.58 + (i % 3) * 0.08);
     mergeStaticGroupByMaterial(reed, { castShadowMinSize: 0.45 });
     outlineMgr.addOutlineToGroup(reed, 0.018);
     lakeGroup.add(reed);
@@ -2732,9 +2745,9 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
 
   // 5A. Одобренная полая бирюзовая лодка на песке (без клиппинга!)
   const boat = buildDetailedBeachBoat350(false);
-  boat.position.set(lx + 11.4, 0.06, lz - 3.6);
+  boat.position.set(lx + 11.2, 0.16, lz - 3.4);
   boat.rotation.y = -2.15;
-  boat.scale.setScalar(1.08);
+  boat.scale.setScalar(0.82);
   mergeStaticGroupByMaterial(boat, { castShadowMinSize: 0.35 });
   outlineMgr.addOutlineToGroup(boat, 0.022);
   freezeStaticMatrices(boat);
@@ -2743,9 +2756,9 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
 
   // 5B. Одобренные двухъярусный зонт + деревянный шезлонг с матрасиком
   const lounge = buildDetailedBeachLounge350(false);
-  lounge.position.set(lx + 6.4, 0.06, lz + 9.8);
+  lounge.position.set(lx + 6.2, 0.16, lz + 9.6);
   lounge.rotation.y = -2.45;
-  lounge.scale.setScalar(1.06);
+  lounge.scale.setScalar(0.75);
   mergeStaticGroupByMaterial(lounge, { castShadowMinSize: 0.35 });
   outlineMgr.addOutlineToGroup(lounge, 0.020);
   freezeStaticMatrices(lounge);
@@ -2754,9 +2767,9 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
 
   // 5C. Одобренное полотенце v2 (новая прямоугольная подушка, очки Wayfarer, коктейль-лимонад, соломенная шляпа)
   const towelSet = buildDetailedBeachTowelSetV2_350();
-  towelSet.position.set(lx + 3.2, 0.06, lz + 11.3);
+  towelSet.position.set(lx + 3.2, 0.16, lz + 11.1);
   towelSet.rotation.y = -2.75;
-  towelSet.scale.setScalar(1.05);
+  towelSet.scale.setScalar(0.72);
   mergeStaticGroupByMaterial(towelSet, { castShadowMinSize: 0.45 });
   outlineMgr.addOutlineToGroup(towelSet, 0.015);
   freezeStaticMatrices(towelSet);
@@ -2765,9 +2778,9 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
 
   // 5D. Одобренные ведёрко с песком, лопатка и формочка-звёздочка
   const bucketTools = buildDetailedBucketAndTools350();
-  bucketTools.position.set(lx + 8.6, 0.06, lz + 8.4);
+  bucketTools.position.set(lx + 8.2, 0.16, lz + 8.2);
   bucketTools.rotation.y = -2.1;
-  bucketTools.scale.setScalar(1.12);
+  bucketTools.scale.setScalar(0.56);
   mergeStaticGroupByMaterial(bucketTools, { castShadowMinSize: 0.45 });
   outlineMgr.addOutlineToGroup(bucketTools, 0.016);
   freezeStaticMatrices(bucketTools);
@@ -2776,9 +2789,9 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
 
   // 5E. Одобренный детализированный песочный замок с ракушкой, звёздочкой и вымпелом
   const sandcastle = buildDetailedSandcastle350();
-  sandcastle.position.set(lx + 9.6, 0.06, lz + 6.6);
+  sandcastle.position.set(lx + 9.2, 0.16, lz + 6.7);
   sandcastle.rotation.y = -2.25;
-  sandcastle.scale.setScalar(1.15);
+  sandcastle.scale.setScalar(0.48);
   mergeStaticGroupByMaterial(sandcastle, { castShadowMinSize: 0.35 });
   outlineMgr.addOutlineToGroup(sandcastle, 0.018);
   freezeStaticMatrices(sandcastle);
@@ -2807,9 +2820,9 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
     const mesh = fl.type === 'bush'
       ? buildCoastalBush350()
       : (fl.type === 'pampas' ? buildPampasClump350() : buildCoastalFern350());
-    mesh.position.set(fx, 0.05, fz);
+    mesh.position.set(fx, 0.16, fz);
     mesh.rotation.y = fl.ang + i * 1.1;
-    mesh.scale.setScalar(fl.sc);
+    mesh.scale.setScalar(fl.sc * 0.68);
     floraBatch.add(mesh);
   }
   mergeStaticGroupByMaterial(floraBatch, { castShadowMinSize: 0.45 });
@@ -2835,12 +2848,16 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
     if (waveAccum >= 0.032) {
       waveAccum = 0;
       const posAttr = waterGeo.attributes.position;
+      const cPosAttr = causticGeo.attributes.position;
       for (let i = 0; i < posAttr.count; i++) {
         const vx = wBaseXY[i * 2];
         const vz = wBaseXY[i * 2 + 1];
-        posAttr.setY(i, evalLivingWaterY(vx, vz, elapsed, waterR));
+        const wy = evalLivingWaterY(vx, vz, elapsed, waterR);
+        posAttr.setY(i, wy);
+        cPosAttr.setY(i, wy + 0.016);
       }
       posAttr.needsUpdate = true;
+      cPosAttr.needsUpdate = true;
       updateFoamRibbon(elapsed);
     }
 
