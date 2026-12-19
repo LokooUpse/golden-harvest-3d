@@ -4,7 +4,7 @@
 // - Апгрейд переноски тюков (2 -> 6 шт.) и престиж «Новый сезон» (+15% урожая за 100% зачистку)
 // Не зависит от Three.js — используется и в игре, и в автотестах Node.
 
-export const GAME_VERSION = '3.4.1';
+export const GAME_VERSION = '3.4.2';
 export const CURRENT_SCHEMA_VERSION = 3;
 
 export const WHEAT_PER_LOAF = 5;

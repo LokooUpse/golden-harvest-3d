@@ -16,7 +16,8 @@ export class SelectiveBloomPipeline {
   }
 
   _tryInit() {
-    if (!this.rendererCtx?.isNodeRenderer || !this.rendererCtx.webgpuMod || !this.rendererCtx.tslMod) {
+    // MRT Selective Bloom стабильно работает на нативном WebGPU; на forceWebGL (WebGL2) отключаем во избежание пустого кадра
+    if (!this.rendererCtx?.isWebGPU || !this.rendererCtx.webgpuMod || !this.rendererCtx.tslMod) {
       return;
     }
     try {
@@ -60,18 +61,28 @@ export class SelectiveBloomPipeline {
     this.enabled = Boolean(flag) && this.supported && !this._failed;
   }
 
-  render() {
+  render(onError = null) {
     if (this.enabled && this.pipeline && !this._failed) {
       try {
         this.pipeline.render();
-        return;
+        return true;
       } catch (err) {
         console.warn('[PostFX] Runtime fallback на стандартный рендер:', err?.message || err);
         this._failed = true;
         this.enabled = false;
       }
     }
-    this.rendererCtx.renderer.render(this.scene, this.camera);
+    try {
+      this.rendererCtx.renderer.render(this.scene, this.camera);
+      return true;
+    } catch (err) {
+      if (!this._renderErrReported) {
+        this._renderErrReported = true;
+        console.error('[PostFX] Ошибка рендера кадра:', err);
+        onError?.(err);
+      }
+      return false;
+    }
   }
 
   dispose() {

@@ -87,7 +87,7 @@ if ('serviceWorker' in navigator) {
   if (isLocal) {
     navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
   } else {
-    navigator.serviceWorker.register('./sw.js?v=3.4.1').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.4.2').catch(() => {});
   }
 }
 
@@ -1722,10 +1722,12 @@ async function boot() {
   let adaptiveLowFpsAccum = 0;
   let adaptiveHighFpsAccum = 0;
   function applyEffectivePixelRatio(cfg = settings) {
+    const w = Math.max(1, Math.floor(window.innerWidth || 1));
+    const h = Math.max(1, Math.floor(window.innerHeight || 1));
     const cappedMaxDpr = Math.min(cfg.maxDpr || 2.0, isTouchDevice ? 1.75 : 2.0);
     const dpr = Math.min(window.devicePixelRatio || 1, cappedMaxDpr) * (cfg.renderScale || 1.0) * adaptiveDprMult;
     rendererCtx.renderer.setPixelRatio(Math.max(0.5, dpr));
-    rendererCtx.renderer.setSize(window.innerWidth, window.innerHeight);
+    rendererCtx.renderer.setSize(w, h);
   }
 
   function applyLiveGraphicsSettings(cfg, rebuildWheat = false) {
@@ -2584,10 +2586,17 @@ async function boot() {
   ui.setReady({ backendLabel: rendererCtx.backendLabel, hasSave: hasExistingSave });
   ui.setScreen('menu');
 
-  window.addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
+  const handleViewportResize = () => {
+    const w = Math.max(1, window.innerWidth || 1);
+    const h = Math.max(1, window.innerHeight || 1);
+    camera.aspect = w / h;
     camera.updateProjectionMatrix();
     applyEffectivePixelRatio(settings);
+  };
+  window.addEventListener('resize', handleViewportResize);
+  window.addEventListener('orientationchange', () => {
+    setTimeout(handleViewportResize, 120);
+    setTimeout(handleViewportResize, 360);
   });
 
   const handleAppExit = () => {
@@ -3323,7 +3332,7 @@ async function boot() {
       }
     }
 
-    postFx.render();
+    postFx.render(() => { ui.showToast('Сбой рендера — переключите рендерер на Legacy WebGL в Настройках', 'warn'); });
   });
 }
 

@@ -19,10 +19,10 @@ const gameStateMod = await import(
   toDataUrl('js/state/GameState.js', (src) => src.replace('../config/balance.js', balanceDataUrl))
 );
 
-console.log('Running Golden Harvest 3D v3.4.1 unit tests...');
+console.log('Running Golden Harvest 3D v3.4.2 unit tests...');
 
 // 1. Линейка инструментов, жёсткий ребаланс экономики и медленная техника
-assert.equal(balance.GAME_VERSION, '3.4.1');
+assert.equal(balance.GAME_VERSION, '3.4.2');
 assert.equal(balance.TOOLS.length, 6);
 assert.equal(balance.TOOLS[0].id, 'rusty_scythe');
 assert.equal(balance.TOOLS[3].id, 'brushcutter');
@@ -949,7 +949,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
     'Рыбацкие предметы не должны быть добавлены в v3.3.0 до отдельной команды');
 
   const swSrc = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swSrc.includes('golden-harvest-v3.4.1'), 'sw.js должен иметь CACHE_VERSION v3.4.1');
+  assert.ok(swSrc.includes('golden-harvest-v3.4.2'), 'sw.js должен иметь CACHE_VERSION v3.4.2');
   assert.ok(swSrc.includes('/assets/textures/'), 'sw.js должен кэшировать /assets/textures/');
 }
 
@@ -1162,7 +1162,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 
 // === v3.3.0: Категория Г — Динамическая погода, настройки и бонус редкой рыбы в дождь ===
 {
-  assert.equal(balance.GAME_VERSION, '3.4.1', 'Версия должна быть 3.4.0');
+  assert.equal(balance.GAME_VERSION, '3.4.2', 'Версия должна быть 3.4.0');
   const defCfg = graphics.createDefaultSettings();
   assert.equal(defCfg.weatherMode, 'auto', 'По умолчанию погода в режиме auto');
 
@@ -1217,4 +1217,4 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 
 }
 
-console.log('✅ All v3.4.1 unit + 3D smoke + static audit tests passed!');
+console.log('✅ All v3.4.2 unit + 3D smoke + static audit tests passed!');

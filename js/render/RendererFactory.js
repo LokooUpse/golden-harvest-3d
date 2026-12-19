@@ -125,10 +125,18 @@ export async function createRendererContext({
   const attempts = [];
   const errors = [];
 
+  const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || '') : '';
+  const isFirefoxMobile = /Firefox/i.test(ua) && /Android|Mobile/i.test(ua);
+  const isAndroidWebView = /Android/i.test(ua) && /; wv\)/i.test(ua);
+
   if (requestedMode === 'legacy') {
     attempts.push('legacy');
   } else if (requestedMode === 'webgl2') {
     attempts.push('webgl2', 'legacy');
+  } else if (isFirefoxMobile || isAndroidWebView) {
+    // На Firefox Android / WebView без нативного WebGPU режим WebGPURenderer(forceWebGL)
+    // может давать пустой прозрачный canvas — сразу используем нативный WebGLRenderer
+    attempts.push('webgpu', 'legacy');
   } else {
     attempts.push('webgpu', 'webgl2', 'legacy');
   }
@@ -179,7 +187,7 @@ export async function createRendererContext({
     }
   }
 
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(Math.max(1, window.innerWidth || 1), Math.max(1, window.innerHeight || 1));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.06;
