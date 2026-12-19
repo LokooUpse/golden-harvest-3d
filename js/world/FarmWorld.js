@@ -8,6 +8,12 @@
 
 import { createTextures280 } from '../render/CartoonTextures280.js';
 import { createTextures290 } from '../render/CartoonTextures290.js';
+import { createTextures300 } from '../render/CartoonTextures300.js';
+import { mergeStaticGroupByMaterial, freezeStaticMatrices } from '../render/StaticBatcher.js';
+import { buildNrg500_300, buildShop300, buildWell300 } from './Models300.js';
+import { buildArtifact300 } from './Artifacts300.js';
+import { buildFishermanChair310, buildBeerCooler310, buildFishingRod3States310, buildFishPie310 } from './Models310.js';
+import { buildGoldenTrophyModel, buildFestiveGarlandsModel, buildGoldenWeathervaneModel } from './FinaleModels340.js';
 import {
   buildSignpost290,
   buildChairWithRadio290,
@@ -41,37 +47,47 @@ export const HUB_CLEAR_RADIUS = 14.8;
 export const FIELD_ISLANDS = [
   { id: 'old_oak', x: -42, z: -34, clearRadius: 6.2, collisionRadius: 3.1 },
   { id: 'stone_boundary', x: 44, z: -28, clearRadius: 5.6, collisionRadius: 2.7 },
-  { id: 'field_pump', x: -8, z: 48, clearRadius: 5.4, collisionRadius: 2.6 }
+  { id: 'field_pump', x: -8, z: 48, clearRadius: 5.4, collisionRadius: 2.6 },
+  { id: 'fishing_lake', x: 56, z: 48, clearRadius: 15.8, collisionRadius: 0 }
 ];
+
+export const LAKE_ZONE = {
+  x: 56,
+  z: 48,
+  waterRadius: 9.8,
+  shoreRadius: 14.6,
+  pierOriginX: 48.2,
+  pierOriginZ: 40.4
+};
 
 export const HUB_STATIONS = {
   bakery: {
     id: 'bakery',
     name: 'Пекарня-мельница',
     pos: new THREE.Vector3(-6.8, 0, -5.8),
-    interactPos: new THREE.Vector3(-5.2, 0, -3.4),
-    interactRadius: 4.8
+    interactPos: new THREE.Vector3(-4.4, 0, -2.0),
+    interactRadius: 5.0
   },
   shop: {
     id: 'shop',
     name: 'Магазин фермера',
     pos: new THREE.Vector3(6.8, 0, -5.8),
-    interactPos: new THREE.Vector3(5.6, 0, -3.4),
-    interactRadius: 4.6
+    interactPos: new THREE.Vector3(4.9, 0, -2.2),
+    interactRadius: 4.8
   },
   achievements: {
     id: 'achievements',
     name: 'Доска достижений',
     pos: new THREE.Vector3(0, 0, -9.6),
-    interactPos: new THREE.Vector3(0, 0, -7.8),
-    interactRadius: 3.4
+    interactPos: new THREE.Vector3(0, 0, -7.2),
+    interactRadius: 3.6
   },
   artifacts: {
     id: 'artifacts',
     name: 'Витрина коллекционера',
     pos: new THREE.Vector3(10.8, 0, -1.2),
-    interactPos: new THREE.Vector3(8.7, 0, -0.8),
-    interactRadius: 3.6
+    interactPos: new THREE.Vector3(7.5, 0, -0.6),
+    interactRadius: 3.8
   },
   parkedTractor: {
     id: 'parked_tractor',
@@ -105,8 +121,26 @@ export const HUB_STATIONS = {
     id: 'radio',
     name: 'Радио «Колос-FM»',
     pos: new THREE.Vector3(-10.8, 0, -4.4),
-    interactPos: new THREE.Vector3(-9.7, 0, -3.5),
+    interactPos: new THREE.Vector3(-10.2, 0, -2.5),
     interactRadius: 3.1
+  },
+  fishingChair1: {
+    id: 'fishing_chair_1',
+    seatIndex: 0,
+    name: 'Стул рыбака №1',
+    pos: new THREE.Vector3(49.1, 0.28, 43.0),
+    interactPos: new THREE.Vector3(48.3, 0.28, 42.1),
+    interactRadius: 2.9,
+    yaw: Math.atan2(56 - 49.1, 48 - 43.0)
+  },
+  fishingChair2: {
+    id: 'fishing_chair_2',
+    seatIndex: 1,
+    name: 'Стул рыбака №2 (кооп)',
+    pos: new THREE.Vector3(51.1, 0.28, 41.1),
+    interactPos: new THREE.Vector3(50.2, 0.28, 40.2),
+    interactRadius: 2.9,
+    yaw: Math.atan2(56 - 51.1, 48 - 41.1)
   }
 };
 
@@ -114,10 +148,22 @@ const _tmpStart = new THREE.Vector3();
 const _tmpEnd = new THREE.Vector3();
 const _dummy = new THREE.Object3D();
 
-function enableShadowsRecursive(group, cast = true, receive = true) {
+const _shBox = new THREE.Box3();
+const _shSz = new THREE.Vector3();
+function enableShadowsRecursive(group, cast = true, receive = true, minCastSize = 0.24) {
+  group.updateMatrixWorld(true);
   group.traverse((obj) => {
     if (obj.isMesh && !obj.userData.isOutline && !obj.userData.noShadow) {
-      obj.castShadow = cast;
+      let allowCast = cast;
+      if (allowCast && minCastSize > 0 && obj.geometry) {
+        if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+        if (obj.geometry.boundingBox) {
+          _shBox.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
+          _shBox.getSize(_shSz);
+          if (Math.max(_shSz.x, _shSz.y, _shSz.z) < minCastSize) allowCast = false;
+        }
+      }
+      obj.castShadow = allowCast;
       obj.receiveShadow = receive;
     }
   });
@@ -154,6 +200,10 @@ export class FarmWorld {
 
     this.obstacles = [];
     this.clouds = [];
+    this.stormClouds = [];
+    this.stormCloudsGroup = new THREE.Group();
+    this._rainIntensity = 0;
+    this._cloudsUserVisible = true;
     this.bakeryGroup = null;
     this.ovenMouthMarker = null;
     this.windmillBlades = null;
@@ -187,6 +237,11 @@ export class FarmWorld {
 
     this.textures280 = createTextures280(4);
     this.textures290 = createTextures290();
+    this.textures300 = createTextures300('3.1.1');
+    this._matCache = new Map();
+    this._distanceCulledGroups = [];
+    this._managedPointLights = [];
+    this._cullAccum = 0;
     this._balePhysAccum = 0;
     this._radioObj = null;
     this._throwArcGroup = null;
@@ -251,16 +306,36 @@ export class FarmWorld {
     this._buildPerimeterLandmarks();
     this._buildPerimeterFoliage();
     this._buildFieldIslands();
+    this._buildFishingLake();
     this._buildScarecrows();
     this._buildDiegeticSigns();
     this._buildHayBales();
     this._buildFieldTreasures();
     this._buildCombineBalePool();
     this._buildClouds();
+    this._buildFinaleDecor();
+    this.root.updateMatrixWorld(true);
+    const _lp = new THREE.Vector3();
+    this.root.traverse((obj) => {
+      if (obj.isPointLight) {
+        obj.getWorldPosition(_lp);
+        this._managedPointLights.push({
+          light: obj,
+          x: _lp.x,
+          z: _lp.z,
+          maxDistSq: 36 * 36
+        });
+      }
+    });
   }
 
-  _mat(opts) {
-    return createCartoonMaterial(this.rendererCtx, this.textures, opts);
+  _mat(opts = {}) {
+    const mapId = opts.map?.uuid || '';
+    const key = `${opts.color ?? 0xffffff}|${mapId}|${opts.emissive ?? 0}|${opts.emissiveIntensity ?? 0}|${opts.rimColor ?? 0xfff2cc}|${opts.rimStrength ?? 0.22}|${opts.usePbr !== false ? 1 : 0}|${opts.side ?? THREE.FrontSide}`;
+    if (this._matCache && this._matCache.has(key)) return this._matCache.get(key);
+    const m = createCartoonMaterial(this.rendererCtx, this.textures, opts);
+    if (this._matCache) this._matCache.set(key, m);
+    return m;
   }
 
   _addContactShadow(parent, rx, rz, y = 0.035, x = 0, z = 0) {
@@ -434,8 +509,9 @@ export class FarmWorld {
     }
     this._addContactShadow(bakeryProps, 1.1, 0.9, 0.035, 3.1, 1.8);
     this._addContactShadow(bakeryProps, 0.8, 0.9, 0.035, 3.65, -0.85);
-    enableShadowsRecursive(bakeryProps, true, true);
+    mergeStaticGroupByMaterial(bakeryProps, { castShadowMinSize: 0.30 });
     this.outlineMgr.addOutlineToGroup(bakeryProps, 0.028);
+    freezeStaticMatrices(bakeryProps);
     this.root.add(bakeryProps);
 
     const shopProps = new THREE.Group();
@@ -469,8 +545,9 @@ export class FarmWorld {
 
     this._addContactShadow(shopProps, 0.95, 1.15, 0.035, -2.88, 1.25);
     this._addContactShadow(shopProps, 0.65, 0.65, 0.035, 2.95, 0.95);
-    enableShadowsRecursive(shopProps, true, true);
+    mergeStaticGroupByMaterial(shopProps, { castShadowMinSize: 0.30 });
     this.outlineMgr.addOutlineToGroup(shopProps, 0.028);
+    freezeStaticMatrices(shopProps);
     this.root.add(shopProps);
 
     // Одуванчики по краю брусчатки (разлетаются пухом при проходе рядом)
@@ -1129,33 +1206,57 @@ export class FarmWorld {
       loafMesh.position.y = 0.02;
       slot.add(loafMesh);
 
-      const karGrp = new THREE.Group();
-      const kDome = new THREE.Mesh(karavayDomeGeo, karavayMat);
-      kDome.position.y = -0.05;
-      karGrp.add(kDome);
-      const kBraid = new THREE.Mesh(karavayBraidGeo, karavayMat);
-      kBraid.position.y = -0.02;
-      karGrp.add(kBraid);
-      const kSalt = new THREE.Mesh(saltCupGeo, saltCupMat);
-      kSalt.position.y = 0.19;
-      karGrp.add(kSalt);
+      if (!this._karProto) {
+        const kp = new THREE.Group();
+        const kDome = new THREE.Mesh(karavayDomeGeo, karavayMat);
+        kDome.position.y = -0.05;
+        kp.add(kDome);
+        const kBraid = new THREE.Mesh(karavayBraidGeo, karavayMat);
+        kBraid.position.y = -0.02;
+        kp.add(kBraid);
+        const kSalt = new THREE.Mesh(saltCupGeo, saltCupMat);
+        kSalt.position.y = 0.19;
+        kp.add(kSalt);
+        mergeStaticGroupByMaterial(kp, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+        this._karProto = kp;
+      }
+      const karGrp = this._karProto.clone(true);
+      karGrp._mergedOutlineGeo = this._karProto._mergedOutlineGeo;
       karGrp.visible = false;
       slot.add(karGrp);
 
-      const pieGrp = new THREE.Group();
-      const pTin = new THREE.Mesh(pieTinGeo, pieTinMat);
-      pTin.position.y = -0.03;
-      pieGrp.add(pTin);
-      const pTop = new THREE.Mesh(pieTopGeo, pieTopMat);
-      pTop.position.y = 0.04;
-      pieGrp.add(pTop);
-      const pRim = new THREE.Mesh(pieRimGeo, pieRimMat);
-      pRim.position.y = 0.05;
-      pieGrp.add(pRim);
+      if (!this._pieProto) {
+        const pp = new THREE.Group();
+        const pTin = new THREE.Mesh(pieTinGeo, pieTinMat);
+        pTin.position.y = -0.03;
+        pp.add(pTin);
+        const pTop = new THREE.Mesh(pieTopGeo, pieTopMat);
+        pTop.position.y = 0.04;
+        pp.add(pTop);
+        const pRim = new THREE.Mesh(pieRimGeo, pieRimMat);
+        pRim.position.y = 0.05;
+        pp.add(pRim);
+        mergeStaticGroupByMaterial(pp, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+        this._pieProto = pp;
+      }
+      const pieGrp = this._pieProto.clone(true);
+      pieGrp._mergedOutlineGeo = this._pieProto._mergedOutlineGeo;
       pieGrp.visible = false;
       slot.add(pieGrp);
 
-      this._pastryVariants.push({ loafMesh, karGrp, pieGrp });
+      if (!this._fishPieProto) {
+        const fp = buildFishPie310((opts) => this._mat(opts), this.textures300).group;
+        fp.scale.setScalar(0.54);
+        mergeStaticGroupByMaterial(fp, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+        this._fishPieProto = fp;
+      }
+      const fishPieGrp = this._fishPieProto.clone(true);
+      fishPieGrp._mergedOutlineGeo = this._fishPieProto._mergedOutlineGeo;
+      fishPieGrp.position.y = -0.05;
+      fishPieGrp.visible = false;
+      slot.add(fishPieGrp);
+
+      this._pastryVariants.push({ loafMesh, karGrp, pieGrp, fishPieGrp });
       return slot;
     };
 
@@ -1320,61 +1421,24 @@ export class FarmWorld {
     g.position.copy(HUB_STATIONS.shop.pos);
     g.rotation.y = -Math.PI * 0.18;
 
-    const woodMat = this._mat({ map: this.textures.wood, color: 0xdda15e });
-    const darkWoodMat = this._mat({ color: 0x764a28 });
-    const awningMat = this._mat({ map: this.textures.awning, color: 0xffffff });
     const goldMat = this._mat({ color: 0xffca3a, emissive: 0xffb703, emissiveIntensity: 0.35 });
     const lanternMat = this._mat({ color: 0xfff0a6, emissive: 0xffae2b, emissiveIntensity: 1.1 });
 
-    const base = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.25, 2.2), woodMat);
-    base.position.y = 0.625;
-    g.add(base);
-
-    const postGeo = new THREE.BoxGeometry(0.24, 3.1, 0.24);
-    const corners = [[-2.0, -0.9], [2.0, -0.9], [-2.0, 0.9], [2.0, 0.9]];
-    for (const [cx, cz] of corners) {
-      const p = new THREE.Mesh(postGeo, darkWoodMat);
-      p.position.set(cx, 1.55, cz);
-      g.add(p);
-    }
-
-    const awning = new THREE.Mesh(new THREE.BoxGeometry(5.1, 0.32, 3.2), awningMat);
-    awning.position.set(0, 3.15, 0.15);
-    awning.rotation.x = 0.16;
-    g.add(awning);
-
-    const signTex = createSignTexture('МАГАЗИН', '#3fa7f5');
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex });
-    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.78, 0.14), [
-      darkWoodMat, darkWoodMat, darkWoodMat, darkWoodMat, signMat, darkWoodMat
-    ]);
-    signBoard.position.set(0, 3.92, 0.65);
-    g.add(signBoard);
-
-    const coinSign = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.16, 14), goldMat);
-    coinSign.rotation.x = Math.PI / 2;
-    coinSign.position.set(1.92, 3.92, 0.65);
-    g.add(coinSign);
+    // Обновлённый открытый павильон Магазина v3.0.0 с 3D-эмблемой мешка монет
+    const shopBuilt = buildShop300((opts) => this._mat(opts), this.textures300);
+    shopBuilt.group.scale.setScalar(0.88);
+    mergeStaticGroupByMaterial(shopBuilt.group, { castShadowMinSize: 0.35 });
+    g.add(shopBuilt.group);
 
     this.shopLight = new THREE.PointLight(0xffd27a, 1.6, 13, 1.5);
-    this.shopLight.position.set(0, 2.6, 1.35);
+    this.shopLight.position.set(0, 2.75, 1.45);
     g.add(this.shopLight);
-
-    const crate1 = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.95, 0.95), woodMat);
-    crate1.position.set(-2.7, 0.48, 0.4);
-    crate1.rotation.y = 0.25;
-    g.add(crate1);
-
-    const crate2 = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.75, 0.75), woodMat);
-    crate2.position.set(2.65, 0.38, 0.5);
-    crate2.rotation.y = -0.35;
-    g.add(crate2);
 
     const st1 = new THREE.Group();
     const sackMat = this._mat({ color: 0xe6cfa3 });
-    const sackPositions = [[-3.68, 0.46, 0.12], [-3.52, 0.46, 0.94]];
+    const sackPositions = [[-3.38, 0.44, 0.18], [-3.22, 0.44, 0.96]];
     for (const [sx, sy, sz] of sackPositions) {
-      const sack = new THREE.Mesh(new THREE.SphereGeometry(0.38, 8, 7), sackMat);
+      const sack = new THREE.Mesh(new THREE.SphereGeometry(0.36, 8, 7), sackMat);
       sack.scale.set(1, 1.22, 0.9);
       sack.position.set(sx, sy, sz);
       st1.add(sack);
@@ -1384,29 +1448,29 @@ export class FarmWorld {
     this.shopTierGroups[1] = st1;
 
     const st2 = new THREE.Group();
-    for (const lx of [-2.0, 2.0]) {
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), lanternMat);
-      lamp.position.set(lx, 2.75, 1.25);
+    for (const lx of [-1.95, 1.95]) {
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.20, 8, 8), lanternMat);
+      lamp.position.set(lx, 2.65, 1.32);
       lamp.userData.noOutline = true;
       lamp.userData.noShadow = true;
       st2.add(lamp);
     }
-    const crownStar = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 0), goldMat);
-    crownStar.position.set(-1.92, 3.92, 0.65);
+    const crownStar = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 0), goldMat);
+    crownStar.position.set(-1.75, 4.05, 0.52);
     st2.add(crownStar);
     st2.visible = false;
     g.add(st2);
     this.shopTierGroups[2] = st2;
 
     enableShadowsRecursive(g, true, true);
-    this.outlineMgr.addOutlineToGroup(g, 0.040);
+    this.outlineMgr.addOutlineToGroup(g, 0.030);
     this.root.add(g);
 
     this.shopRing = this._createZoneRing(0x4cc9f0, 2.1);
     this.shopRing.position.set(HUB_STATIONS.shop.interactPos.x, 0.04, HUB_STATIONS.shop.interactPos.z);
     this.root.add(this.shopRing);
 
-    this.obstacles.push({ x: HUB_STATIONS.shop.pos.x, z: HUB_STATIONS.shop.pos.z, r: 2.8 });
+    this.obstacles.push({ x: HUB_STATIONS.shop.pos.x, z: HUB_STATIONS.shop.pos.z, r: 2.85 });
   }
 
   /**
@@ -1420,9 +1484,10 @@ export class FarmWorld {
       v.loafMesh.visible = recipeId === 'country_loaf';
       v.karGrp.visible = recipeId === 'sweet_karavay';
       v.pieGrp.visible = recipeId === 'honey_pie';
+      if (v.fishPieGrp) v.fishPieGrp.visible = recipeId === 'fish_pie';
     }
     if (this._pastryShared && this.flyingLoaves) {
-      const mat = recipeId === 'honey_pie'
+      const mat = (recipeId === 'honey_pie' || recipeId === 'fish_pie')
         ? this._pastryShared.pieTopMat
         : recipeId === 'sweet_karavay'
           ? this._pastryShared.karavayMat
@@ -1506,105 +1571,9 @@ export class FarmWorld {
     roof.rotation.x = 0.12;
     g.add(roof);
 
-    // 8 постаментов + 8 уникальных составных 3D-моделей артефактов
-    const buildArtifactModel = (id) => {
-      const m = new THREE.Group();
-      if (id === 'golden_horseshoe') {
-        const arc = new THREE.Mesh(new THREE.TorusGeometry(0.20, 0.055, 7, 14, Math.PI * 1.45), goldMat);
-        arc.rotation.z = Math.PI * 0.78;
-        arc.position.y = 0.24;
-        m.add(arc);
-      } else if (id === 'brass_bell') {
-        const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.22, 0.30, 10), brassMat);
-        cup.position.y = 0.20;
-        m.add(cup);
-        const loop = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.02, 5, 8), goldMat);
-        loop.position.y = 0.37;
-        m.add(loop);
-        const clapper = new THREE.Mesh(new THREE.SphereGeometry(0.06, 7, 7), darkWoodMat);
-        clapper.position.y = 0.06;
-        m.add(clapper);
-      } else if (id === 'amber_ear') {
-        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.42, 6), goldMat);
-        stem.position.y = 0.22;
-        m.add(stem);
-        for (let k = 0; k < 4; k++) {
-          for (const side of [-1, 1]) {
-            const grain = new THREE.Mesh(new THREE.SphereGeometry(0.065, 6, 6), amberMat);
-            grain.scale.set(0.7, 1.35, 0.7);
-            grain.position.set(side * 0.06, 0.14 + k * 0.08, 0);
-            grain.rotation.z = side * -0.4;
-            m.add(grain);
-          }
-        }
-      } else if (id === 'mini_mill') {
-        const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.17, 0.34, 8), whiteMat);
-        tower.position.y = 0.17;
-        m.add(tower);
-        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.14, 8), redMat);
-        cap.position.y = 0.40;
-        m.add(cap);
-        for (let b = 0; b < 4; b++) {
-          const sail = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.22, 0.02), goldMat);
-          sail.position.set(0, 0.28, 0.15);
-          sail.rotation.z = (b * Math.PI) / 2;
-          m.add(sail);
-        }
-      } else if (id === 'porcelain_rooster') {
-        const body = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), whiteMat);
-        body.scale.set(1.2, 0.9, 0.85);
-        body.position.y = 0.16;
-        m.add(body);
-        const head = new THREE.Mesh(new THREE.SphereGeometry(0.08, 7, 7), whiteMat);
-        head.position.set(0.12, 0.29, 0);
-        m.add(head);
-        const comb = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.07, 0.03), redMat);
-        comb.position.set(0.13, 0.37, 0);
-        m.add(comb);
-        const tail = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.22, 6), greenMat);
-        tail.position.set(-0.16, 0.27, 0);
-        tail.rotation.z = 0.65;
-        m.add(tail);
-      } else if (id === 'grandpa_lantern') {
-        const b = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, 0.08, 8), darkWoodMat);
-        b.position.y = 0.05;
-        m.add(b);
-        const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.10, 0.22, 8), glassMat);
-        glass.position.y = 0.20;
-        m.add(glass);
-        const top = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.10, 8), brassMat);
-        top.position.y = 0.35;
-        m.add(top);
-      } else if (id === 'toy_tractor') {
-        const body = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.18), redMat);
-        body.position.y = 0.14;
-        m.add(body);
-        const cab = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.14, 0.16), goldMat);
-        cab.position.set(-0.06, 0.26, 0);
-        m.add(cab);
-        const wGeo = new THREE.CylinderGeometry(0.07, 0.07, 0.04, 8);
-        wGeo.rotateX(Math.PI / 2);
-        for (const wx of [-0.10, 0.10]) {
-          for (const wz of [-0.10, 0.10]) {
-            const w = new THREE.Mesh(wGeo, darkWoodMat);
-            w.position.set(wx, 0.08, wz);
-            m.add(w);
-          }
-        }
-      } else {
-        // harvest_crown
-        const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.16, 0.14, 8), goldMat);
-        ring.position.y = 0.12;
-        m.add(ring);
-        for (let k = 0; k < 6; k++) {
-          const a = (k / 6) * Math.PI * 2;
-          const sp = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.16, 5), amberMat);
-          sp.position.set(Math.cos(a) * 0.16, 0.25, Math.sin(a) * 0.16);
-          m.add(sp);
-        }
-      }
-      return m;
-    };
+    // 8 постаментов + 8 высокодетализированных статуэток коллекционера v3.0.0
+    enableShadowsRecursive(g, true, true);
+    this.outlineMgr.addOutlineToGroup(g, 0.032);
 
     const artIds = [
       'golden_horseshoe', 'brass_bell', 'amber_ear', 'mini_mill',
@@ -1615,19 +1584,22 @@ export class FarmWorld {
       const row = Math.floor(i / 4);
       const px = -1.42 + col * 0.95;
       const pz = row === 0 ? 0.28 : -0.28;
-      const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.10, 8), darkWoodMat);
-      ped.position.set(px, 1.04, pz);
+      const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.28, 0.04, 12), darkWoodMat);
+      ped.position.set(px, 1.01, pz);
+      enableShadowsRecursive(ped, true, true);
+      this.outlineMgr.addOutline(ped, 0.018);
       g.add(ped);
 
-      const artMesh = buildArtifactModel(artIds[i]);
-      artMesh.position.set(px, 1.10, pz);
+      const artMesh = buildArtifact300(artIds[i], (opts) => this._mat(opts), this.textures300);
+      mergeStaticGroupByMaterial(artMesh, { castShadowMinSize: 0.80, buildOutlineGeo: true });
+      artMesh.position.set(px, 1.03, pz);
+      this.outlineMgr.addOutlineToGroup(artMesh, 0.011);
+      freezeStaticMatrices(artMesh);
       artMesh.visible = false;
       g.add(artMesh);
       this.artifactShowcaseMeshes[artIds[i]] = artMesh;
     }
 
-    enableShadowsRecursive(g, true, true);
-    this.outlineMgr.addOutlineToGroup(g, 0.032);
     this.root.add(g);
     this.obstacles.push({ x: HUB_STATIONS.artifacts.pos.x, z: HUB_STATIONS.artifacts.pos.z, r: 2.35 });
   }
@@ -1764,102 +1736,34 @@ export class FarmWorld {
     // 1. Переработанный указатель хаба v2.9.0 (каменный цоколь, натуральный дуб, кованый фонарь)
     const signBuilt = buildSignpost290((opts) => this._mat(opts), this.textures290);
     const signGroup = signBuilt.group;
+    mergeStaticGroupByMaterial(signGroup, { castShadowMinSize: 0.30 });
     signGroup.position.set(-2.9, 0, 10.6);
-    enableShadowsRecursive(signGroup, true, true);
     this.outlineMgr.addOutlineToGroup(signGroup, 0.026);
+    freezeStaticMatrices(signGroup);
     this.root.add(signGroup);
     this.obstacles.push({ x: -2.9, z: 10.6, r: 0.62 });
 
-    // 2. Полый каменный колодец с голубой водой, верёвкой, воротом и ведром (свободно слева у хаба)
-    const well = new THREE.Group();
+    // 2. Обновлённый деревенский колодец v3.0.0 (замшелый булыжник, полые вёдра с водой, ворот, флюгер)
+    const ropeMat = this._mat({ color: 0xc29b61 });
+    const wellBuilt = buildWell300((opts) => this._mat(opts), this.textures300);
+    const well = wellBuilt.group;
+    well.scale.setScalar(0.88);
+    mergeStaticGroupByMaterial(well, { castShadowMinSize: 0.32 });
     well.position.set(-12.2, 0, 2.2);
     well.rotation.y = 0.55;
-
-    const wellStoneTex = this.textures.stoneWall.clone();
-    wellStoneTex.needsUpdate = true;
-    wellStoneTex.repeat.set(3, 1);
-    const wellStoneMat = this._mat({ map: wellStoneTex, color: 0xf4eee0, usePbr: false });
-    const wellRimMat = this._mat({ color: 0xd8cdb8 });
-    const wellShaftMat = this._mat({ color: 0x3a322b, side: THREE.BackSide, rimStrength: 0, usePbr: false });
-    const ropeMat = this._mat({ color: 0xc29b61 });
-
-    // Чистый внешний сруб (без инверсии нормалей) + каменный обод + тёмная внутренняя шахта
-    const wellWall = new THREE.Mesh(new THREE.CylinderGeometry(1.06, 1.12, 0.96, 12, 1, true), wellStoneMat);
-    wellWall.position.y = 0.48;
-    well.add(wellWall);
-
-    const wellRim = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.16, 7, 14), wellRimMat);
-    wellRim.rotation.x = Math.PI / 2;
-    wellRim.position.y = 0.96;
-    well.add(wellRim);
-
-    const wellShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.94, 0.94, 0.92, 12, 1, true), wellShaftMat);
-    wellShaft.position.y = 0.48;
-    wellShaft.userData.noOutline = true;
-    wellShaft.userData.noShadow = true;
-    well.add(wellShaft);
-
-    // Водная гладь внутри колодца (хорошо видна сверху!)
-    const water = new THREE.Mesh(new THREE.CircleGeometry(0.92, 14), waterMat);
-    water.rotation.x = -Math.PI / 2;
-    water.position.y = 0.72;
-    water.userData.noOutline = true;
-    well.add(water);
-
-    for (const wx of [-0.94, 0.94]) {
-      const p = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.95, 0.16), darkWoodMat);
-      p.position.set(wx, 1.88, 0);
-      well.add(p);
-    }
-    const wellCeiling = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.18, 0.08, 4), darkWoodMat);
-    wellCeiling.position.y = 2.71;
-    wellCeiling.rotation.y = Math.PI / 4;
-    wellCeiling.userData.noOutline = true;
-    well.add(wellCeiling);
-
-    const wellRoof = new THREE.Mesh(new THREE.ConeGeometry(1.58, 1.05, 4), roofMat);
-    wellRoof.position.y = 3.22;
-    wellRoof.rotation.y = Math.PI / 4;
-    well.add(wellRoof);
-
-    // Ворот с рукояткой и натянутой верёвкой к ведру
-    const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.88, 8), woodMat);
-    roller.rotation.z = Math.PI / 2;
-    roller.position.y = 2.12;
-    well.add(roller);
-
-    const crankArm = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.34, 0.08), darkWoodMat);
-    crankArm.position.set(1.10, 2.25, 0);
-    well.add(crankArm);
-    const crankGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.24, 6), woodMat);
-    crankGrip.rotation.z = Math.PI / 2;
-    crankGrip.position.set(1.24, 2.38, 0);
-    well.add(crankGrip);
-
-    const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.68, 6), ropeMat);
-    rope.position.set(0, 1.78, 0);
-    well.add(rope);
-
-    const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.18, 0.36, 10), woodMat);
-    bucket.position.set(0, 1.32, 0);
-    well.add(bucket);
-    const bucketRim = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.025, 6, 12), wellRimMat);
-    bucketRim.rotation.x = Math.PI / 2;
-    bucketRim.position.set(0, 1.44, 0);
-    well.add(bucketRim);
-
-    enableShadowsRecursive(well, true, true);
-    this.outlineMgr.addOutlineToGroup(well, 0.034);
+    this.outlineMgr.addOutlineToGroup(well, 0.024);
+    freezeStaticMatrices(well);
     this.root.add(well);
-    this.obstacles.push({ x: -12.2, z: 2.2, r: 1.35 });
+    this.obstacles.push({ x: -12.2, z: 2.2, r: 1.38 });
 
     // 3. Переработанная деревянная телега v2.9.0 с круглыми тюками, наклоном вверх и ЭЛТ-теликом «Колос-310»
     const cartBuilt = buildRemodeledCartWithTv290((opts) => this._mat(opts), this.textures290, strawMat, ropeMat);
     const cart = cartBuilt.group;
+    mergeStaticGroupByMaterial(cart, { castShadowMinSize: 0.30 });
     cart.position.set(4.6, 0, 10.2);
     cart.rotation.y = -2.45;
-    enableShadowsRecursive(cart, true, true);
     this.outlineMgr.addOutlineToGroup(cart, 0.026);
+    freezeStaticMatrices(cart);
     this.root.add(cart);
     this.obstacles.push({ x: 4.6, z: 10.2, r: 1.72 });
 
@@ -1999,8 +1903,9 @@ export class FarmWorld {
     this.hubFenceStyleGroups = {};
     for (const sid of styleIds) {
       const grp = buildHubFenceRing280(sid, (opts) => this._mat(opts), this.textures280);
-      enableShadowsRecursive(grp, true, true);
+      mergeStaticGroupByMaterial(grp, { castShadowMinSize: 0.35 });
       this.outlineMgr.addOutlineToGroup(grp, 0.030);
+      freezeStaticMatrices(grp);
       grp.visible = sid === 'classic_ranch';
       this.root.add(grp);
       this.hubFenceStyleGroups[sid] = grp;
@@ -2032,7 +1937,9 @@ export class FarmWorld {
     siloDome.position.set(10.2, 14, -1);
     barn.add(siloDome);
 
+    mergeStaticGroupByMaterial(barn, { castShadowMinSize: 999 });
     this.outlineMgr.addOutlineToGroup(barn, 0.12);
+    freezeStaticMatrices(barn);
     this.root.add(barn);
 
     const wt = new THREE.Group();
@@ -2049,7 +1956,9 @@ export class FarmWorld {
     const wtRoof = new THREE.Mesh(new THREE.ConeGeometry(3.9, 2.8, 10), roofMat);
     wtRoof.position.y = 17.2;
     wt.add(wtRoof);
+    mergeStaticGroupByMaterial(wt, { castShadowMinSize: 999 });
     this.outlineMgr.addOutlineToGroup(wt, 0.14);
+    freezeStaticMatrices(wt);
     this.root.add(wt);
 
     const dm = new THREE.Group();
@@ -2368,7 +2277,6 @@ export class FarmWorld {
       blob.scale.set(1.08, 0.82, 1.05);
       blob.castShadow = true;
       blob.receiveShadow = true;
-      this.outlineMgr.addOutline(blob, 0.042);
       oakGroup.add(blob);
     }
 
@@ -2380,24 +2288,24 @@ export class FarmWorld {
       rock.rotation.y = rx;
       rock.castShadow = true;
       rock.receiveShadow = true;
-      this.outlineMgr.addOutline(rock, 0.034);
       oakGroup.add(rock);
     }
     const benchSeat = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.16, 0.55), barkMat);
     benchSeat.position.set(1.75, 0.62, 1.55);
     benchSeat.rotation.y = -0.65;
     benchSeat.castShadow = true;
-    this.outlineMgr.addOutline(benchSeat, 0.026);
     oakGroup.add(benchSeat);
     for (const lx of [-0.65, 0.65]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.58, 0.48), darkWoodMat);
       leg.position.set(1.75 + Math.cos(-0.65) * lx, 0.3, 1.55 - Math.sin(-0.65) * lx);
       leg.rotation.y = -0.65;
       leg.castShadow = true;
-      this.outlineMgr.addOutline(leg, 0.024);
       oakGroup.add(leg);
     }
     addWildflowers(oakGroup, 4.6, 12, 1001);
+    mergeStaticGroupByMaterial(oakGroup, { castShadowMinSize: 0.38 });
+    this.outlineMgr.addOutlineToGroup(oakGroup, 0.036);
+    freezeStaticMatrices(oakGroup);
     this.root.add(oakGroup);
     this.obstacles.push({ x: oakInfo.x, z: oakInfo.z, r: oakInfo.collisionRadius });
 
@@ -2446,6 +2354,20 @@ export class FarmWorld {
     arrowBoard.castShadow = true;
     this.outlineMgr.addOutline(arrowBoard, 0.024);
     wallGroup.add(arrowBoard);
+    // Пасхалка v3.0.0: припаркованный спортбайк NRG-500 (GTA: San Andreas) у каменной межи!
+    const nrgBuilt = buildNrg500_300((opts) => this._mat(opts), this.textures300);
+    const nrg = nrgBuilt.group;
+    nrg.scale.setScalar(1.06);
+    mergeStaticGroupByMaterial(nrg, { castShadowMinSize: 0.35 });
+    nrg.position.set(-0.25, 0.04, 1.95);
+    nrg.rotation.y = 0.42;
+    this.outlineMgr.addOutlineToGroup(nrg, 0.015);
+    freezeStaticMatrices(nrg);
+    this._distanceCulledGroups.push({ group: nrg, x: wallInfo.x, z: wallInfo.z, maxDist: 66 });
+    this._addContactShadow(wallGroup, 1.45, 0.72, 0.05, -0.25, 1.95);
+    wallGroup.add(nrg);
+    this._parkedNrg500 = nrg;
+
     addWildflowers(wallGroup, 4.0, 10, 2002);
     this.root.add(wallGroup);
     this.obstacles.push({ x: wallInfo.x, z: wallInfo.z, r: wallInfo.collisionRadius });
@@ -2466,26 +2388,21 @@ export class FarmWorld {
     const slab = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.2, 1.3), stoneMat);
     slab.position.set(-0.9, 0.1, -0.3);
     slab.receiveShadow = true;
-    this.outlineMgr.addOutline(slab, 0.026);
     pumpGroup.add(slab);
     const pumpBody = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 1.35, 14), pumpRedMat);
     pumpBody.position.set(-0.9, 0.85, -0.3);
     pumpBody.castShadow = true;
-    this.outlineMgr.addOutline(pumpBody, 0.028);
     pumpGroup.add(pumpBody);
     const pumpCap = new THREE.Mesh(new THREE.SphereGeometry(0.26, 14, 10), metalMat);
     pumpCap.position.set(-0.9, 1.56, -0.3);
-    this.outlineMgr.addOutline(pumpCap, 0.024);
     pumpGroup.add(pumpCap);
     const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.55, 10), metalMat);
     spout.position.set(-0.55, 1.16, -0.3);
     spout.rotation.z = -1.2;
-    this.outlineMgr.addOutline(spout, 0.02);
     pumpGroup.add(spout);
     const handle = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.1, 0.1), metalMat);
     handle.position.set(-1.35, 1.32, -0.3);
     handle.rotation.z = 0.35;
-    this.outlineMgr.addOutline(handle, 0.02);
     pumpGroup.add(handle);
 
     // Деревянное корыто с водой
@@ -2493,7 +2410,6 @@ export class FarmWorld {
     trough.position.set(0.35, 0.28, -0.3);
     trough.castShadow = true;
     trough.receiveShadow = true;
-    this.outlineMgr.addOutline(trough, 0.028);
     pumpGroup.add(trough);
     const waterTop = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.08, 0.68), waterMat);
     waterTop.position.set(0.35, 0.54, -0.3);
@@ -2512,7 +2428,6 @@ export class FarmWorld {
       const log = new THREE.Mesh(logGeo, barkMat);
       log.position.set(lx, ly, lz);
       log.castShadow = true;
-      this.outlineMgr.addOutline(log, 0.022);
       pumpGroup.add(log);
     }
 
@@ -2522,7 +2437,6 @@ export class FarmWorld {
     wheelRim.rotation.y = 0.55;
     wheelRim.rotation.x = -0.22;
     wheelRim.castShadow = true;
-    this.outlineMgr.addOutline(wheelRim, 0.024);
     pumpGroup.add(wheelRim);
     for (let k = 0; k < 4; k++) {
       const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.32, 8), barkMat);
@@ -2531,8 +2445,228 @@ export class FarmWorld {
     }
 
     addWildflowers(pumpGroup, 3.8, 10, 3003);
+    mergeStaticGroupByMaterial(pumpGroup, { castShadowMinSize: 0.35 });
+    this.outlineMgr.addOutlineToGroup(pumpGroup, 0.026);
+    freezeStaticMatrices(pumpGroup);
     this.root.add(pumpGroup);
     this.obstacles.push({ x: pumpInfo.x, z: pumpInfo.z, r: pumpInfo.collisionRadius });
+  }
+
+  _buildFishingLake() {
+    const lx = LAKE_ZONE.x;
+    const lz = LAKE_ZONE.z;
+    const g = new THREE.Group();
+
+    const sandMat = this._mat({ color: 0xe8d29c, rimColor: 0xfff4cc, rimStrength: 0.14 });
+    const waterTex = this.textures300.get('well', 5);
+    const waterMat = this._mat({
+      map: waterTex,
+      color: 0x3ec4ea,
+      rimColor: 0xbef4ff,
+      rimStrength: 0.30,
+      usePbr: false
+    });
+    const pierWoodMat = this._mat({ map: this.textures.wood, color: 0xb57b42 });
+    const pierPostMat = this._mat({ map: this.textures.wood, color: 0x6e4220 });
+    const stoneMat = this._mat({ map: this.textures.stoneWall, color: 0xaab4ba });
+    const reedStemMat = this._mat({ color: 0x458f36 });
+    const cattailMat = this._mat({ color: 0x5c341a });
+    const lilyMat = this._mat({ color: 0x48a846, side: THREE.DoubleSide });
+    const lotusMat = this._mat({ color: 0xff8fab });
+    const lanternGlowMat = this._mat({ color: 0xffe88c, emissive: 0xffb703, emissiveIntensity: 1.1 });
+
+    // Песчаный берег озера
+    const shore = new THREE.Mesh(new THREE.CylinderGeometry(LAKE_ZONE.shoreRadius, LAKE_ZONE.shoreRadius + 0.8, 0.08, 36), sandMat);
+    shore.position.set(lx, 0.01, lz);
+    shore.receiveShadow = true;
+    shore.userData.noOutline = true;
+    g.add(shore);
+
+    // Бирюзовая озёрная гладь
+    const lakeWater = new THREE.Mesh(new THREE.CylinderGeometry(LAKE_ZONE.waterRadius, LAKE_ZONE.waterRadius, 0.10, 36), waterMat);
+    lakeWater.position.set(lx, 0.05, lz);
+    lakeWater.receiveShadow = true;
+    lakeWater.userData.noOutline = true;
+    g.add(lakeWater);
+    this._fishingLakeWater = lakeWater;
+
+    // Прибрежные валуны и камыши по периметру (батчатся в lakeDecor с сохранением обводки валунов!)
+    const lakeDecor = new THREE.Group();
+    for (let i = 0; i < 16; i++) {
+      const ang = (i / 16) * Math.PI * 2;
+      const diffPier = Math.atan2(Math.sin(ang + 2.35), Math.cos(ang + 2.35));
+      if (Math.abs(diffPier) < 0.62) continue;
+
+      const rr = LAKE_ZONE.waterRadius + 0.4 + (i % 3) * 0.65;
+      const rx = lx + Math.cos(ang) * rr;
+      const rz = lz + Math.sin(ang) * rr;
+      if (i % 2 === 0) {
+        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.65 + (i % 3) * 0.22, 1), stoneMat);
+        rock.scale.set(1.25, 0.65, 1.05);
+        rock.position.set(rx, 0.25, rz);
+        rock.rotation.y = ang;
+        lakeDecor.add(rock);
+      }
+      for (let k = 0; k < 3; k++) {
+        const cx = rx + (k - 1) * 0.24;
+        const cz = rz + ((k % 2) - 0.5) * 0.22;
+        const h = 1.25 + (k % 2) * 0.35;
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.036, h, 5), reedStemMat);
+        stem.position.set(cx, h * 0.5, cz);
+        stem.rotation.z = (k - 1) * 0.09;
+        stem.userData.noOutline = true;
+        lakeDecor.add(stem);
+        const head = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.26, 6), cattailMat);
+        head.position.set(cx + (k - 1) * 0.08, h - 0.14, cz);
+        head.userData.noOutline = true;
+        lakeDecor.add(head);
+      }
+    }
+
+    // Кувшинки и розовые лотосы на воде
+    const lilySpots = [
+      [lx + 3.2, lz + 2.8], [lx + 4.4, lz - 1.6], [lx - 2.4, lz + 5.2],
+      [lx + 1.1, lz - 4.8], [lx - 4.8, lz + 1.8]
+    ];
+    for (let i = 0; i < lilySpots.length; i++) {
+      const [px, pz] = lilySpots[i];
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.03, 12, 1, false, 0.3, Math.PI * 1.82), lilyMat);
+      pad.position.set(px, 0.115, pz);
+      pad.rotation.y = i * 1.3;
+      pad.userData.noOutline = true;
+      lakeDecor.add(pad);
+      if (i % 2 === 0) {
+        const fl = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16, 0), lotusMat);
+        fl.scale.set(1.1, 0.65, 1.1);
+        fl.position.set(px, 0.19, pz);
+        fl.userData.noOutline = true;
+        lakeDecor.add(fl);
+      }
+    }
+    mergeStaticGroupByMaterial(lakeDecor, { castShadowMinSize: 0.45 });
+    this.outlineMgr.addOutlineToGroup(lakeDecor, 0.026);
+    freezeStaticMatrices(lakeDecor);
+    g.add(lakeDecor);
+
+    // Деревянный рыболовный мосток на сваях со стороны поля к воде!
+    const pierGroup = new THREE.Group();
+    const pierYaw = Math.atan2(lx - 48.0, lz - 40.0);
+    pierGroup.position.set(49.2, 0, 41.2);
+    pierGroup.rotation.y = pierYaw;
+
+    for (let i = 0; i < 10; i++) {
+      const plank = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.12, 0.48), pierWoodMat);
+      plank.position.set(0, 0.22, -2.2 + i * 0.52);
+      plank.receiveShadow = true;
+      plank.castShadow = true;
+      pierGroup.add(plank);
+    }
+    for (const sx of [-2.05, 2.05]) {
+      for (const sz of [-2.0, 0.3, 2.55]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.05, 8), pierPostMat);
+        post.position.set(sx, 0.38, sz);
+        pierGroup.add(post);
+      }
+    }
+    const lampPost = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 2.6, 8), pierPostMat);
+    lampPost.position.set(-2.15, 1.3, -2.0);
+    pierGroup.add(lampPost);
+    const lampGlow = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), lanternGlowMat);
+    lampGlow.position.set(-2.15, 2.68, -2.0);
+    lampGlow.userData.noOutline = true;
+    lampGlow.userData.noShadow = true;
+    pierGroup.add(lampGlow);
+    const pierLight = new THREE.PointLight(0xffcf70, 1.4, 15, 1.5);
+    pierLight.position.set(-2.15, 2.75, -2.0);
+    pierGroup.add(pierLight);
+
+    mergeStaticGroupByMaterial(pierGroup, { castShadowMinSize: 0.35 });
+    this.outlineMgr.addOutlineToGroup(pierGroup, 0.024);
+    freezeStaticMatrices(pierGroup);
+    g.add(pierGroup);
+
+    // 2 одобренных стульчика рыбака (соло + кооп!) + полуоткрытый ящик с банками «КОЛОС»
+    this.fishingRods = [];
+    this.fishingRings = [];
+    const seatStations = [HUB_STATIONS.fishingChair1, HUB_STATIONS.fishingChair2];
+
+    for (let i = 0; i < seatStations.length; i++) {
+      const st = seatStations[i];
+      const chairBuilt = buildFishermanChair310((opts) => this._mat(opts), this.textures300);
+      const chair = chairBuilt.group;
+      chair.scale.setScalar(0.95);
+      mergeStaticGroupByMaterial(chair, { castShadowMinSize: 0.35 });
+      chair.position.copy(st.pos);
+      chair.rotation.y = st.yaw;
+      this.outlineMgr.addOutlineToGroup(chair, 0.015);
+      freezeStaticMatrices(chair);
+      this._distanceCulledGroups.push({ group: chair, x: st.pos.x, z: st.pos.z, maxDist: 64 });
+      g.add(chair);
+
+      const rodBuilt = buildFishingRod3States310((opts) => this._mat(opts), this.textures300);
+      mergeStaticGroupByMaterial(rodBuilt.held, { castShadowMinSize: 0.99 });
+      mergeStaticGroupByMaterial(rodBuilt.cast, { castShadowMinSize: 0.99 });
+      mergeStaticGroupByMaterial(rodBuilt.hooked, { castShadowMinSize: 0.99 });
+      rodBuilt.group.scale.setScalar(1.05);
+      rodBuilt.group.position.set(
+        st.pos.x + Math.sin(st.yaw) * 0.65,
+        st.pos.y + 0.55,
+        st.pos.z + Math.cos(st.yaw) * 0.65
+      );
+      rodBuilt.group.rotation.y = st.yaw - Math.PI / 2;
+      rodBuilt.group.visible = false;
+      this.outlineMgr.addOutlineToGroup(rodBuilt.held, 0.012);
+      this.outlineMgr.addOutlineToGroup(rodBuilt.cast, 0.012);
+      this.outlineMgr.addOutlineToGroup(rodBuilt.hooked, 0.012);
+      g.add(rodBuilt.group);
+      this.fishingRods.push(rodBuilt);
+
+      const ring = this._createZoneRing(0x4cc9f0, 1.05);
+      ring.position.set(st.interactPos.x, 0.30, st.interactPos.z);
+      g.add(ring);
+      this.fishingRings.push(ring);
+    }
+
+    // Полуоткрытый ящик-холодильник с банками «КОЛОС» прямо между стульчиками на мостке!
+    const coolerBuilt = buildBeerCooler310((opts) => this._mat(opts), this.textures300);
+    const cooler = coolerBuilt.group;
+    cooler.scale.setScalar(0.92);
+    mergeStaticGroupByMaterial(cooler, { castShadowMinSize: 0.35 });
+    cooler.position.set(50.15, 0.28, 42.05);
+    cooler.rotation.y = pierYaw + 0.25;
+    this.outlineMgr.addOutlineToGroup(cooler, 0.014);
+    freezeStaticMatrices(cooler);
+    this._distanceCulledGroups.push({ group: cooler, x: 50.15, z: 42.05, maxDist: 58 });
+    g.add(cooler);
+
+    this.root.add(g);
+    // Точная коллизия водной глади + боковые края берега (не пускает в воду и с края мостка, оставляя стулья доступными)
+    this.obstacles.push({ x: lx + 0.4, z: lz + 0.4, r: 9.35 });
+    this.obstacles.push({ x: lx - 7.6, z: lz + 2.2, r: 3.0 });
+    this.obstacles.push({ x: lx + 2.2, z: lz - 7.6, r: 3.0 });
+  }
+
+  setFishingSeatState(seatIndex, rodState) {
+    if (!this.fishingRods || seatIndex == null || !this.fishingRods[seatIndex]) return;
+    const rod = this.fishingRods[seatIndex];
+    if (!rodState) {
+      rod.group.visible = false;
+      return;
+    }
+    rod.group.visible = true;
+    rod.setState(rodState);
+  }
+
+  getFishingSeatTransform(seatIndex = 0) {
+    const st = seatIndex === 1 ? HUB_STATIONS.fishingChair2 : HUB_STATIONS.fishingChair1;
+    return {
+      x: st.pos.x,
+      y: st.pos.y + 0.34,
+      z: st.pos.z,
+      yaw: st.yaw,
+      exitX: st.interactPos.x - Math.sin(st.yaw) * 0.9,
+      exitZ: st.interactPos.z - Math.cos(st.yaw) * 0.9
+    };
   }
 
   _buildScarecrows() {
@@ -2545,8 +2679,9 @@ export class FarmWorld {
       const sc = buildScarecrow280(i % 3, (opts) => this._mat(opts), this.textures280);
       sc.position.set(x, 0, z);
       sc.rotation.y = i * 1.1;
-      enableShadowsRecursive(sc, true, true);
+      mergeStaticGroupByMaterial(sc, { castShadowMinSize: 0.35 });
       this.outlineMgr.addOutlineToGroup(sc, 0.036);
+      freezeStaticMatrices(sc);
       this.root.add(sc);
       this.obstacles.push({ x, z, r: 0.75 });
     }
@@ -3006,10 +3141,151 @@ export class FarmWorld {
       this.cloudsGroup.add(cloud);
     }
     this.root.add(this.cloudsGroup);
+    this._buildStormClouds();
+  }
+
+  _buildStormClouds() {
+    // 3D кучево-дождевые тучи (v3.3.0): плоское тёмное брюхо + объёмные купола-башни + штрихи дождя
+    const baseGeo = new THREE.SphereGeometry(1, 10, 8);
+    const bPos = baseGeo.attributes.position;
+    const bCols = new Float32Array(bPos.count * 3);
+    for (let i = 0; i < bPos.count; i++) {
+      let y = bPos.getY(i);
+      if (y < -0.15) {
+        y = -0.15 + (y + 0.15) * 0.30;
+        bPos.setY(i, y);
+      }
+      const t = Math.max(0, Math.min(1, (y + 0.75) / 1.75));
+      bCols[i * 3] = 0.22 + 0.28 * t;
+      bCols[i * 3 + 1] = 0.27 + 0.31 * t;
+      bCols[i * 3 + 2] = 0.36 + 0.34 * t;
+    }
+    baseGeo.computeVertexNormals();
+    baseGeo.setAttribute('color', new THREE.BufferAttribute(bCols, 3));
+
+    const topGeo = new THREE.SphereGeometry(1, 10, 8);
+    const tPos = topGeo.attributes.position;
+    const tCols = new Float32Array(tPos.count * 3);
+    for (let i = 0; i < tPos.count; i++) {
+      const y = tPos.getY(i);
+      const t = Math.max(0, Math.min(1, (y + 0.65) / 1.65));
+      tCols[i * 3] = 0.34 + 0.26 * t;
+      tCols[i * 3 + 1] = 0.40 + 0.28 * t;
+      tCols[i * 3 + 2] = 0.49 + 0.29 * t;
+    }
+    topGeo.setAttribute('color', new THREE.BufferAttribute(tCols, 3));
+
+    const stormMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+    this.stormCloudMat = stormMat;
+
+    const streakGeo = new THREE.CylinderGeometry(0.06, 0.16, 3.2, 5, 1, true);
+    const streakMat = new THREE.MeshBasicMaterial({
+      color: 0xaad8f5,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false
+    });
+
+    const baseOffsets = [
+      [-5.6, -0.8,  0.2, 3.8, 1.9, 3.4],
+      [-2.5, -1.0,  1.1, 4.1, 2.1, 3.6],
+      [ 0.4, -1.1, -0.4, 4.6, 2.2, 3.9],
+      [ 3.5, -0.9,  0.9, 4.0, 2.0, 3.5],
+      [ 6.0, -0.8, -0.3, 3.5, 1.8, 3.2]
+    ];
+    const topOffsets = [
+      [-3.1, 1.1, -0.1, 3.4, 2.8, 3.1],
+      [ 0.0, 2.1,  0.3, 4.1, 3.4, 3.5],
+      [ 3.1, 1.3, -0.3, 3.3, 2.7, 3.0]
+    ];
+
+    for (let i = 0; i < 14; i++) {
+      const cloud = new THREE.Group();
+      for (const [ox, oy, oz, sx, sy, sz] of baseOffsets) {
+        const m = new THREE.Mesh(baseGeo, stormMat);
+        m.position.set(ox, oy, oz);
+        m.scale.set(sx, sy, sz);
+        cloud.add(m);
+      }
+      for (const [ox, oy, oz, sx, sy, sz] of topOffsets) {
+        const m = new THREE.Mesh(topGeo, stormMat);
+        m.position.set(ox, oy, oz);
+        m.scale.set(sx, sy, sz);
+        cloud.add(m);
+      }
+      this.outlineMgr.addOutlineToGroup(cloud, 0.18, 0x181e28);
+      // Лёгкие штрихи дождя под тучей (без обводки)
+      for (let s = 0; s < 4; s++) {
+        const st = new THREE.Mesh(streakGeo, streakMat);
+        st.position.set((s - 1.5) * 2.8, -4.1 - (s % 2) * 0.9, ((s * 7) % 3 - 1) * 0.9);
+        st.rotation.z = -0.18;
+        st.userData.noOutline = true;
+        cloud.add(st);
+      }
+      const angle = (i / 14) * Math.PI * 2 + 0.22;
+      const dist = 32 + (i % 4) * 26;
+      const scaleVar = 0.85 + (i % 3) * 0.16;
+      cloud.position.set(Math.cos(angle) * dist, 35 + (i % 3) * 6, Math.sin(angle) * dist);
+      cloud.scale.setScalar(scaleVar);
+      this.stormClouds.push({ group: cloud, speed: 1.25 + (i % 4) * 0.45, baseScale: scaleVar });
+      this.stormCloudsGroup.add(cloud);
+    }
+    this.stormCloudsGroup.visible = false;
+    this.root.add(this.stormCloudsGroup);
   }
 
   setCloudsVisible(visible) {
-    this.cloudsGroup.visible = !!visible;
+    this._cloudsUserVisible = !!visible;
+    this._syncCloudGroupsVisibility();
+  }
+
+  _syncCloudGroupsVisibility() {
+    const r = this._rainIntensity || 0;
+    const allow = this._cloudsUserVisible;
+    this.cloudsGroup.visible = allow && r < 0.72;
+    this.stormCloudsGroup.visible = allow && r > 0.08;
+    if (this.stormCloudsGroup.visible) {
+      const scFactor = Math.min(1, 0.25 + r * 0.75);
+      for (let i = 0; i < this.stormClouds.length; i++) {
+        const c = this.stormClouds[i];
+        c.group.scale.setScalar(c.baseScale * scFactor);
+      }
+    }
+  }
+
+  _applyWeatherSkyTint(sunLight, hemiLight, sceneFog) {
+    const r = this._rainIntensity || 0;
+    if (r <= 0.005) return;
+    const night = this._eveningLevel || 0;
+    const u = this.skyBundle?.uniforms;
+    const stormZen = new THREE.Color(night > 0.5 ? '#0d1526' : '#2f4156');
+    const stormMid = new THREE.Color(night > 0.5 ? '#162238' : '#4d647c');
+    const stormHor = new THREE.Color(night > 0.5 ? '#21314b' : '#70879e');
+    const stormFog = new THREE.Color(night > 0.5 ? '#1a273d' : '#5e7388');
+    const stormSun = new THREE.Color('#b4cce0');
+
+    if (u) {
+      u.uZenith.value.lerp(stormZen, r * 0.78);
+      u.uMidSky.value.lerp(stormMid, r * 0.78);
+      u.uHorizon.value.lerp(stormHor, r * 0.75);
+      u.uSunColor.value.lerp(stormSun, r * 0.65);
+    }
+    if (sunLight) {
+      sunLight.color.lerp(stormSun, r * 0.55);
+      sunLight.intensity *= (1 - r * 0.36);
+    }
+    if (hemiLight) {
+      hemiLight.color.lerp(new THREE.Color('#8ba8c4'), r * 0.55);
+      hemiLight.intensity *= (1 - r * 0.14);
+    }
+    if (sceneFog) {
+      sceneFog.color.lerp(stormFog, r * 0.80);
+    }
+  }
+
+  setWeather(rainIntensity = 0) {
+    this._rainIntensity = Math.max(0, Math.min(1, Number(rainIntensity) || 0));
+    this._syncCloudGroupsVisibility();
   }
 
   setCloudShadowsEnabled(enabled) {
@@ -3272,6 +3548,7 @@ export class FarmWorld {
     hemiLight.intensity = k0.hemiInt + (k1.hemiInt - k0.hemiInt) * t;
     if (this.shopLight) this.shopLight.intensity = 1.8 + eveningLevel * 3.8;
     if (sceneFog) lerpCol(k0.fog, k1.fog, sceneFog.color);
+    this._applyWeatherSkyTint(sunLight, hemiLight, sceneFog);
     this._updateNightSky(eveningLevel, sunsetWarmth, h);
     return { sunDir, sunsetWarmth, eveningLevel };
   }
@@ -3312,6 +3589,7 @@ export class FarmWorld {
       hemiLight.intensity = 0.40;
       if (this.shopLight) this.shopLight.intensity = 5.6;
       if (sceneFog) sceneFog.color.set('#1f2b4d');
+      this._applyWeatherSkyTint(sunLight, hemiLight, sceneFog);
       return { sunDir, sunsetWarmth: 0.0, eveningLevel: 1.0 };
     }
 
@@ -3332,6 +3610,7 @@ export class FarmWorld {
       hemiLight.intensity = 0.78;
       if (this.shopLight) this.shopLight.intensity = 3.6;
       if (sceneFog) sceneFog.color.set('#ffc982');
+      this._applyWeatherSkyTint(sunLight, hemiLight, sceneFog);
       return { sunDir, sunsetWarmth: 1.0, eveningLevel: 0.55 };
     }
 
@@ -3351,6 +3630,7 @@ export class FarmWorld {
     hemiLight.intensity = 0.85;
     if (this.shopLight) this.shopLight.intensity = 1.8;
     if (sceneFog) sceneFog.color.set('#fff0c8');
+    this._applyWeatherSkyTint(sunLight, hemiLight, sceneFog);
     return { sunDir, sunsetWarmth: 0.0, eveningLevel: 0.0 };
   }
 
@@ -3366,7 +3646,42 @@ export class FarmWorld {
     return outVec.set(HUB_STATIONS.bakery.interactPos.x + 0.65, 1.5, HUB_STATIONS.bakery.interactPos.z);
   }
 
-  update(dt, elapsed, { isBaking = false, hopperFillRatio = 0, readyLoaves = 0 } = {}) {
+  update(dt, elapsed, { isBaking = false, hopperFillRatio = 0, readyLoaves = 0, playerPos = null } = {}) {
+    if (this._finaleActive && this.finaleGroup?.visible) {
+      if (this._finaleWeathervane?.vanePivot) {
+        this._finaleWeathervane.vanePivot.rotation.y = Math.sin(elapsed * 0.45) * 0.55 + Math.cos(elapsed * 0.19) * 0.35;
+      }
+      if (this._finaleGarlands) {
+        this._finaleGarlands.update(elapsed, this._lastEveningLevel || 0, this._finaleCelebrating);
+      }
+      if (this._finaleTrophy?.trophyGroup) {
+        if (this._finaleCelebrating) {
+          this._finaleTrophy.trophyGroup.rotation.y = Math.sin(elapsed * 0.9) * 0.25;
+        } else if (Math.abs(this._finaleTrophy.trophyGroup.rotation.y) > 0.001) {
+          this._finaleTrophy.trophyGroup.rotation.y *= Math.max(0, 1 - dt * 5.0);
+        }
+      }
+    }
+    if (playerPos) {
+      this._cullAccum += dt;
+      if (this._cullAccum >= 0.16) {
+        this._cullAccum = 0;
+        const px = playerPos.x;
+        const pz = playerPos.z;
+        for (let i = 0; i < this._distanceCulledGroups.length; i++) {
+          const e = this._distanceCulledGroups[i];
+          const dx = px - e.x;
+          const dz = pz - e.z;
+          e.group.visible = (dx * dx + dz * dz) <= e.maxDist * e.maxDist;
+        }
+        for (let i = 0; i < this._managedPointLights.length; i++) {
+          const pl = this._managedPointLights[i];
+          const dx = px - pl.x;
+          const dz = pz - pl.z;
+          pl.light.visible = (dx * dx + dz * dz) <= pl.maxDistSq;
+        }
+      }
+    }
     if (this.terrainBundle?.uniforms?.uTime) {
       this.terrainBundle.uniforms.uTime.value = elapsed;
     }
@@ -3571,6 +3886,13 @@ export class FarmWorld {
         if (c.group.position.x > 140) c.group.position.x = -140;
       }
     }
+    if (this.stormCloudsGroup.visible) {
+      for (let i = 0; i < this.stormClouds.length; i++) {
+        const c = this.stormClouds[i];
+        c.group.position.x += c.speed * dt;
+        if (c.group.position.x > 140) c.group.position.x = -140;
+      }
+    }
   }
 
   _buildBarnYard() {
@@ -3714,13 +4036,68 @@ export class FarmWorld {
       model = buildBarn(cleanStage, {
         cutaway: false,
         textures: this.textures,
-        modules: cleanMods
+        modules: cleanMods,
+        hideDefaultVane: Boolean(this._finaleActive)
       });
     }
 
     enableShadowsRecursive(model, true, true);
     this.outlineMgr.addOutlineToGroup(model, 0.022);
     this.barnRoot.add(model);
+  }
+
+  _buildFinaleDecor() {
+    this._finaleActive = false;
+    this._finaleCelebrating = false;
+    this.finaleGroup = new THREE.Group();
+    this.finaleGroup.visible = false;
+    this.root.add(this.finaleGroup);
+
+    // 1. Кубок Золотой Жатвы v2 на каменном постаменте перед амбаром
+    this._finaleTrophy = buildGoldenTrophyModel(1);
+    this._finaleTrophy.group.position.set(-4.6, 0, -15.6);
+    this._finaleTrophy.group.rotation.y = 0.24;
+    enableShadowsRecursive(this._finaleTrophy.group, true, true);
+    this.outlineMgr.addOutlineToGroup(this._finaleTrophy.group, 0.02);
+    this.finaleGroup.add(this._finaleTrophy.group);
+
+    // 2. Праздничные гирлянды с флажками и лампочками над двором (высоко над комбайном)
+    const bp = HUB_STATIONS.barn.pos;
+    const bk = HUB_STATIONS.bakery.pos;
+    const sh = HUB_STATIONS.shop.pos;
+    this._finaleGarlands = buildFestiveGarlandsModel([
+      { start: new THREE.Vector3(bp.x - 4.4, 5.8, bp.z + 5.2), end: new THREE.Vector3(bk.x + 1.8, 5.4, bk.z - 2.6), sag: 1.15 },
+      { start: new THREE.Vector3(bp.x + 4.4, 5.8, bp.z + 5.2), end: new THREE.Vector3(sh.x - 1.8, 5.4, sh.z - 2.6), sag: 1.15 },
+      { start: new THREE.Vector3(bk.x + 3.2, 5.3, bk.z + 1.8), end: new THREE.Vector3(sh.x - 3.2, 5.3, sh.z + 1.8), sag: 1.05 },
+      { start: new THREE.Vector3(bp.x - 5.0, 5.6, bp.z + 5.4), end: new THREE.Vector3(bp.x + 5.0, 5.6, bp.z + 5.4), sag: 0.72 }
+    ]);
+    this.outlineMgr.addOutlineToGroup(this._finaleGarlands.group, 0.016);
+    this.finaleGroup.add(this._finaleGarlands.group);
+
+    // 3. Золотой флюгер-колос v3 на коньке купола амбара
+    this._finaleWeathervane = buildGoldenWeathervaneModel();
+    this._finaleWeathervane.group.position.set(bp.x, 10.90, bp.z);
+    this._finaleWeathervane.group.scale.setScalar(0.95);
+    enableShadowsRecursive(this._finaleWeathervane.group, true, false);
+    this.outlineMgr.addOutlineToGroup(this._finaleWeathervane.group, 0.02);
+    this.finaleGroup.add(this._finaleWeathervane.group);
+  }
+
+  setFinaleState(active = false, seasonNumber = 1, celebrating = false) {
+    const want = Boolean(active);
+    const changed = want !== this._finaleActive;
+    this._finaleActive = want;
+    this._finaleCelebrating = Boolean(celebrating);
+    if (this.finaleGroup) {
+      this.finaleGroup.visible = want;
+    }
+    this._finaleTrophy?.updateSeason(seasonNumber);
+    if (changed && this.barnStage >= 4) {
+      const prevStage = this.barnStage;
+      const prevMods = this.barnModulesKey ? this.barnModulesKey.split(',').filter(Boolean) : [];
+      this.barnStage = -1;
+      this.setBarnState(prevStage, prevMods);
+    }
   }
 
   setTractorAttachment(attachmentId = 'none') {
@@ -3814,6 +4191,9 @@ export class FarmWorld {
     }
     if (this.parkedCombineGroup?.visible) {
       pushOut(this.parkedCombineGroup.position.x, this.parkedCombineGroup.position.z, 2.35);
+    }
+    if (this._finaleActive && this.finaleGroup?.visible) {
+      pushOut(-4.6, -15.6, 1.35);
     }
 
     // Коллизии стен амбара (ворота по центру шириной 4.5м полностью открыты для входа и заезда!)

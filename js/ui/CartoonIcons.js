@@ -90,6 +90,19 @@ export const ICONS = {
 
   crown: `<svg viewBox="0 0 28 28" class="svg-ico" aria-hidden="true">
     <path d="M4 20L6 9l5.5 5L14 7l2.5 7L22 9l2 11z" fill="#ffd23f" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+  </svg>`,
+
+  fish: `<svg viewBox="0 0 28 28" class="svg-ico" aria-hidden="true">
+    <path d="M22 14c-3.5-5.2-10-6.2-14.5-2.2L3.5 8.8v10.4l4-3c4.5 4 11 3 14.5-2.2z" fill="#4aa8d8" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+    <circle cx="17.5" cy="12.5" r="1.5" fill="${INK}"/>
+  </svg>`,
+
+  rod: `<svg viewBox="0 0 28 28" class="svg-ico" aria-hidden="true">
+    <path d="M5 23C9 15 14 8 22 5" fill="none" stroke="#8b5a2b" stroke-width="3" stroke-linecap="round"/>
+    <path d="M5 23C9 15 14 8 22 5" fill="none" stroke="${INK}" stroke-width="1.2" stroke-linecap="round"/>
+    <path d="M22 5v11.5" fill="none" stroke="#cbd5e1" stroke-width="1.6" stroke-dasharray="2 1.5"/>
+    <circle cx="22" cy="18.5" r="3" fill="#e64833" stroke="${INK}" stroke-width="1.8"/>
+    <path d="M19.5 18.5h5" stroke="#fff7ed" stroke-width="1.5"/>
   </svg>`
 };
 

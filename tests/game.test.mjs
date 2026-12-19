@@ -19,10 +19,10 @@ const gameStateMod = await import(
   toDataUrl('js/state/GameState.js', (src) => src.replace('../config/balance.js', balanceDataUrl))
 );
 
-console.log('Running Golden Harvest 3D v2.9.0 unit tests...');
+console.log('Running Golden Harvest 3D v3.4.1 unit tests...');
 
 // 1. Линейка инструментов, жёсткий ребаланс экономики и медленная техника
-assert.equal(balance.GAME_VERSION, '2.9.0');
+assert.equal(balance.GAME_VERSION, '3.4.1');
 assert.equal(balance.TOOLS.length, 6);
 assert.equal(balance.TOOLS[0].id, 'rusty_scythe');
 assert.equal(balance.TOOLS[3].id, 'brushcutter');
@@ -316,7 +316,7 @@ assert.equal(isolated.equippedToolId, 'steel_scythe', 'При выходе из 
 
 // 14. Тесты v2.3.0: баланс золотой пшеницы ×2, 3 рецепта выпечки, 8 артефактов, кастомизация и крупные заказы
 assert.equal(balance.GOLDEN_WHEAT_MULTIPLIER, 2, 'Золотой колос должен давать ×2, а не ×3');
-assert.equal(balance.BAKERY_RECIPES.length, 3, 'В пекарне должно быть 3 сорта выпечки');
+assert.equal(balance.BAKERY_RECIPES.length, 4, 'В пекарне должно быть 4 сорта выпечки (включая Рыбный пирог)');
 assert.equal(balance.ARTIFACTS.length, 8, 'В коллекции должно быть 8 редких артефактов');
 
 const v22Store = new gameStateMod.GameStateStore(gameStateMod.createInitialGameState());
@@ -600,6 +600,44 @@ assert.ok(mainSrc.includes("screenState === 'barn'"), 'Escape должен за�
   farmWorld.update(0.016, 1.0, { x: 0, z: 0 }, 0.3);
   farmWorld.getFloorHeightAt(-16, -24, 3.2);
   farmWorld.resolvePlayerCollision(0, 0, 0.5, 0);
+  // v3.3.0: 3D-грозовые тучи + 3-слойный RainSystem
+  assert.equal(farmWorld.stormClouds.length, 14, 'В FarmWorld должно быть 14 3D-грозовых туч');
+  farmWorld.setWeather(0.0);
+  assert.equal(farmWorld.stormCloudsGroup.visible, false, 'При ясной погоде грозовые тучи скрыты');
+  farmWorld.setWeather(0.85);
+  assert.equal(farmWorld.stormCloudsGroup.visible, true, 'При дожде грозовые тучи видны');
+  farmWorld.applyTimeOfDay('day', sunLight, hemiLight, scene.fog);
+  farmWorld.applyDayCycleHour(13.0, sunLight, hemiLight, scene.fog);
+  farmWorld.update(0.016, 1.0, { x: 0, z: 0 }, 0.2);
+  // v3.4.0: 3D-финал (Кубок Золотой Жатвы, гирлянды, золотой флюгер-колос)
+  assert.ok(farmWorld.finaleGroup, 'FarmWorld должен содержать группу финального декора finaleGroup');
+  assert.equal(farmWorld.finaleGroup.visible, false, 'До финала декор скрыт');
+  farmWorld.setBarnState(4, ['hayloft', 'workshop', 'silo']);
+  farmWorld.setFinaleState(true, 2, true);
+  assert.equal(farmWorld.finaleGroup.visible, true, 'После активации финала декор видим');
+  farmWorld.update(0.05, 10.5);
+  farmWorld.setFinaleState(false, 1, false);
+
+  const { RainSystem } = await import(`file://${tmpRoot}/js/systems/RainSystem.mjs`);
+  const rain = new RainSystem(scene, 'high');
+  assert.equal(rain.root.visible, false, 'При интенсивности 0 дождь скрыт');
+  for (let f = 0; f < 30; f++) {
+    rain.update(0.033, { x: f * 0.5, z: -f * 0.3 }, 1.0, 'high');
+  }
+  assert.equal(rain.root.visible, true, 'При дожде RainSystem видим');
+  assert.equal(rain.dropMesh.count, 520, 'На high должно быть 520 капель');
+  rain.update(0.033, { x: 0, z: 0 }, 1.0, 'low');
+  assert.equal(rain.dropMesh.count, 160, 'На low должно быть 160 капель');
+  const { FireworksSystem } = await import(`file://${tmpRoot}/js/systems/FireworksSystem.mjs`);
+  const fireworks = new FireworksSystem(scene, 'high');
+  fireworks.startCelebration({ x: 0, y: 0, z: -22 }, 5.0);
+  assert.equal(fireworks.isActive(), true, 'Фейерверки активны после старта');
+  for (let i = 0; i < 40; i++) fireworks.update(0.05, 'high');
+  fireworks.setQuality('off');
+  assert.equal(fireworks.root.visible, false, 'При quality=off фейерверки скрыты');
+  rain.update(0.033, { x: 0, z: 0 }, 0.0, 'high');
+  assert.equal(rain.root.visible, false, 'При нулевой интенсивности RainSystem скрывается');
+  farmWorld.setWeather(0.0);
 
   const wheatField = new WheatField(scene, rendererCtx, textures, 1200);
   const mRes = wheatField.mowArea(20, 20, 1, 0, 4.0, 2.5, 50, { forceGolden: false });
@@ -707,7 +745,7 @@ assert.ok(mainSrc.includes("screenState === 'barn'"), 'Escape должен за�
   assert.ok(modelsMod.buildCultivatorAttachment().children.length > 0);
   assert.ok(modelsMod.buildBalerAttachment().children.length > 0);
   assert.ok(modelsMod.buildConstructionMaterials().children.length > 0);
-  // v2.9.0 TESTS: BalePhysics, Models290, Radio SoundManager, Co-op Bale Throw/Catch/Radio
+  // v3.3.0 TESTS: BalePhysics, Models290, Radio SoundManager, Co-op Bale Throw/Catch/Radio
   {
     const { BALE_PHYSICS, evalChargeCurve, computeBaleLaunch, stepBalePhysics, predictBaleTrajectory } = await import(`file://${tmpRoot}/js/systems/BalePhysics.mjs`);
     const { createTextures290 } = await import(`file://${tmpRoot}/js/render/CartoonTextures290.mjs`);
@@ -885,6 +923,298 @@ assert.equal(fRes2.ok, true);
 assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 
 
-console.log('✅ All v2.9.0 unit + 3D smoke + static audit tests passed!');
+
+// === v3.3.0: Проверка новых одобренных 3D-моделей (NRG-500, Магазин, Колодец, 8 статуэток) ===
+{
+  const rooster = balance.ARTIFACTS.find((a) => a.id === 'porcelain_rooster');
+  assert.ok(rooster, 'Артефакт porcelain_rooster должен сохранять id для совместимости сейвов');
+  assert.equal(rooster.name, 'Золотой петушок');
+
+  const manifestPath = path.join(rootDir, 'assets/textures/v300/manifest.json');
+  assert.ok(fs.existsSync(manifestPath), 'Должен существовать manifest.json текстур v3.3.0');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  for (const key of ['nrg500', 'shop', 'well', 'art01', 'art02', 'art03', 'art04', 'art05', 'art06', 'art07', 'art08']) {
+    assert.ok(manifest[key] && Object.keys(manifest[key]).length > 0, `Текстуры ${key} должны быть в manifest`);
+    for (const fname of Object.values(manifest[key])) {
+      assert.ok(fs.existsSync(path.join(rootDir, 'assets/textures/v300', fname)), `Отсутствует файл текстуры ${fname}`);
+    }
+  }
+
+  const fwSrc = fs.readFileSync(path.join(rootDir, 'js/world/FarmWorld.js'), 'utf8');
+  assert.ok(fwSrc.includes('buildShop300('), 'FarmWorld должен использовать buildShop300');
+  assert.ok(fwSrc.includes('buildWell300('), 'FarmWorld должен использовать buildWell300');
+  assert.ok(fwSrc.includes('buildNrg500_300('), 'FarmWorld должен использовать buildNrg500_300');
+  assert.ok(fwSrc.includes('buildArtifact300('), 'FarmWorld должен использовать buildArtifact300');
+  assert.ok(!fwSrc.includes('fisherman_chair') && !fwSrc.includes('beer_cooler') && !fwSrc.includes('fishing_rod'),
+    'Рыбацкие предметы не должны быть добавлены в v3.3.0 до отдельной команды');
+
+  const swSrc = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
+  assert.ok(swSrc.includes('golden-harvest-v3.4.1'), 'sw.js должен иметь CACHE_VERSION v3.4.1');
+  assert.ok(swSrc.includes('/assets/textures/'), 'sw.js должен кэшировать /assets/textures/');
+}
 
 
+// === v3.3.0: Тесты рыбалки Stardew Valley, 2 стульев, озера и «Рыбного пирога» ===
+{
+  const fishingMod = await import(
+    toDataUrl('js/systems/FishingSystem.js', (src) => src.replace('../config/balance.js', balanceDataUrl))
+  );
+  const { FishingSystem } = fishingMod;
+
+  const fishPie = balance.getRecipeById('fish_pie');
+  assert.equal(fishPie.name, 'Рыбный пирог');
+  assert.equal(fishPie.wheatCost, 18);
+  assert.equal(fishPie.fishCost, 1);
+  assert.ok(balance.FISH_SPECIES.length >= 6);
+
+  // Полный цикл мини-игры Stardew Valley (посадка -> заброс -> поклёвка -> подсечка -> вываживание -> улов)
+  const fsSys = new FishingSystem();
+  assert.equal(fsSys.getRodState(), null);
+  fsSys.sitDown(1);
+  assert.equal(fsSys.seatIndex, 1);
+  assert.equal(fsSys.getRodState(), 'held');
+
+  const act1 = fsSys.triggerAction(() => 0.1);
+  assert.equal(act1, 'cast');
+  assert.equal(fsSys.getRodState(), 'cast');
+
+  let biteEv = null;
+  for (let i = 0; i < 120 && !biteEv; i++) {
+    biteEv = fsSys.update(0.05, false, () => 0.2);
+  }
+  assert.equal(biteEv?.type, 'bite', 'Поклёвка должна срабатывать после ожидания');
+
+  const act2 = fsSys.triggerAction(() => 0.05);
+  assert.equal(act2, 'hooked');
+  assert.equal(fsSys.getRodState(), 'hooked');
+
+  // Игрок удерживает зелёную зону на рыбе до поимки
+  let catchEv = null;
+  for (let i = 0; i < 300 && !catchEv; i++) {
+    const wantUp = fsSys.fishPos > (fsSys.barPos + fsSys.barHeight * 0.45);
+    catchEv = fsSys.update(0.04, wantUp, () => 0.5);
+  }
+  assert.equal(catchEv?.type, 'caught', 'При удержании ползунка на рыбе должен быть улов');
+  assert.ok(catchEv.weightKg > 0 && catchEv.fishValue >= 1);
+
+  // Пекарня: «Рыбный пирог» требует и пшеницу (18), и рыбу (1)!
+  const pieStore = new gameStateMod.GameStateStore();
+  assert.equal(pieStore.buyOrSelectRecipe('fish_pie').ok, true);
+  pieStore.state.bakeryHopperWheat = 36;
+  pieStore.state.fishInventory = 0;
+  const noFishBake = pieStore.stepBakery(20);
+  assert.equal(noFishBake.loavesBaked, 0, 'Без рыбы Рыбный пирог не должен печься');
+
+  pieStore.addCaughtFish(catchEv.species.id, catchEv.weightKg, 2);
+  assert.equal(pieStore.state.fishInventory, 2);
+  const bakedRes = pieStore.stepBakery(20);
+  assert.ok(bakedRes.loavesBaked >= 1, 'С пшеницей и рыбой должен испечься Рыбный пирог');
+  assert.equal(pieStore.state.fishInventory, 2 - bakedRes.loavesBaked);
+
+  // Проверка наличия новых WebP-текстур v3.3.0 в manifest.json
+  const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'assets/textures/v300/manifest.json'), 'utf8'));
+  for (const key of ['chair', 'cooler', 'rod', 'fishpie']) {
+    assert.ok(manifest[key] && Object.keys(manifest[key]).length > 0, `Отсутствуют текстуры ${key}`);
+  }
+}
+
+// === v3.3.0: Категория Б — Удочка, Снасти, 15-мин заказы на рыбу, Бафф Рыбного пирога, Журнал улова и 15 достижений ===
+{
+  const fishingMod = await import(
+    toDataUrl('js/systems/FishingSystem.js', (src) => src.replace('../config/balance.js', balanceDataUrl))
+  );
+  const { FishingSystem } = fishingMod;
+
+  // 1. Бафф Рыбного пирога (priceMult 6.80 > honey_pie по выгоде за зерно и монет/сек)
+  const fishPie = balance.getRecipeById('fish_pie');
+  const honeyPie = balance.getRecipeById('honey_pie');
+  assert.equal(fishPie.priceMult, 6.80);
+  const fishPiePerWheat = fishPie.priceMult / fishPie.wheatCost;
+  const honeyPiePerWheat = honeyPie.priceMult / honeyPie.wheatCost;
+  assert.ok(fishPiePerWheat > honeyPiePerWheat * 1.4, 'Рыбный пирог должен заметно обгонять Медовый по выгоде за зерно');
+
+  // 2. Покупка удочки и гейтинг снастей/заказов
+  const st = new gameStateMod.GameStateStore();
+  assert.equal(st.state.fishing.rodOwned, false, 'На новом сохранении удочка не куплена');
+  assert.equal(st.buyFishingRod().reason, 'insufficient_coins');
+  assert.equal(st.buyFishingTackle('bobber').reason, 'requires_rod');
+  assert.equal(st.fulfillFishOrder().reason, 'requires_rod');
+
+  st.state.coins = 20000;
+  const rodRes = st.buyFishingRod();
+  assert.equal(rodRes.ok, true);
+  assert.equal(st.state.fishing.rodOwned, true);
+  assert.equal(st.state.coins, 20000 - balance.FISHING_ROD_PRICE);
+  assert.ok(st.state.fishing.fishOrder, 'Первый заказ на рыбу должен появиться сразу после покупки удочки');
+  assert.ok(st.state.fishing.fishOrder.fishRequired >= 3 && st.state.fishing.fishOrder.fishRequired <= 8);
+
+  // 3. Миграция старого сохранения: игроки с уловом автоматически получают удочку
+  const migratedAngler = gameStateMod.migrateSaveData({
+    version: balance.CURRENT_SCHEMA_VERSION,
+    fishing: { totalCaught: 4, bestWeightKg: 2.5, bestSpeciesId: 'pike', caughtBySpecies: { pike: 4 } }
+  });
+  assert.equal(migratedAngler.ok, true);
+  assert.equal(migratedAngler.state.fishing.rodOwned, true, 'Старый игрок с уловом должен получить удочку при миграции');
+  assert.equal(migratedAngler.state.fishing.bestWeightBySpecies.pike, 2.5);
+  assert.ok(migratedAngler.state.fishing.fishOrder, 'У мигрированного рыбака сразу появляется заказ на рыбу');
+
+  const migratedFresh = gameStateMod.migrateSaveData({ version: balance.CURRENT_SCHEMA_VERSION });
+  assert.equal(migratedFresh.state.fishing.rodOwned, false);
+
+  // 4. Покупка снастей (bobber, bait, reel до 3 ур.) и проверка эффекта в FishingSystem
+  for (const tid of ['bobber', 'bait', 'reel']) {
+    for (let lv = 1; lv <= 3; lv++) {
+      const r = st.buyFishingTackle(tid);
+      assert.equal(r.ok, true, `Покупка ${tid} ур.${lv} должна пройти`);
+      assert.equal(r.newLevel, lv);
+    }
+    assert.equal(st.buyFishingTackle(tid).reason, 'max_level');
+  }
+
+  const baseFs = new FishingSystem();
+  baseFs.sitDown(0, { bobber: 0, bait: 0, reel: 0 });
+  baseFs.triggerAction(() => 0.5);
+  const baseWait = baseFs.biteDelay;
+  baseFs.phase = 'bite';
+  baseFs.triggerAction(() => 0.1);
+  const baseBar = baseFs.barHeight;
+
+  const upgFs = new FishingSystem();
+  upgFs.sitDown(0, { bobber: 3, bait: 3, reel: 3 });
+  upgFs.triggerAction(() => 0.5);
+  const upgWait = upgFs.biteDelay;
+  upgFs.phase = 'bite';
+  upgFs.triggerAction(() => 0.1);
+  const upgBar = upgFs.barHeight;
+
+  assert.ok(upgWait < baseWait * 0.65, 'Прикормка ур.3 должна существенно ускорять ожидание поклёвки');
+  assert.ok(upgBar > baseBar + 0.10, 'Поплавок ур.3 должен существенно расширять зелёный ползунок');
+
+  // 5. Выполнение 15-минутного лимитированного заказа на рыбу + строгий кулдаун 900с
+  const reqFish = st.state.fishing.fishOrder.fishRequired;
+  assert.equal(st.fulfillFishOrder().reason, 'insufficient_fish');
+  st.addCaughtFish('crucian', 0.9, reqFish + 2);
+  const coinsBefore = st.state.coins;
+  const ordReward = st.state.fishing.fishOrder.reward;
+  const fulRes = st.fulfillFishOrder();
+  assert.equal(fulRes.ok, true);
+  assert.equal(st.state.coins, coinsBefore + ordReward);
+  assert.equal(st.state.fishInventory, 2);
+  assert.equal(st.state.fishing.fishOrder, null);
+  assert.equal(st.state.fishing.fishOrderCooldown, 900);
+  assert.equal(st.fulfillFishOrder().reason, 'no_order', 'Во время 15-мин кулдауна сдавать рыбу нельзя');
+
+  // Проматываем 899с — заказа ещё нет, на 901с — появляется новый
+  const midTick = st.stepFishOrder(899);
+  assert.equal(Boolean(midTick.spawned), false);
+  const spawnTick = st.stepFishOrder(2);
+  assert.equal(spawnTick.spawned, true);
+  assert.ok(st.state.fishing.fishOrder);
+
+  // 6. Все 15 достижений (включая 5 новых рыбацких) и Бестиарий
+  assert.equal(balance.ACHIEVEMENTS.length, 15, 'Должно быть ровно 15 достижений');
+  for (const sp of balance.FISH_SPECIES) {
+    st.addCaughtFish(sp.id, sp.weightRange[1], sp.fishValue);
+  }
+  for (let i = 0; i < 10; i++) st.addCaughtFish('perch', 1.2, 1);
+  st.state.stats.fishPiesBaked = 10;
+  const newly = st.checkAchievements(0, 0);
+  const ids = new Set(st.state.unlockedAchievements);
+  for (const achId of ['first_catch', 'angler_15', 'lake_expert', 'golden_carp_trophy', 'fish_pie_chef']) {
+    assert.ok(ids.has(achId), `Достижение ${achId} должно разблокироваться`);
+  }
+  assert.ok(newly.length >= 5);
+  assert.equal(st.state.fishing.bestWeightBySpecies.golden_carp, 6.8);
+}
+
+// === v3.3.0: Категория В — Увеличенный Рюкзак и +1 слот прицепа за каждые 3 уровня Рюкзака ===
+{
+  // Проверяем точную кривую вместимости рюкзака (25 + 38*L + 7.5*L^2)
+  const expectedCaps = [
+    [0, 25], [1, 70], [2, 131], [3, 206], [4, 297], [5, 402], [6, 523], [9, 974], [12, 1561]
+  ];
+  for (const [lvl, exp] of expectedCaps) {
+    assert.equal(balance.getBackpackCapacity({ backpack: lvl }, 'rusty_scythe'), exp, `Backpack lv${lvl} should be ${exp}`);
+  }
+
+  // Синергия с прицепом: +1 слот каждые 3 уровня рюкзака (макс +4 на lv12 -> до 16 тюков)
+  assert.equal(balance.getBackpackTrailerBonus({ backpack: 0 }), 0);
+  assert.equal(balance.getBackpackTrailerBonus({ backpack: 2 }), 0);
+  assert.equal(balance.getBackpackTrailerBonus({ backpack: 3 }), 1);
+  assert.equal(balance.getBackpackTrailerBonus({ backpack: 6 }), 2);
+  assert.equal(balance.getBackpackTrailerBonus({ backpack: 9 }), 3);
+  assert.equal(balance.getBackpackTrailerBonus({ backpack: 12 }), 4);
+
+  assert.equal(balance.getTrailerBaleCapacity({ baleTrailer: 0, backpack: 12 }), 0, 'Без прицепа бонус не даёт слоты');
+  assert.equal(balance.getTrailerBaleCapacity({ baleTrailer: 1, backpack: 3 }), 9);
+  assert.equal(balance.getTrailerBaleCapacity({ baleTrailer: 2, backpack: 12 }), 16);
+
+  // Миграция сохранения с 16 тюками в прицепе не должна обрезать их до 12
+  const mig16 = gameStateMod.migrateSaveData({
+    version: balance.CURRENT_SCHEMA_VERSION,
+    upgrades: { baleTrailer: 2, backpack: 12 },
+    trailerBales: { mini_tractor: Array(16).fill(45), combine_harvester: Array(16).fill(85) }
+  });
+  assert.equal(mig16.ok, true);
+  assert.equal(mig16.state.trailerBales.mini_tractor.length, 16);
+  assert.equal(mig16.state.trailerBales.combine_harvester.length, 16);
+}
+
+// === v3.3.0: Категория Г — Динамическая погода, настройки и бонус редкой рыбы в дождь ===
+{
+  assert.equal(balance.GAME_VERSION, '3.4.1', 'Версия должна быть 3.4.0');
+  const defCfg = graphics.createDefaultSettings();
+  assert.equal(defCfg.weatherMode, 'auto', 'По умолчанию погода в режиме auto');
+
+  // Проверяем бонус дождя (+20% к редкой/эпической/легендарной рыбе)
+  const rngSamples = 2000;
+  let rareClear = 0;
+  let rareRain = 0;
+  for (let i = 0; i < rngSamples; i++) {
+    const r = (i + 0.5) / rngSamples;
+    const spClear = balance.rollFishSpecies(() => r, 0, 0);
+    const spRain = balance.rollFishSpecies(() => r, 0, 0.20);
+    if (spClear.rarity !== 'common') rareClear++;
+    if (spRain.rarity !== 'common') rareRain++;
+  }
+  assert.ok(rareRain > rareClear, `В дождь редкая рыба должна выпадать чаще (${rareRain} > ${rareClear})`);
+
+  const { FishingSystem: RainFS } = await import(toDataUrl('js/systems/FishingSystem.js', (src) => src.replace('../config/balance.js', balanceDataUrl)));
+  const fsRain = new RainFS();
+  fsRain.setWeatherRain(true);
+  assert.equal(fsRain.isRaining, true);
+  fsRain.setWeatherRain(false);
+  assert.equal(fsRain.isRaining, false);
+}
+
+// === v3.4.0: Категория А — Финал «Золотой триумф», Кубок, гирлянды, флюгер и 3D-фейерверки ===
+{
+  const stFinale = new gameStateMod.GameStateStore();
+  assert.equal(stFinale.isFinaleReady(), false, 'В начале игры финал не готов');
+
+  stFinale.state.barn.stage = 4;
+  stFinale.state.barn.modules = balance.BARN_MODULES.map((m) => m.id);
+  stFinale.state.ownedTools.push('combine_harvester');
+  assert.equal(stFinale.isFinaleReady(), true, 'С амбаром 4, всеми модулями и комбайном финал готов');
+
+  stFinale.markFinaleCelebrated();
+  assert.equal(stFinale.isFinaleReady(), false, 'Повторно в том же сезоне финал не запускается');
+
+  const prevCoins = stFinale.state.coins;
+  const resFin = stFinale.enterNextSeasonFromFinale();
+  assert.equal(resFin.ok, true);
+  assert.equal(resFin.newSeason, 2, 'Переход из финала открывает Сезон 2');
+  assert.ok(stFinale.state.coins > prevCoins, 'За финал выдаётся сезонная награда');
+  assert.equal(stFinale.isFinaleReady(), false, 'После празднования финала в новом сезоне не должно быть бесконечного повторного запуска');
+  // Изоляция соло-сохранения при выходе из коопа: finaleCelebratedSeason не должен протекать от хоста
+  const soloGuest = new gameStateMod.GameStateStore();
+  soloGuest.state.finaleCelebratedSeason = 0;
+  const soloBackupFin = soloGuest.captureSoloFarmBackup();
+  soloGuest.state.finaleCelebratedSeason = 3;
+  soloGuest.restoreSoloFarmBackup(soloBackupFin);
+  assert.equal(soloGuest.state.finaleCelebratedSeason, 0, 'restoreSoloFarmBackup должен восстанавливать finaleCelebratedSeason соло-фермы');
+
+
+}
+
+console.log('✅ All v3.4.1 unit + 3D smoke + static audit tests passed!');

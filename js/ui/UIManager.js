@@ -20,6 +20,7 @@ import {
   SEASON_CLEAR_THRESHOLD,
   getUpgradeCost,
   getBackpackCapacity,
+  getBackpackTrailerBonus,
   getMaxCarriedBales,
   getTrailerBaleCapacity,
   getSeasonRewardCoins,
@@ -36,7 +37,12 @@ import {
   TRACTOR_ATTACHMENTS,
   BARN_STAGES,
   BARN_MODULES,
-  getSeasonUnlockSummary
+  getSeasonUnlockSummary,
+  FISH_SPECIES,
+  FISHING_ROD_PRICE,
+  FISHING_TACKLE_UPGRADES,
+  getFishingTackleCost,
+  getFishSpeciesById
 } from '../config/balance.js';
 import { applyPresetToSettings } from '../config/graphics.js';
 import { iconHtml } from './CartoonIcons.js';
@@ -99,6 +105,10 @@ export class UIManager {
       shopCoins: document.getElementById('shop-coins'),
       shopContent: document.getElementById('shop-content'),
       barnModal: document.getElementById('barn-modal'),
+      finaleModal: document.getElementById('finale-modal'),
+      finaleTitle: document.getElementById('finale-title'),
+      finaleStatsGrid: document.getElementById('finale-stats-grid'),
+      finaleNextBtn: document.getElementById('btn-finale-next-season'),
       barnStageBadge: document.getElementById('barn-stage-badge'),
       barnMaterialsBar: document.getElementById('barn-materials-bar'),
       barnContent: document.getElementById('barn-content'),
@@ -241,6 +251,7 @@ export class UIManager {
     };
 
     bindSetting('set-timeOfDay', 'timeOfDay', (e) => e.value);
+    bindSetting('set-weatherMode', 'weatherMode', (e) => e.value);
     bindSetting('set-renderer', 'rendererMode', (e) => e.value, true);
     bindSetting('set-renderScale', 'renderScale', (e) => parseFloat(e.value));
     bindSetting('set-wheatDensity', 'wheatDensity', (e) => e.value);
@@ -271,7 +282,12 @@ export class UIManager {
 
     document.getElementById('btn-export-save')?.addEventListener('click', () => this.cb.onExportSave?.());
     const fileInput = document.getElementById('import-save-file');
-    document.getElementById('btn-import-save')?.addEventListener('click', () => fileInput?.click());
+    document.getElementById('btn-import-save')?.addEventListener('click', () => {
+      if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        if (!window.confirm('Загрузить сохранение из файла? Текущий прогресс будет заменён.')) return;
+      }
+      fileInput?.click();
+    });
     fileInput?.addEventListener('change', (e) => {
       const f = e.target.files?.[0];
       if (!f) return;
@@ -322,6 +338,7 @@ export class UIManager {
     this.el.pauseMenu?.classList.toggle('hidden', screen !== 'pause');
     this.el.shopModal?.classList.toggle('hidden', screen !== 'shop');
     this.el.barnModal?.classList.toggle('hidden', screen !== 'barn');
+    this.el.finaleModal?.classList.toggle('hidden', screen !== 'finale');
     this.el.achievementsModal?.classList.toggle('hidden', screen !== 'achievements');
     this.el.settingsModal?.classList.toggle('hidden', screen !== 'settings');
     this.el.coopModal?.classList.toggle('hidden', screen !== 'coop');
@@ -400,6 +417,15 @@ export class UIManager {
     this.el.mobileControls.style.setProperty('--joy-scale', String(settings.joystickSize || 1.0));
     this.el.mobileControls.style.setProperty('--joy-opacity', String(settings.joystickOpacity ?? 0.85));
     this.el.mobileControls.classList.toggle('swap-hands', Boolean(settings.swapMobileHands));
+    if (this.el.mobileThrowBtn) {
+      if (settings.swapMobileHands) {
+        this.el.mobileThrowBtn.style.right = 'auto';
+        this.el.mobileThrowBtn.style.left = '18px';
+      } else {
+        this.el.mobileThrowBtn.style.left = 'auto';
+        this.el.mobileThrowBtn.style.right = '18px';
+      }
+    }
   }
 
   updateMobileVisibility(isPlaying) {
@@ -422,6 +448,7 @@ export class UIManager {
       else el.value = String(v);
     };
     setVal('set-timeOfDay', settings.timeOfDay);
+    setVal('set-weatherMode', settings.weatherMode || 'auto');
     setVal('set-renderer', settings.rendererMode);
     setVal('set-renderScale', settings.renderScale);
     setVal('set-wheatDensity', settings.wheatDensity);
@@ -681,6 +708,8 @@ export class UIManager {
       } else if (state.bakeryReadyLoaves > 0) {
         desktopPrompt = `[E] Продать ${state.bakeryReadyLoaves} (${activeRecipe.shortName}, +${payout} по ${curPrice}/шт)`;
         mobileBtnHtml = `${iconSlot('coin')}<span>Продать +${payout}</span>`;
+      } else if (activeRecipe.fishCost && (state.fishInventory || 0) < activeRecipe.fishCost) {
+        desktopPrompt = `Печь ждёт рыбу для «${activeRecipe.shortName}» (поймай на озере или смени рецепт в Магазине)`;
       } else if (state.bakeryHopperWheat >= recipeWheatCost) {
         desktopPrompt = `${activeRecipe.name} печётся в печи...`;
       } else {
@@ -705,6 +734,14 @@ export class UIManager {
     } else if (nearStation === 'barn_workbench') {
       desktopPrompt = '[E] Верстак механика — сменить навесное трактора';
       mobileBtnHtml = `${iconSlot('mini_tractor')}<span>Верстак</span>`;
+    } else if (nearStation === 'fishing_chair_1' || nearStation === 'fishing_chair_2') {
+      if (state.fishing?.rodOwned) {
+        desktopPrompt = '[E] Сесть на стул рыбака и закинуть удочку';
+        mobileBtnHtml = `${iconSlot('rod')}<span>Рыбачить</span>`;
+      } else {
+        desktopPrompt = `Нужна «Удочка рыбака» (купи в Магазине → Рыбалка за ${FISHING_ROD_PRICE.toLocaleString('ru-RU')} монет)`;
+        mobileBtnHtml = `${iconSlot('shop')}<span>Купить удочку</span>`;
+      }
     } else if (nearStation === 'radio') {
       desktopPrompt = '[E] Радио «Колос-FM» — волны, громкость, вкл/выкл';
       mobileBtnHtml = `<span>Радио FM</span>`;
@@ -795,14 +832,25 @@ export class UIManager {
   _getAchievementProgress(achId, state, clearedPercent = 0) {
     const s = state.stats || {};
     switch (achId) {
-      case 'first_harvest': return { cur: Math.floor(s.totalWheatHarvested || 0), max: 50 };
-      case 'golden_eye': return { cur: Math.floor(s.goldenHarvested || 0), max: 15 };
+      case 'first_harvest': return { cur: Math.floor(s.totalWheatHarvested || 0), max: 40 };
+      case 'golden_eye': return { cur: Math.floor(s.totalGoldenHarvested || 0), max: 20 };
       case 'master_baker': return { cur: Math.floor(s.totalLoavesBaked || 0), max: 60 };
+      case 'bale_hauler': return { cur: Math.floor(s.balesDelivered || 0), max: 15 };
+      case 'combo_master': return { cur: Math.floor(s.maxCombo || 0), max: 20 };
       case 'treasure_hunter': return { cur: Math.floor(s.treasuresFound || 0), max: 3 };
-      case 'combo_master': return { cur: Math.floor(s.bestCombo || 0), max: 18 };
       case 'field_ten': return { cur: Number(clearedPercent.toFixed(1)), max: 10 };
-      case 'tractor_driver': return { cur: state.ownedTools.includes('mini_tractor') ? 1 : 0, max: 1 };
-      case 'combine_tycoon': return { cur: state.ownedTools.includes('combine_harvester') ? 1 : 0, max: 1 };
+      case 'combine_king': return { cur: state.ownedTools.includes('combine_harvester') ? 1 : 0, max: 1 };
+      case 'barn_builder': return { cur: Math.min(2, state.barn?.stage || 0), max: 2 };
+      case 'barn_master': return { cur: Array.isArray(state.barn?.modules) ? state.barn.modules.length : 0, max: 3 };
+      case 'first_catch': return { cur: Math.min(1, state.fishing?.totalCaught || 0), max: 1 };
+      case 'angler_15': return { cur: Math.floor(state.fishing?.totalCaught || 0), max: 15 };
+      case 'lake_expert': {
+        const caughtMap = state.fishing?.caughtBySpecies || {};
+        const count = FISH_SPECIES.filter((sp) => (caughtMap[sp.id] || 0) > 0).length;
+        return { cur: count, max: FISH_SPECIES.length };
+      }
+      case 'golden_carp_trophy': return { cur: Math.min(1, state.fishing?.caughtBySpecies?.golden_carp || 0), max: 1 };
+      case 'fish_pie_chef': return { cur: Math.floor(s.fishPiesBaked || 0), max: 10 };
       default: return { cur: 0, max: 1 };
     }
   }
@@ -813,7 +861,9 @@ export class UIManager {
     const unlockedSet = new Set(state.unlockedAchievements || []);
     const foundSet = new Set(state.foundArtifacts || []);
     if (this.el.achCounter) {
-      this.el.achCounter.textContent = `Достиж. ${unlockedSet.size}/${ACHIEVEMENTS.length} · Артеф. ${foundSet.size}/${ARTIFACTS.length}`;
+      const fishCaughtMap = state.fishing?.caughtBySpecies || {};
+      const fishDiscovered = FISH_SPECIES.filter((sp) => (fishCaughtMap[sp.id] || 0) > 0).length;
+      this.el.achCounter.textContent = `Достиж. ${unlockedSet.size}/${ACHIEVEMENTS.length} · Улов ${fishDiscovered}/${FISH_SPECIES.length} · Артеф. ${foundSet.size}/${ARTIFACTS.length}`;
     }
     this.el.achContent.innerHTML = '';
 
@@ -885,6 +935,54 @@ export class UIManager {
       return;
     }
 
+    if (this.journalTab === 'fishing') {
+      const f = state.fishing || {};
+      const caughtMap = f.caughtBySpecies || {};
+      const bestMap = f.bestWeightBySpecies || {};
+      const discovered = FISH_SPECIES.filter((sp) => (caughtMap[sp.id] || 0) > 0).length;
+      const bestSp = f.bestSpeciesId ? getFishSpeciesById(f.bestSpeciesId) : null;
+
+      const fHead = document.createElement('div');
+      fHead.className = 'artifact-section-head';
+      fHead.innerHTML = `
+        <span>Журнал рыбака: открыто ${discovered} / ${FISH_SPECIES.length} видов · Всего поймано: ${f.totalCaught || 0}</span>
+        <span>${bestSp && f.bestWeightKg > 0 ? `Рекорд: ${bestSp.name} (${Number(f.bestWeightKg).toFixed(2)} кг)` : 'Удочка и снасти продаются в Магазине → Рыбалка'}</span>
+      `;
+      this.el.achContent.appendChild(fHead);
+
+      FISH_SPECIES.forEach((sp, idx) => {
+        const cnt = caughtMap[sp.id] || 0;
+        const known = cnt > 0;
+        const bestW = bestMap[sp.id] || 0;
+        const card = document.createElement('div');
+        card.className = `artifact-card fish-bestiary-card${known ? ' found' : ''}`;
+        card.style.animationDelay = `${idx * 30}ms`;
+        card.innerHTML = `
+          <div>
+            <div class="fish-bestiary-head">
+              <div class="fish-icon-badge${known ? '' : ' silhouette'}" style="background:${sp.color}">
+                ${iconSlot('fish', 'md')}
+              </div>
+              <div style="flex:1;min-width:0;">
+                <div class="ach-head">
+                  <span class="ach-title">${known ? sp.name : '???'}</span>
+                  <span class="fish-rarity-pill ${sp.rarity}">${sp.rarityLabel}</span>
+                </div>
+                <div class="ach-desc">${known
+                  ? `Поймано: ${cnt} шт.${bestW > 0 ? ` · Рекорд: ${Number(bestW).toFixed(2)} кг` : ''}`
+                  : 'Неизвестная рыба. Обитает в озере у причала.'}</div>
+              </div>
+            </div>
+          </div>
+          <div class="artifact-bonus">${known
+            ? `Даёт +${sp.fishValue} порц. свежей рыбы (для Рыбного пирога и заказов)`
+            : `Диапазон веса: ${sp.weightRange[0]}–${sp.weightRange[1]} кг`}</div>
+        `;
+        this.el.achContent.appendChild(card);
+      });
+      return;
+    }
+
     const clearedPct = Number(meta.clearedPercent || 0);
     ACHIEVEMENTS.forEach((ach, idx) => {
       const done = unlockedSet.has(ach.id);
@@ -919,6 +1017,51 @@ export class UIManager {
     document.querySelectorAll('#shop-modal .tab-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === this.shopTab);
     });
+  }
+
+  updateFishOrderTimerText(cooldownSec) {
+    if (!this.el.shopContent) return;
+    const el = this.el.shopContent.querySelector('[data-fish-order-timer]');
+    if (!el) return;
+    const cd = Math.max(0, Math.ceil(cooldownSec || 0));
+    const mm = String(Math.floor(cd / 60)).padStart(2, '0');
+    const ss = String(cd % 60).padStart(2, '0');
+    const txt = `${mm}:${ss}`;
+    if (el.textContent !== txt) el.textContent = txt;
+  }
+
+  renderFinale(state) {
+    const season = Math.max(1, state?.season || 1);
+    const nextSeason = season + 1;
+    const reward = getSeasonRewardCoins(season);
+    const stats = state?.stats || {};
+    const achCount = Array.isArray(state?.unlockedAchievements) ? state.unlockedAchievements.length : 0;
+    const fishCaught = Math.floor(state?.fishing?.totalCaught || 0);
+    const fishSpeciesCount = Object.keys(state?.fishing?.caughtBySpecies || {}).length;
+    const loavesBaked = Math.floor(stats.totalLoavesBaked || 0);
+
+    if (this.el.finaleTitle) {
+      this.el.finaleTitle.textContent = `Золотой триумф — Сезон ${season}!`;
+    }
+    if (this.el.finaleNextBtn) {
+      this.el.finaleNextBtn.textContent = `Перейти в Сезон ${nextSeason} (+${reward.toLocaleString('ru-RU')} монет)`;
+    }
+    if (this.el.finaleStatsGrid) {
+      const items = [
+        ['Собрано пшеницы', `${Math.floor(stats.totalWheatHarvested || 0).toLocaleString('ru-RU')}`],
+        ['Заработано монет', `${Math.floor(stats.totalCoinsEarned || 0).toLocaleString('ru-RU')}`],
+        ['Выпечено хлеба', `${loavesBaked.toLocaleString('ru-RU')}`],
+        ['Поймано рыбы', `${fishCaught.toLocaleString('ru-RU')} (${fishSpeciesCount} вид.)`],
+        ['Открыто достижений', `${achCount}`],
+        ['Награда за финал', `+${reward.toLocaleString('ru-RU')} монет`]
+      ];
+      this.el.finaleStatsGrid.innerHTML = items.map(([label, val]) =>
+        `<div style="background:rgba(255,248,225,0.09); border:1px solid rgba(240,184,40,0.35); border-radius:10px; padding:8px 10px;">` +
+        `<div style="font-size:11.5px; opacity:0.78;">${label}</div>` +
+        `<div style="font-size:15.5px; font-weight:700; color:#ffd858; margin-top:2px;">${val}</div>` +
+        `</div>`
+      ).join('');
+    }
   }
 
   renderBarn(state) {
@@ -1109,10 +1252,10 @@ export class UIManager {
           <div>
             <div class="shop-item-head">
               <div class="shop-item-title">${iconSlot('bread', '')}<span>${rec.name}</span></div>
-              <span class="shop-item-lvl">${rec.wheatCost} пшен.</span>
+              <span class="shop-item-lvl">${rec.wheatCost} пшен.${rec.fishCost ? ` + ${rec.fishCost} рыб.` : ''}</span>
             </div>
             <div class="shop-item-desc">${rec.description}</div>
-            <div class="shop-item-meta">Цена: ~${priceNow} мон./шт · Выпечка: ${bakeSec.toFixed(1)}с</div>
+            <div class="shop-item-meta">Цена: ~${priceNow} мон./шт · Выпечка: ${bakeSec.toFixed(1)}с${rec.fishCost ? ` · Улов в запасе: ${state.fishInventory || 0} шт.` : ''}</div>
           </div>
         `;
         const btn = document.createElement('button');
@@ -1129,6 +1272,144 @@ export class UIManager {
           btn.innerHTML = `<span>Открыть ·</span>${iconSlot('coin')}<span>${rec.unlockCost.toLocaleString('ru-RU')}</span>`;
         }
         btn.addEventListener('click', () => this.cb.onBuyOrSelectRecipe?.(rec.id));
+        card.appendChild(btn);
+        this.el.shopContent.appendChild(card);
+      }
+      return;
+    }
+
+    if (this.shopTab === 'fishing') {
+      const f = state.fishing || {};
+      const rodOwned = Boolean(f.rodOwned);
+      const tackle = f.tackle || { bobber: 0, bait: 0, reel: 0 };
+      const fishInv = state.fishInventory || 0;
+
+      const addSection = (title) => {
+        const h = document.createElement('div');
+        h.className = 'shop-section-title';
+        h.textContent = title;
+        this.el.shopContent.appendChild(h);
+      };
+
+      // 1. Удочка рыбака
+      addSection('Снаряжение для рыбалки на озере');
+      const rodCard = document.createElement('div');
+      rodCard.className = `shop-item${rodOwned ? ' equipped' : ''}`;
+      rodCard.innerHTML = `
+        <div>
+          <div class="shop-item-head">
+            <div class="shop-item-title">${iconSlot('rod', '')}<span>Удочка рыбака</span></div>
+            <span class="shop-item-lvl">${rodOwned ? 'Куплена' : 'Допуск к озеру'}</span>
+          </div>
+          <div class="shop-item-desc">Открывает рыбалку на стульчиках у озера, снасти и заказы на свежую рыбу (раз в 15 минут).</div>
+          <div class="shop-item-meta">Свежей рыбы в запасе: ${fishInv} шт. · Поймано всего: ${f.totalCaught || 0}</div>
+        </div>
+      `;
+      const rodBtn = document.createElement('button');
+      if (rodOwned) {
+        rodBtn.className = 'cartoon-btn small-btn';
+        rodBtn.disabled = true;
+        rodBtn.innerHTML = `${iconSlot('check')}<span>Удочка готова</span>`;
+      } else {
+        rodBtn.className = 'cartoon-btn small-btn primary-btn';
+        rodBtn.disabled = state.coins < FISHING_ROD_PRICE;
+        rodBtn.innerHTML = `<span>Купить ·</span>${iconSlot('coin')}<span>${FISHING_ROD_PRICE.toLocaleString('ru-RU')}</span>`;
+        rodBtn.addEventListener('click', () => this.cb.onBuyFishingRod?.());
+      }
+      rodCard.appendChild(rodBtn);
+      this.el.shopContent.appendChild(rodCard);
+
+      // 2. Лимитированный заказ на свежую рыбу (раз в 15 минут)
+      addSection('Заказ на свежую рыбу (раз в 15 минут)');
+      const ordCard = document.createElement('div');
+      ordCard.className = 'shop-item fish-order-card';
+      if (!rodOwned) {
+        ordCard.innerHTML = `
+          <div>
+            <div class="shop-item-head">
+              <div class="shop-item-title">${iconSlot('fish', '')}<span>Ограниченные заказы на улов</span></div>
+              <span class="shop-item-lvl">Закрыто</span>
+            </div>
+            <div class="shop-item-desc">Купи «Удочку рыбака», чтобы принимать выгодные заказы на 3–8 свежей рыбы раз в 15 минут.</div>
+          </div>
+        `;
+      } else if (f.fishOrder) {
+        const ord = f.fishOrder;
+        const canTurnIn = fishInv >= ord.fishRequired;
+        ordCard.innerHTML = `
+          <div>
+            <div class="shop-item-head">
+              <div class="shop-item-title">${iconSlot('fish', '')}<span>${ord.title}</span></div>
+              <span class="shop-item-lvl">${Math.min(fishInv, ord.fishRequired)} / ${ord.fishRequired} рыб.</span>
+            </div>
+            <div class="shop-item-desc">Сдай свежий улов по заказу и получи щедрую оплату. После сдачи следующий заказ придёт через 15 минут.</div>
+            <div class="shop-item-meta">Награда: +${ord.reward.toLocaleString('ru-RU')} монет · В запасе: ${fishInv} рыб.</div>
+          </div>
+        `;
+        const ordBtn = document.createElement('button');
+        ordBtn.className = 'cartoon-btn small-btn primary-btn';
+        ordBtn.disabled = !canTurnIn;
+        ordBtn.innerHTML = canTurnIn
+          ? `<span>Сдать улов · +</span>${iconSlot('coin')}<span>${ord.reward.toLocaleString('ru-RU')}</span>`
+          : `<span>Нужно ${ord.fishRequired} свежей рыбы</span>`;
+        ordBtn.addEventListener('click', () => this.cb.onFulfillFishOrder?.());
+        ordCard.appendChild(ordBtn);
+      } else {
+        const cd = Math.max(0, Math.ceil(f.fishOrderCooldown || 0));
+        const mm = String(Math.floor(cd / 60)).padStart(2, '0');
+        const ss = String(cd % 60).padStart(2, '0');
+        ordCard.innerHTML = `
+          <div>
+            <div class="shop-item-head">
+              <div class="shop-item-title">${iconSlot('fish', '')}<span>Рынок ждёт свежую партию</span></div>
+              <span class="shop-item-lvl fish-order-timer" data-fish-order-timer>${mm}:${ss}</span>
+            </div>
+            <div class="shop-item-desc">Лимит продажи свежей рыбы исчерпан. Новый заказ на 3–8 рыб появится по таймеру — пока можно печь «Рыбный пирог»!</div>
+            <div class="shop-item-meta">Свежей рыбы в запасе: ${fishInv} шт.</div>
+          </div>
+        `;
+      }
+      this.el.shopContent.appendChild(ordCard);
+
+      // 3. Снасти и апгрейды рыбалки
+      addSection('Снасти и апгрейды удочки');
+      for (const def of Object.values(FISHING_TACKLE_UPGRADES)) {
+        const lvl = tackle[def.id] || 0;
+        const isMax = lvl >= def.maxLevel;
+        const cost = getFishingTackleCost(def.id, lvl);
+        const canAfford = rodOwned && !isMax && cost !== null && state.coins >= cost;
+        let meta = '';
+        if (def.id === 'bobber') meta = `Бонус ширины шкалы: +${(lvl * 4.5).toFixed(1)}%`;
+        else if (def.id === 'bait') meta = `Ожидание −${lvl * 16}% · Шанс редких +${lvl * 25}%`;
+        else if (def.id === 'reel') meta = `Срыв −${lvl * 18}% · Скорость поимки +${lvl * 10}%`;
+
+        const card = document.createElement('div');
+        card.className = `shop-item${isMax ? ' equipped' : ''}`;
+        card.innerHTML = `
+          <div>
+            <div class="shop-item-head">
+              <div class="shop-item-title">${iconSlot('rod', '')}<span>${def.name}</span></div>
+              <span class="shop-item-lvl">Ур. ${lvl}/${def.maxLevel}</span>
+            </div>
+            <div class="shop-item-desc">${def.description}</div>
+            <div class="shop-item-meta">${meta}</div>
+          </div>
+        `;
+        const btn = document.createElement('button');
+        if (!rodOwned) {
+          btn.className = 'cartoon-btn small-btn';
+          btn.disabled = true;
+          btn.innerHTML = `${iconSlot('lock')}<span>Нужна удочка</span>`;
+        } else if (isMax) {
+          btn.className = 'cartoon-btn small-btn';
+          btn.disabled = true;
+          btn.innerHTML = `${iconSlot('check')}<span>МАКС</span>`;
+        } else {
+          btn.className = 'cartoon-btn small-btn primary-btn';
+          btn.disabled = !canAfford;
+          btn.innerHTML = `<span>Улучшить ·</span>${iconSlot('coin')}<span>${cost.toLocaleString('ru-RU')}</span>`;
+          btn.addEventListener('click', () => this.cb.onBuyFishingTackle?.(def.id));
+        }
         card.appendChild(btn);
         this.el.shopContent.appendChild(card);
       }
@@ -1348,9 +1629,16 @@ export class UIManager {
       const canAfford = !isMax && state.coins >= cost;
 
       let meta = '';
-      if (def.id === 'backpack') meta = `Вместимость: ${getBackpackCapacity(state.upgrades, state.equippedToolId)} ед.`;
-      else if (def.id === 'baleCarry') meta = `Макс. тюков в руках: ${getMaxCarriedBales(state.upgrades, state.barn)} шт.`;
-      else if (def.id === 'baleTrailer') meta = lvl > 0 ? `Вместимость прицепа: ${getTrailerBaleCapacity(state.upgrades)} тюк.` : 'Не куплен (вмещает до 8 / 12 тюков)';
+      if (def.id === 'backpack') {
+        const trBonus = getBackpackTrailerBonus(state.upgrades);
+        meta = `Вместимость: ${getBackpackCapacity(state.upgrades, state.equippedToolId)} ед. · Прицеп: +${trBonus} слот.`;
+      } else if (def.id === 'baleCarry') meta = `Макс. тюков в руках: ${getMaxCarriedBales(state.upgrades, state.barn)} шт.`;
+      else if (def.id === 'baleTrailer') {
+        const trBonus = getBackpackTrailerBonus(state.upgrades);
+        meta = lvl > 0
+          ? `Вместимость прицепа: ${getTrailerBaleCapacity(state.upgrades)} тюк.${trBonus > 0 ? ` (вкл. +${trBonus} от Рюкзака)` : ''}`
+          : 'Не куплен (база 8 / 12 тюков + бонус Рюкзака)';
+      }
       else if (def.id === 'speed') meta = `Бонус скорости: +${(lvl * 7.5).toFixed(1)}%`;
       else if (def.id === 'yield') meta = `Бонус урожая: +${lvl * 20}%`;
       else if (def.id === 'magnet') meta = `Доп. радиус: +${(lvl * 0.32).toFixed(2)}м`;
@@ -1638,13 +1926,13 @@ export class UIManager {
       modal.id = 'radio-modal';
       modal.className = 'modal-backdrop hidden';
       modal.innerHTML = `
-        <div class="modal-card radio-panel-card">
+        <div class="cartoon-card radio-panel-card">
           <div class="modal-header">
             <h2 style="display:flex;align-items:center;gap:8px;">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="12" rx="3"/><path d="M7 8l9-5"/><circle cx="8.5" cy="14" r="2.5"/><path d="M14 12h4M14 16h4"/></svg>
               <span>Радио «Колос-FM»</span>
             </h2>
-            <button id="btn-close-radio" class="icon-close-btn" type="button" aria-label="Закрыть">✕</button>
+            <button id="btn-close-radio" class="icon-btn close-btn" type="button" aria-label="Закрыть">✕</button>
           </div>
           <div class="modal-body">
             <div id="radio-dial-box" class="radio-dial-box">
@@ -1735,6 +2023,182 @@ export class UIManager {
       if (targetHint === 'peer') this.el.baleThrowLabel.textContent = `ПАС НАПАРНИКУ · ${pct}%`;
       else if (targetHint === 'bakery') this.el.baleThrowLabel.textContent = `В ПЕКАРНЮ · ${pct}%`;
       else this.el.baleThrowLabel.textContent = `СИЛА БРОСКА · ${pct}%`;
+    }
+  }
+
+
+  ensureFishingHud() {
+    if (typeof document === 'undefined' || this._fishingEl) return this._fishingEl;
+    if (!document.getElementById('v310-fishing-style')) {
+      const st = document.createElement('style');
+      st.id = 'v310-fishing-style';
+      st.textContent = `
+        .fishing-hud { position: fixed; inset: 0; pointer-events: none; z-index: 42; display: none; font-family: var(--font-ui, sans-serif); }
+        .fishing-hud.open { display: block; }
+        .fishing-banner {
+          position: absolute; top: 82px; left: 50%; transform: translateX(-50%);
+          background: rgba(252, 246, 228, 0.96); color: #2b1d12;
+          border: 3px solid #1b120b; border-radius: 16px; padding: 10px 20px;
+          box-shadow: 0 5px 0 #1b120b; text-align: center; min-width: 240px;
+        }
+        .fishing-banner-title { font-weight: 800; font-size: 18px; letter-spacing: 0.2px; }
+        .fishing-banner-sub { font-size: 13px; color: #5c422c; margin-top: 2px; font-weight: 600; }
+        .fishing-stardew-wrap {
+          position: absolute; right: max(22px, 5vw); top: 50%; transform: translateY(-50%);
+          display: none; align-items: stretch; gap: 10px;
+          background: #7c4a24; border: 3px solid #1b120b; border-radius: 16px;
+          padding: 12px 12px; box-shadow: 0 6px 0 #1b120b;
+        }
+        .fishing-stardew-wrap.active { display: flex; }
+        .fishing-track {
+          position: relative; width: 46px; height: 270px;
+          background: linear-gradient(180deg, #56ccf2 0%, #2d9cdb 55%, #165e8a 100%);
+          border: 3px solid #1b120b; border-radius: 10px; overflow: hidden;
+        }
+        .fishing-green-bar {
+          position: absolute; left: 3px; right: 3px; border-radius: 7px;
+          background: linear-gradient(180deg, #86efac 0%, #22c55e 100%);
+          border: 2px solid #14532d; box-shadow: inset 0 2px 0 rgba(255,255,255,0.45);
+          transition: background 0.08s;
+        }
+        .fishing-green-bar.dim { opacity: 0.72; background: linear-gradient(180deg, #fde047 0%, #eab308 100%); border-color: #713f12; }
+        .fishing-fish-icon {
+          position: absolute; left: 50%; width: 34px; height: 24px;
+          transform: translate(-50%, 50%); pointer-events: none; filter: drop-shadow(0 2px 0 #1b120b);
+        }
+        .fishing-prog-track {
+          position: relative; width: 16px; height: 270px;
+          background: #2b1d12; border: 3px solid #1b120b; border-radius: 8px; overflow: hidden;
+        }
+        .fishing-prog-fill {
+          position: absolute; left: 0; right: 0; bottom: 0; height: 28%;
+          background: linear-gradient(180deg, #fde047 0%, #f59e0b 55%, #22c55e 100%);
+          border-radius: 4px;
+        }
+        .fishing-controls {
+          position: absolute; bottom: max(22px, 4vh); left: 50%; transform: translateX(-50%);
+          display: flex; gap: 12px; align-items: center; pointer-events: auto;
+        }
+        .fishing-action-btn {
+          min-width: 196px; padding: 14px 26px; font-size: 17px; font-weight: 800;
+          border: 3px solid #1b120b; border-radius: 16px; box-shadow: 0 5px 0 #1b120b;
+          background: linear-gradient(180deg, #4ade80 0%, #16a34a 100%); color: #fff;
+          cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: none;
+        }
+        .fishing-action-btn.bite { background: linear-gradient(180deg, #fb923c 0%, #dc2626 100%); animation: fPulse 0.45s infinite alternate; }
+        .fishing-action-btn:active { transform: translateY(3px); box-shadow: 0 2px 0 #1b120b; }
+        .fishing-exit-btn {
+          padding: 14px 18px; font-size: 15px; font-weight: 800;
+          border: 3px solid #1b120b; border-radius: 16px; box-shadow: 0 5px 0 #1b120b;
+          background: #f5ebd4; color: #2b1d12; cursor: pointer;
+        }
+        @keyframes fPulse { from { transform: scale(1); } to { transform: scale(1.06); } }
+      `;
+      document.head.appendChild(st);
+    }
+
+    const wrap = document.createElement('div');
+    wrap.className = 'fishing-hud';
+    wrap.innerHTML = `
+      <div class="fishing-banner">
+        <div class="fishing-banner-title" data-f-title>Рыбалка на озере</div>
+        <div class="fishing-banner-sub" data-f-sub>Свежей рыбы в запасе: 0</div>
+      </div>
+      <div class="fishing-stardew-wrap" data-f-meter>
+        <div class="fishing-track">
+          <div class="fishing-green-bar" data-f-bar></div>
+          <div class="fishing-fish-icon" data-f-fish>
+            <svg viewBox="0 0 40 26" width="34" height="24" fill="none">
+              <path d="M37 13L29 6V10C23 4 12 4 4 13C12 22 23 22 29 16V20L37 13Z" fill="#f59e0b" stroke="#1b120b" stroke-width="2.5" stroke-linejoin="round"/>
+              <circle cx="11" cy="11.5" r="2.2" fill="#1b120b"/>
+              <path d="M18 7.5C16.5 11 16.5 15 18 18.5" stroke="#b45309" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </div>
+        </div>
+        <div class="fishing-prog-track"><div class="fishing-prog-fill" data-f-prog></div></div>
+      </div>
+      <div class="fishing-controls">
+        <button type="button" class="fishing-action-btn" data-f-action>Забросить [Пробел]</button>
+        <button type="button" class="fishing-exit-btn" data-f-exit>Встать [Esc]</button>
+      </div>
+    `;
+    document.body.appendChild(wrap);
+
+    const actionBtn = wrap.querySelector('[data-f-action]');
+    const exitBtn = wrap.querySelector('[data-f-exit]');
+    const startHold = (e) => {
+      if (e.target && e.target.closest && e.target.closest('[data-f-exit]')) return;
+      e.preventDefault();
+      this.cb.onFishingPointerDown?.();
+    };
+    const rel = (e) => {
+      e.preventDefault();
+      this.cb.onFishingPointerUp?.();
+    };
+    wrap.addEventListener('pointerdown', startHold);
+    window.addEventListener('pointerup', rel);
+    window.addEventListener('pointercancel', rel);
+    exitBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.cb.onFishingExit?.();
+    });
+
+    this._fishingEl = {
+      wrap,
+      title: wrap.querySelector('[data-f-title]'),
+      sub: wrap.querySelector('[data-f-sub]'),
+      meter: wrap.querySelector('[data-f-meter]'),
+      bar: wrap.querySelector('[data-f-bar]'),
+      fish: wrap.querySelector('[data-f-fish]'),
+      prog: wrap.querySelector('[data-f-prog]'),
+      actionBtn
+    };
+    return this._fishingEl;
+  }
+
+  updateFishingHud(snap, fishCount = 0) {
+    const el = this.ensureFishingHud();
+    if (!el) return;
+    if (!snap || snap.phase === 'idle') {
+      el.wrap.classList.remove('open');
+      return;
+    }
+    el.wrap.classList.add('open');
+    el.meter.classList.toggle('active', snap.phase === 'reeling');
+    el.actionBtn.classList.toggle('bite', snap.phase === 'bite');
+
+    if (snap.phase === 'seated') {
+      el.title.textContent = 'Уютное место у озера';
+      el.sub.textContent = `Рыбы в запасе: ${fishCount} шт. · Используй улов для «Рыбного пирога» в Пекарне`;
+      el.actionBtn.textContent = 'Забросить [Пробел]';
+    } else if (snap.phase === 'waiting') {
+      el.title.textContent = 'Поплавок на воде...';
+      el.sub.textContent = 'Следи за поплавком и жди поклёвки';
+      el.actionBtn.textContent = 'Смотать удочку';
+    } else if (snap.phase === 'bite') {
+      el.title.textContent = 'КЛЮЁТ! ПОДСЕКАЙ!';
+      el.sub.textContent = 'Быстро нажми Пробел или кнопку!';
+      el.actionBtn.textContent = 'ПОДСЕЧЬ!';
+    } else if (snap.phase === 'reeling') {
+      const spName = snap.species?.name || 'Рыба';
+      el.title.textContent = `На крючке: ${spName}!`;
+      el.sub.textContent = 'Удерживай кнопку / Пробел, чтобы держать рыбу в зелёной зоне';
+      el.actionBtn.textContent = 'Удерживать [Пробел]';
+      el.bar.style.bottom = `${(snap.barPos * 100).toFixed(1)}%`;
+      el.bar.style.height = `${(snap.barHeight * 100).toFixed(1)}%`;
+      el.bar.classList.toggle('dim', !snap.isCatching);
+      el.fish.style.bottom = `${(snap.fishPos * 100).toFixed(1)}%`;
+      el.prog.style.height = `${(snap.progress * 100).toFixed(1)}%`;
+    } else if (snap.phase === 'result') {
+      if (snap.lastResult?.caught) {
+        const r = snap.lastResult;
+        el.title.textContent = `Улов: ${r.species.name} (${r.weightKg} кг)!`;
+        el.sub.textContent = `+${r.fishValue} свеж. рыбы (всего: ${fishCount} шт.) · Можно печь «Рыбный пирог»!`;
+      } else {
+        el.title.textContent = snap.lastResult?.reason === 'missed_bite' ? 'Упустил поклёвку!' : 'Рыба сорвалась!';
+        el.sub.textContent = 'Попробуй забросить ещё раз';
+      }
+      el.actionBtn.textContent = 'Забросить снова';
     }
   }
 

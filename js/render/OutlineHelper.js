@@ -93,12 +93,28 @@ export class OutlineManager {
   }
 
   addOutlineToGroup(group, baseThickness = 0.035, inkColor = 0x1a120b) {
+    const mergedGeoOwners = [];
     const meshes = [];
     group.traverse((child) => {
+      if (child._mergedOutlineGeo && !child._mergedOutlineAttached) {
+        mergedGeoOwners.push(child);
+      }
       if (child.isMesh && !child.name.endsWith('_outline') && !child.userData?.noOutline) {
         meshes.push(child);
       }
     });
+    for (const owner of mergedGeoOwners) {
+      const mat = this._getOutlineMaterial(baseThickness, inkColor);
+      const outline = new THREE.Mesh(owner._mergedOutlineGeo, mat);
+      outline.name = `${owner.name || 'batched'}_outline`;
+      outline.castShadow = false;
+      outline.receiveShadow = false;
+      outline.visible = this.enabled;
+      outline.renderOrder = -1;
+      owner.add(outline);
+      owner._mergedOutlineAttached = true;
+      this.outlineMeshes.push(outline);
+    }
     for (const m of meshes) {
       this.addOutline(m, baseThickness, inkColor);
     }

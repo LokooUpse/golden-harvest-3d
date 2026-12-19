@@ -4,7 +4,7 @@
 // - Апгрейд переноски тюков (2 -> 6 шт.) и престиж «Новый сезон» (+15% урожая за 100% зачистку)
 // Не зависит от Three.js — используется и в игре, и в автотестах Node.
 
-export const GAME_VERSION = '2.9.0';
+export const GAME_VERSION = '3.4.1';
 export const CURRENT_SCHEMA_VERSION = 3;
 
 export const WHEAT_PER_LOAF = 5;
@@ -94,6 +94,41 @@ export const ACHIEVEMENTS = [
     description: 'Полностью обустроить 1-й этаж амбара (Верстак, Склад и Уголок).',
     reward: 800,
     check: (s) => Array.isArray(s.barn?.modules) && s.barn.modules.length >= 3
+  },
+  {
+    id: 'first_catch',
+    title: 'Первый улов',
+    description: 'Поймать первую рыбу на озере у причала.',
+    reward: 120,
+    check: (s) => (s.fishing?.totalCaught || 0) >= 1
+  },
+  {
+    id: 'angler_15',
+    title: 'Бывалый рыбак',
+    description: 'Вытащить 15 рыб из озера.',
+    reward: 350,
+    check: (s) => (s.fishing?.totalCaught || 0) >= 15
+  },
+  {
+    id: 'lake_expert',
+    title: 'Знаток озера',
+    description: 'Поймать все 6 видов рыбы в журнале улова.',
+    reward: 650,
+    check: (s) => FISH_SPECIES.every((sp) => (s.fishing?.caughtBySpecies?.[sp.id] || 0) > 0)
+  },
+  {
+    id: 'golden_carp_trophy',
+    title: 'Золотой трофей',
+    description: 'Поймать легендарного Золотого карпа.',
+    reward: 900,
+    check: (s) => (s.fishing?.caughtBySpecies?.golden_carp || 0) >= 1
+  },
+  {
+    id: 'fish_pie_chef',
+    title: 'Рыбный гурман',
+    description: 'Испечь 10 Рыбных пирогов в пекарне.',
+    reward: 480,
+    check: (s) => (s.stats?.fishPiesBaked || 0) >= 10
   }
 ];
 
@@ -231,7 +266,7 @@ export const UPGRADES = {
     id: 'backpack',
     category: 'player',
     name: 'Рюкзак',
-    description: 'Увеличивает запас пшеницы, который можно унести в руках за один заход.',
+    description: 'Сильно увеличивает запас пшеницы в руках за заход и даёт +1 слот в прицепе техники за каждые 3 уровня.',
     baseCost: 35,
     costScale: 1.82,
     maxLevel: 12
@@ -249,7 +284,7 @@ export const UPGRADES = {
     id: 'baleTrailer',
     category: 'player',
     name: 'Прицеп-телега',
-    description: 'Цепляется к трактору и комбайну: загружай до 8–12 тюков прямо в поле и вези в пекарню разом.',
+    description: 'Цепляется к трактору и комбайну: вмещает 8–12 тюков (+до 4 доп. слотов от прокачки «Рюкзака»).',
     baseCost: 1400,
     costScale: 2.35,
     maxLevel: 2
@@ -341,15 +376,118 @@ export const BAKERY_RECIPES = [
     priceMult: 7.32,
     bakeTimeMult: 2.35,
     unlockCost: 1550
+  },
+  {
+    id: 'fish_pie',
+    name: 'Рыбный пирог',
+    shortName: 'Рыб. пирог',
+    description: 'Румяный пирог в керамической форме с речной рыбой, лимоном и укропом (18 пшеницы + 1 рыба). +89% к выгоде за зерно!',
+    wheatCost: 18,
+    fishCost: 1,
+    priceMult: 6.80,
+    bakeTimeMult: 1.75,
+    unlockCost: 0
   }
 ];
+
+export const FISH_SPECIES = [
+  { id: 'crucian', name: 'Карась', rarity: 'common', rarityLabel: 'Обычная', weight: 34, difficulty: 0.24, weightRange: [0.35, 1.15], fishValue: 1, color: '#d8b44c' },
+  { id: 'perch', name: 'Речной окунь', rarity: 'common', rarityLabel: 'Обычная', weight: 30, difficulty: 0.35, weightRange: [0.45, 1.85], fishValue: 1, color: '#5c9e46' },
+  { id: 'bream', name: 'Лещ', rarity: 'uncommon', rarityLabel: 'Необычная', weight: 18, difficulty: 0.48, weightRange: [0.95, 2.85], fishValue: 2, color: '#6b94b8' },
+  { id: 'pike', name: 'Щука', rarity: 'rare', rarityLabel: 'Редкая', weight: 10, difficulty: 0.66, weightRange: [1.80, 5.40], fishValue: 3, color: '#3b8c5a' },
+  { id: 'catfish', name: 'Речной сом', rarity: 'epic', rarityLabel: 'Эпическая', weight: 5, difficulty: 0.78, weightRange: [3.20, 9.60], fishValue: 4, color: '#586882' },
+  { id: 'golden_carp', name: 'Золотой карп', rarity: 'legendary', rarityLabel: 'Легендарная', weight: 3, difficulty: 0.88, weightRange: [2.40, 6.80], fishValue: 6, color: '#f5b822' }
+];
+
+export function getFishSpeciesById(id) {
+  return FISH_SPECIES.find((f) => f.id === id) || FISH_SPECIES[0];
+}
+
+export const FISHING_ROD_PRICE = 1100;
+export const FISH_ORDER_COOLDOWN_SEC = 900; // 15 минут между заказами на свежую рыбу
+
+export const FISHING_TACKLE_UPGRADES = {
+  bobber: {
+    id: 'bobber',
+    name: 'Поплавок и леска',
+    description: 'Расширяет зелёный ползунок вываживания (+4.5% шкалы за ур.).',
+    maxLevel: 3,
+    prices: [450, 950, 1900],
+    barWidthBonusPerLevel: 0.045
+  },
+  bait: {
+    id: 'bait',
+    name: 'Ароматная прикормка',
+    description: 'Ускоряет поклёвку (−16% ожидания за ур.) и повышает шанс редкой рыбы (+25% за ур.).',
+    maxLevel: 3,
+    prices: [380, 820, 1650],
+    biteSpeedBonusPerLevel: 0.16,
+    rareWeightBonusPerLevel: 0.25
+  },
+  reel: {
+    id: 'reel',
+    name: 'Крепкая катушка',
+    description: 'Медленнее теряется прогресс при срыве (−18% за ур.) и +10% к скорости вываживания.',
+    maxLevel: 3,
+    prices: [520, 1100, 2200],
+    drainReductionPerLevel: 0.18,
+    catchSpeedBonusPerLevel: 0.10
+  }
+};
+
+export function getFishingTackleCost(tackleId, currentLevel = 0) {
+  const def = FISHING_TACKLE_UPGRADES[tackleId];
+  if (!def) return null;
+  const lvl = Math.max(0, Math.floor(Number(currentLevel) || 0));
+  if (lvl >= def.maxLevel) return null;
+  return def.prices[lvl] ?? null;
+}
+
+const FISH_ORDER_TITLES = [
+  'Заказ трактирщика на свежую рыбу',
+  'Ярмарочный заказ на уху',
+  'Заказ коптильни у реки',
+  'Праздничный стол старосты'
+];
+
+export function generateFishOrder(season = 1, upgrades = {}, rng = Math.random) {
+  const fishRequired = 3 + Math.floor(rng() * 6); // 3..8 свежей рыбы
+  const baseBread = getBreadSellPrice(upgrades);
+  const seasonMult = 1 + (Math.max(1, Number(season) || 1) - 1) * 0.15;
+  const coinPerFish = Math.max(45, Math.round(baseBread * 1.95 * seasonMult));
+  const reward = Math.round(fishRequired * coinPerFish / 5) * 5;
+  const title = FISH_ORDER_TITLES[Math.floor(rng() * FISH_ORDER_TITLES.length)] || FISH_ORDER_TITLES[0];
+  return {
+    id: `fish_ord_${Date.now()}_${Math.floor(rng() * 10000)}`,
+    title,
+    fishRequired,
+    reward
+  };
+}
+
+export function rollFishSpecies(rng = Math.random, baitLevel = 0, rainBonus = 0) {
+  const bLvl = Math.max(0, Math.floor(Number(baitLevel) || 0));
+  const rBonus = Math.max(0, Number(rainBonus) || 0);
+  const rareMult = (1 + bLvl * (FISHING_TACKLE_UPGRADES.bait.rareWeightBonusPerLevel || 0.25)) * (1 + rBonus);
+  const weights = FISH_SPECIES.map((f) => {
+    const isRarePlus = f.rarity === 'rare' || f.rarity === 'epic' || f.rarity === 'legendary';
+    return isRarePlus ? f.weight * rareMult : f.weight;
+  });
+  const total = weights.reduce((acc, w) => acc + w, 0);
+  let r = rng() * total;
+  for (let i = 0; i < FISH_SPECIES.length; i++) {
+    r -= weights[i];
+    if (r <= 0) return FISH_SPECIES[i];
+  }
+  return FISH_SPECIES[0];
+}
 
 export const ARTIFACTS = [
   { id: 'golden_horseshoe', name: 'Золотая подкова', bonusText: '+2% к цене выпечки', bonusType: 'breadValue', bonusVal: 0.02 },
   { id: 'brass_bell', name: 'Медный колокольчик', bonusText: '+2% к скорости бега', bonusType: 'speed', bonusVal: 0.02 },
   { id: 'amber_ear', name: 'Янтарный колос', bonusText: '+3% к урожаю пшеницы', bonusType: 'yield', bonusVal: 0.03 },
   { id: 'mini_mill', name: 'Шкатулка-мельница', bonusText: '+3% к скорости печи', bonusType: 'bakeSpeed', bonusVal: 0.03 },
-  { id: 'porcelain_rooster', name: 'Фарфоровый петушок', bonusText: '+2% к цене выпечки', bonusType: 'breadValue', bonusVal: 0.02 },
+  { id: 'porcelain_rooster', name: 'Золотой петушок', bonusText: '+2% к цене выпечки', bonusType: 'breadValue', bonusVal: 0.02 },
   { id: 'grandpa_lantern', name: 'Дедушкин фонарь', bonusText: '+2% к скорости бега', bonusType: 'speed', bonusVal: 0.02 },
   { id: 'toy_tractor', name: 'Моделька трактора', bonusText: '+3% к урожаю пшеницы', bonusType: 'yield', bonusVal: 0.03 },
   { id: 'harvest_crown', name: 'Корона Жатвы', bonusText: '+4% к цене выпечки', bonusType: 'breadValue', bonusVal: 0.04 }
@@ -444,10 +582,16 @@ export function getMaxCarriedBales(upgrades, barn = null) {
   return Math.min(MAX_CARRIED_BALES, BASE_MAX_CARRIED_BALES + lvl) + rackBonus;
 }
 
+export function getBackpackTrailerBonus(upgrades) {
+  const bpLvl = Math.max(0, Math.floor(upgrades?.backpack || 0));
+  return Math.floor(bpLvl / 3);
+}
+
 export function getTrailerBaleCapacity(upgrades) {
   const lvl = Math.max(0, Math.floor(upgrades?.baleTrailer || 0));
   if (lvl <= 0) return 0;
-  return lvl === 1 ? 8 : 12;
+  const base = lvl === 1 ? 8 : 12;
+  return base + getBackpackTrailerBonus(upgrades);
 }
 
 export function getSeasonYieldMultiplier(season = 1) {
@@ -479,9 +623,9 @@ export function getSeasonRewardCoins(season = 1) {
 }
 
 export function getBackpackCapacity(upgrades, toolId) {
-  const lvl = upgrades?.backpack || 0;
+  const lvl = Math.max(0, Math.floor(upgrades?.backpack || 0));
   const tool = getToolById(toolId);
-  const base = 25 + lvl * 20 + Math.floor(lvl * lvl * 3.5);
+  const base = Math.floor(25 + lvl * 38 + lvl * lvl * 7.5);
   return base + (tool.capacityBonus || 0);
 }
 

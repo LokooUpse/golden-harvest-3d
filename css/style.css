@@ -1818,3 +1818,52 @@ html, body, button, input, select, textarea {
   opacity: 0.72;
   color: #4a3721;
 }
+
+/* v3.2.0: Журнал улова (бестиарий) и заказы на свежую рыбу */
+.fish-bestiary-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fish-bestiary-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.fish-icon-badge {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  border: 2.5px solid #1c120b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 3px 0 #1c120b;
+}
+.fish-icon-badge.silhouette {
+  background: #d8cdb8 !important;
+  filter: grayscale(1) brightness(0.45);
+  opacity: 0.72;
+}
+.fish-rarity-pill {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 2px solid #1c120b;
+  background: #fff6df;
+  color: #1c120b;
+}
+.fish-rarity-pill.rare { background: #bfe8ff; }
+.fish-rarity-pill.epic { background: #e3ccff; }
+.fish-rarity-pill.legendary { background: #ffe066; }
+.fish-order-card {
+  background: linear-gradient(180deg, #fff9e6 0%, #fcecc2 100%);
+  border-color: #1c120b;
+}
+.fish-order-timer {
+  font-weight: 800;
+  color: #7c4a12;
+}

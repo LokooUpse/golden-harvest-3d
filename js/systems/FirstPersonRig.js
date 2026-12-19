@@ -518,9 +518,7 @@ export class FirstPersonRig {
     for (const [id, group] of Object.entries(this.models)) {
       group.visible = id === toolId;
     }
-    this.isSwinging = false;
     this.swingTime = 0;
-    this.slashMesh.visible = false;
 
     const slashCol = toolId === 'golden_scythe' ? 0xffe066 : toolId === 'steel_scythe' ? 0xcceeff : 0xfff3d1;
     this.slashBundle.uniforms.uColor.value.setHex(slashCol);

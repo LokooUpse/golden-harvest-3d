@@ -267,7 +267,7 @@ export class CoopSession {
 
   // --- Отправка событий от локального игрока ---
 
-  sendPlayerPose({ x, y, z, yaw, toolId, carriedBales, isMoving, outfitId = 'classic', holdingBale = false }) {
+  sendPlayerPose({ x, y, z, yaw, toolId, carriedBales, isMoving, outfitId = 'classic', holdingBale = false, fishSeatIndex = -1, fishingRodState = null }) {
     this.publish({
       k: 'pos',
       name: this.playerName,
@@ -279,7 +279,9 @@ export class CoopSession {
       b: carriedBales | 0,
       mv: isMoving ? 1 : 0,
       sk: outfitId || 'classic',
-      hb: holdingBale ? 1 : 0
+      hb: holdingBale ? 1 : 0,
+      fi: typeof fishSeatIndex === 'number' ? fishSeatIndex : -1,
+      fr: fishingRodState || null
     });
   }
 
@@ -558,6 +560,8 @@ export class CoopSession {
         carriedBales: Number(msg.b) || 0,
         isMoving: Boolean(msg.mv),
         holdingBale: Boolean(msg.hb),
+      fishSeatIndex: typeof msg.fi === 'number' ? msg.fi : -1,
+      fishingRodState: typeof msg.fr === 'string' ? msg.fr : null,
         outfitId: msg.sk || prev.outfitId || 'classic',
         lastSeen: Date.now()
       };

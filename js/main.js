@@ -40,7 +40,10 @@ import { createRendererContext, isPerfOverlayEnabled } from './render/RendererFa
 import { createCartoonTextureSet } from './render/CartoonTextures.js';
 import { OutlineManager } from './render/OutlineHelper.js';
 import { SelectiveBloomPipeline } from './render/PostFX.js';
-import { FarmWorld, HUB_STATIONS, HUB_CLEAR_RADIUS } from './world/FarmWorld.js';
+import { FarmWorld, HUB_STATIONS, HUB_CLEAR_RADIUS, LAKE_ZONE } from './world/FarmWorld.js';
+import { FishingSystem } from './systems/FishingSystem.js';
+import { RainSystem } from './systems/RainSystem.js';
+import { FireworksSystem } from './systems/FireworksSystem.js';
 import { WheatField } from './world/WheatField.js';
 import { ParticleSystem } from './world/ParticleSystem.js';
 import { FirstPersonRig } from './systems/FirstPersonRig.js';
@@ -84,7 +87,7 @@ if ('serviceWorker' in navigator) {
   if (isLocal) {
     navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
   } else {
-    navigator.serviceWorker.register('./sw.js?v=2.9.0').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.4.1').catch(() => {});
   }
 }
 
@@ -184,8 +187,36 @@ async function boot() {
   let cultivatorTickTimer = 0;
   let lastMoveMoving = false;
   let gameHour = 9.5; // 09:30 ясное утро
+  let rainSystem = null;
+  let fireworksSystem = null;
+  const finaleCin = { active: false, timer: 0, duration: 8.5 };
+  const weatherState = {
+    rainActive: false,
+    rainIntensity: 0,
+    timer: 165, // ~2.75 мин до первого дождика
+    lightTick: 0,
+    lastAppliedIntensity: -1
+  };
   let dayCycleTick = 0;
   let resumeOverlayActive = false;
+
+  function triggerFinaleCelebration() {
+    if (finaleCin.active) return;
+    cancelBaleCharge();
+    store.markFinaleCelebrated();
+    persistFullSave();
+    finaleCin.active = true;
+    finaleCin.timer = 0;
+    resumeOverlayActive = false;
+    ui.setResumeOverlayVisible(false);
+    ui.setScreen('finale_cinematic');
+    farmWorld.setFinaleState(true, store.state.season || 1, true);
+    fireworksSystem?.startCelebration({ x: 0, y: 0, z: -22 }, 11.5);
+    playerCtrl?.setEnabled(false);
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    sound.play('level_up');
+    ui.showToast('Золотой триумф! Кубок установлен во дворе', 'gold');
+  }
 
   function formatGameClock(h) {
     const norm = ((h % 24) + 24) % 24;
@@ -222,6 +253,8 @@ async function boot() {
     farmWorld.setFoundArtifacts(store.state.foundArtifacts || []);
     farmWorld.setHubDecor(store.state.cosmetics?.ownedDecor || []);
     farmWorld.setBarnState(store.state.barn?.stage || 0, store.state.barn?.modules || []);
+    const finaleUnlocked = (store.state.finaleCelebratedSeason || 0) >= 1 || store.isFinaleReady();
+    farmWorld.setFinaleState(finaleUnlocked, store.state.season || 1, finaleCin.active);
     farmWorld.setTractorAttachment(store.state.activeAttachmentId || 'none');
     fpRig?.setVehiclePaint(paintId);
     fpRig?.setFarmerOutfit(outfitId);
@@ -314,8 +347,11 @@ async function boot() {
       bakeryHopperWheat: Math.round(store.state.bakeryHopperWheat),
       bakeryBakeProgress: Number(store.state.bakeryBakeProgress.toFixed(2)),
       bakeryReadyLoaves: store.state.bakeryReadyLoaves,
+      bakeryReadyByRecipe: store.state.bakeryReadyByRecipe || { country_loaf: store.state.bakeryReadyLoaves || 0, sweet_karavay: 0, honey_pie: 0, fish_pie: 0 },
+      fishInventory: store.state.fishInventory || 0,
+      foundArtifacts: store.state.foundArtifacts || [],
       activeRecipeId: store.state.activeRecipeId || 'country_loaf',
-      unlockedRecipes: store.state.unlockedRecipes || ['country_loaf'],
+      unlockedRecipes: store.state.unlockedRecipes || ['country_loaf', 'fish_pie'],
       vehiclePaint: store.state.cosmetics?.vehiclePaint || 'classic_red',
       ownedDecor: store.state.cosmetics?.ownedDecor || [],
       fenceStyle: store.state.cosmetics?.fenceStyle || 'classic_ranch',
@@ -333,7 +369,8 @@ async function boot() {
         timeLeft: Math.round(goldenSector.timeLeft)
       },
       timeOfDay: settings.timeOfDay,
-      gameHour: Number(gameHour.toFixed(3))
+      gameHour: Number(gameHour.toFixed(3)),
+      rainActive: Boolean(weatherState.rainActive)
     };
     if (includeFieldBitmask) {
       snap.activeBales = activeBales;
@@ -416,6 +453,15 @@ async function boot() {
     }
     if (typeof d.bakeryHopperWheat === 'number') store.state.bakeryHopperWheat = d.bakeryHopperWheat;
     if (typeof d.bakeryBakeProgress === 'number') store.state.bakeryBakeProgress = d.bakeryBakeProgress;
+    if (typeof d.fishInventory === 'number') {
+      store.state.fishInventory = Math.max(0, Math.floor(d.fishInventory));
+    }
+    if (Array.isArray(d.foundArtifacts)) {
+      store.state.foundArtifacts = Array.from(new Set([...(store.state.foundArtifacts || []), ...d.foundArtifacts]));
+    }
+    if (d.bakeryReadyByRecipe && typeof d.bakeryReadyByRecipe === 'object') {
+      store.state.bakeryReadyByRecipe = { ...d.bakeryReadyByRecipe };
+    }
     if (typeof d.bakeryReadyLoaves === 'number') {
       const prevLoaves = store.state.bakeryReadyLoaves;
       store.state.bakeryReadyLoaves = d.bakeryReadyLoaves;
@@ -437,6 +483,9 @@ async function boot() {
     }
     if (typeof d.gameHour === 'number' && Number.isFinite(d.gameHour)) {
       gameHour = ((d.gameHour % 24) + 24) % 24;
+    }
+    if (typeof d.rainActive === 'boolean' && settings.weatherMode === 'auto') {
+      weatherState.rainActive = d.rainActive;
     }
     if (d.timeOfDay && d.timeOfDay !== settings.timeOfDay) {
       settings.timeOfDay = d.timeOfDay;
@@ -476,6 +525,7 @@ async function boot() {
   }
 
   function disconnectCoop(silent = false) {
+    if (fishing.isActive()) exitFishing();
     if (coopSession?.connected) {
       coopSession.sendBye();
     }
@@ -726,6 +776,17 @@ async function boot() {
             store.state.activeRecipeId = id;
             syncWorldProgressionVisuals();
             ui.showToast(`Друг переключил печь: ${getRecipeById(id).name}`, 'gold');
+          } else if (kind === 'fence' && id && store.state.cosmetics) {
+            store.state.cosmetics.fenceStyle = id;
+            farmWorld?.setFenceStyle?.(id);
+            syncWorldProgressionVisuals();
+            ui.showToast('Друг сменил стиль забора хаба!', 'gold');
+          } else if (kind === 'artifact' && id) {
+            if (!store.state.foundArtifacts.includes(id)) {
+              store.state.foundArtifacts.push(id);
+              syncWorldProgressionVisuals();
+              ui.showToast('Друг нашёл артефакт для витрины!', 'gold');
+            }
           } else if (kind === 'paint' && id && store.state.cosmetics) {
             if (!store.state.cosmetics.ownedPaints.includes(id)) store.state.cosmetics.ownedPaints.push(id);
             store.state.cosmetics.vehiclePaint = id;
@@ -861,6 +922,29 @@ async function boot() {
       playerCtrl?.setEnabled(true);
       if (!isTouchDevice) playerCtrl?.requestPointerLock();
     },
+    onFinaleNextSeason: () => {
+      if (coopSession?.connected && !coopSession.isHost) {
+        ui.showToast('В кооперативе перейти в новый сезон может хост', 'gold');
+      } else {
+        const res = store.enterNextSeasonFromFinale();
+        if (res?.ok) {
+          wheatField?.replantAll();
+          if (coopSession?.connected && coopSession.isHost) {
+            coopSession.sendSeasonReset(res.newSeason);
+          }
+          syncWorldProgress();
+          persistFullSave();
+          sound.play('ui_confirm');
+          ui.showToast(`Сезон ${res.newSeason}! +${res.reward.toLocaleString('ru-RU')} монет`, 'gold');
+        }
+      }
+      screenState = 'playing';
+      resumeOverlayActive = false;
+      ui.setResumeOverlayVisible(false);
+      ui.setScreen('playing');
+      playerCtrl?.setEnabled(true);
+      if (!isTouchDevice) playerCtrl?.requestPointerLock();
+    },
     onResumeGame: () => {
       sound.play('ui_unpause');
       screenState = 'playing';
@@ -871,6 +955,7 @@ async function boot() {
       if (!isTouchDevice) playerCtrl?.requestPointerLock();
     },
     onOpenPause: () => {
+      if (finaleCin.active || screenState === 'finale') return;
       if (screenState === 'playing') {
         cancelBaleCharge();
         sound.play('ui_pause');
@@ -889,6 +974,7 @@ async function boot() {
       ui.setScreen('menu');
     },
     onOpenShop: () => {
+      if (finaleCin.active || screenState === 'finale') return;
       if (screenState === 'shop') {
         sound.play('ui_menu_close');
         screenState = 'playing';
@@ -906,6 +992,7 @@ async function boot() {
       ui.setScreen('shop');
     },
     onOpenAchievements: (tab = 'summary') => {
+      if (finaleCin.active || screenState === 'finale') return;
       sound.play('journal_open');
       screenState = 'achievements';
       resumeOverlayActive = false;
@@ -921,7 +1008,7 @@ async function boot() {
     onResumeFromOverlay: () => {
       resumeOverlayActive = false;
       ui.setResumeOverlayVisible(false);
-      if (screenState === 'playing') {
+      if (screenState === 'playing' && !finaleCin.active) {
         playerCtrl?.setEnabled(true);
         if (!isTouchDevice) playerCtrl?.requestPointerLock();
       }
@@ -1040,6 +1127,58 @@ async function boot() {
         sound.play('ui_failure');
       }
     },
+    onFishingPointerDown: () => {
+      if (!fishing.isActive()) return;
+      fishingHoldActive = true;
+      if (fishing.phase !== 'reeling') {
+        const act = fishing.triggerAction();
+        if (act === 'cast') sound.play('slot_tick');
+        else if (act === 'hooked') sound.play('harvest_pluck');
+        else if (act === 'early_pull') sound.play('slot_tick');
+      }
+    },
+    onFishingPointerUp: () => {
+      fishingHoldActive = false;
+    },
+    onFishingExit: () => {
+      exitFishing();
+    },
+    onRadioTogglePower: () => {
+      const cur = sound.getRadioState();
+      const next = sound.setRadioPower(!cur.isOn);
+      sound.play('ui_wood_click');
+      ui.renderRadioModal(next, sound.getRadioTracks());
+      if (coopSession?.connected) {
+        coopSession.sendRadioState({ isOn: next.isOn, trackIndex: next.trackIndex });
+      }
+    },
+    onRadioSelectTrack: (idx) => {
+      const next = sound.setRadioTrack(idx, true);
+      sound.play('slot_tick');
+      ui.renderRadioModal(next, sound.getRadioTracks());
+      if (coopSession?.connected) {
+        coopSession.sendRadioState({ isOn: next.isOn, trackIndex: next.trackIndex });
+      }
+    },
+    onRadioVolumeChange: (vol) => {
+      const next = sound.setRadioVolume(vol);
+      settings.musicVolume = next.volume;
+      saveStoredSettings(settings);
+      ui.syncSettingsControls(settings);
+    },
+    onMobileBalePressStart: () => {
+      if (screenState !== 'playing') return;
+      if (heldBale) {
+        startBaleThrowCharge();
+      } else {
+        tryPickupBaleToHands();
+      }
+    },
+    onMobileBalePressEnd: () => {
+      if (isChargingThrow && heldBale) {
+        releaseBaleThrow();
+      }
+    },
     onBuyOrSelectRecipe: (recipeId) => {
       const res = store.buyOrSelectRecipe(recipeId);
       if (res.ok) {
@@ -1054,6 +1193,42 @@ async function boot() {
         );
       } else {
         sound.play('ui_failure');
+      }
+    },
+    onBuyFishingRod: () => {
+      const res = store.buyFishingRod();
+      if (res.ok) {
+        persistFullSave();
+        ui.renderShop(store.state);
+        sound.play('ui_unlock');
+        ui.showToast('Куплена «Удочка рыбака»! Можно ловить рыбу на озере и сдавать заказы.', 'gold');
+      } else {
+        sound.play('ui_failure');
+      }
+    },
+    onBuyFishingTackle: (tackleId) => {
+      const res = store.buyFishingTackle(tackleId);
+      if (res.ok) {
+        fishing.setTackle(store.state.fishing?.tackle);
+        persistFullSave();
+        ui.renderShop(store.state);
+        sound.play('ui_unlock');
+        ui.showToast(`Снасть улучшена: ${res.def.name} (ур. ${res.newLevel})!`, 'gold');
+      } else {
+        sound.play('ui_failure');
+      }
+    },
+    onFulfillFishOrder: () => {
+      const res = store.fulfillFishOrder();
+      if (res.ok) {
+        persistFullSave();
+        ui.renderShop(store.state);
+        sound.play('order_complete');
+        ui.showToast(`Заказ выполнен: +${res.order.reward.toLocaleString('ru-RU')} монет! Следующий заказ через 15 мин.`, 'gold');
+        ui.spawnFloatingNumber(`+${res.order.reward}`, true);
+      } else {
+        sound.play('ui_failure');
+        ui.showToast('Недостаточно свежей рыбы для заказа — порыбачь на озере!', 'warn');
       }
     },
     onSelectFenceStyle: (styleId) => {
@@ -1195,6 +1370,19 @@ async function boot() {
           });
         }
       }
+      if (toolId !== 'combine_harvester') {
+        setCruiseState(false, false);
+      }
+      if (targetTool.isVehicle && heldBale) {
+        cancelBaleCharge();
+        farmWorld.spawnFieldBale(playerCtrl.position.x, playerCtrl.position.z, 0, 0, {
+          baleId: heldBale.baleId,
+          wheatValue: heldBale.wheatValue,
+          isHeavy: heldBale.isHeavy
+        });
+        heldBale = null;
+        fpRig?.setHeldBale({ visible: false });
+      }
       sound.play('bag_zip');
       store.state.equippedToolId = toolId;
       fpRig?.equip(toolId);
@@ -1260,6 +1448,10 @@ async function boot() {
       ui.showToast('Поле засеяно заново (без бонуса Нового сезона)');
     },
     onResetSave: () => {
+      finaleCin.active = false;
+      finaleCin.timer = 0;
+      fireworksSystem?.setQuality('off');
+      fireworksSystem?.setQuality(settings.particles);
       if (coopSession) disconnectCoop(true);
       soloFarmBackup = null;
       store.reset();
@@ -1339,7 +1531,16 @@ async function boot() {
   sunLight.shadow.mapSize.set(settings.shadowMapSize, settings.shadowMapSize);
   sunLight.shadow.camera.near = 10;
   sunLight.shadow.camera.far = 190;
-  const SHADOW_FRUSTUM_HALF = 42;
+  const SHADOW_FRUSTUM_HALF = 34;
+  // Безопасный ~24 Hz троттлинг shadowMap ТОЛЬКО на WebGL/Legacy (WebGPURenderer всегда autoUpdate = true!)
+  const useThrottledLegacyShadows = !rendererCtx.isNodeRenderer && Boolean(rendererCtx.renderer?.shadowMap);
+  if (useThrottledLegacyShadows) {
+    rendererCtx.renderer.shadowMap.autoUpdate = false;
+    rendererCtx.renderer.shadowMap.needsUpdate = true;
+  }
+  let _shadowUpdateAccum = 0;
+  let _lastShadowX = 0;
+  let _lastShadowZ = 0;
   sunLight.shadow.camera.left = -SHADOW_FRUSTUM_HALF;
   sunLight.shadow.camera.right = SHADOW_FRUSTUM_HALF;
   sunLight.shadow.camera.top = SHADOW_FRUSTUM_HALF;
@@ -1408,6 +1609,8 @@ async function boot() {
   }
 
   particles = new ParticleSystem(scene, rendererCtx, textures);
+  rainSystem = new RainSystem(scene, settings.particles);
+  fireworksSystem = new FireworksSystem(scene, settings.particles);
   remotePlayers = new RemotePlayerManager(scene, rendererCtx, textures, outlineMgr);
   fpRig = new FirstPersonRig(camera, scene, rendererCtx, textures, outlineMgr);
   fpRig.equip(store.state.equippedToolId);
@@ -1441,42 +1644,6 @@ async function boot() {
         setCruiseState(!playerCtrl?.cruiseControl, true);
       }
     },
-    onRadioTogglePower: () => {
-      const cur = sound.getRadioState();
-      const next = sound.setRadioPower(!cur.isOn);
-      sound.play('ui_wood_click');
-      ui.renderRadioModal(next, sound.getRadioTracks());
-      if (coopSession?.connected) {
-        coopSession.sendRadioState({ isOn: next.isOn, trackIndex: next.trackIndex });
-      }
-    },
-    onRadioSelectTrack: (idx) => {
-      const next = sound.setRadioTrack(idx, true);
-      sound.play('slot_tick');
-      ui.renderRadioModal(next, sound.getRadioTracks());
-      if (coopSession?.connected) {
-        coopSession.sendRadioState({ isOn: next.isOn, trackIndex: next.trackIndex });
-      }
-    },
-    onRadioVolumeChange: (vol) => {
-      const next = sound.setRadioVolume(vol);
-      settings.musicVolume = next.volume;
-      saveStoredSettings(settings);
-      ui.syncSettingsControls(settings);
-    },
-    onMobileBalePressStart: () => {
-      if (screenState !== 'playing') return;
-      if (heldBale) {
-        startBaleThrowCharge();
-      } else {
-        tryPickupBaleToHands();
-      }
-    },
-    onMobileBalePressEnd: () => {
-      if (isChargingThrow && heldBale) {
-        releaseBaleThrow();
-      }
-    },
     onToggleMute: () => {
       settings.audioMuted = !settings.audioMuted;
       saveStoredSettings(settings);
@@ -1487,7 +1654,7 @@ async function boot() {
     },
     onPointerLockLost: () => {
       cancelBaleCharge();
-      if (screenState === 'playing' && !isTouchDevice) {
+      if (screenState === 'playing' && !finaleCin.active && !isTouchDevice) {
         resumeOverlayActive = true;
         ui.setResumeOverlayVisible(true);
       }
@@ -1497,6 +1664,8 @@ async function boot() {
       if (id) ui.cb.onSelectToolId(id);
     },
     onTogglePause: () => {
+      if (finaleCin.active || screenState === 'finale') return;
+      if (fishing.isActive()) { exitFishing(); return; }
       if (screenState === 'playing') ui.cb.onOpenPause();
       else if (screenState === 'pause' || screenState === 'shop' || screenState === 'achievements' || screenState === 'barn' || screenState === 'radio') ui.cb.onResumeGame();
       else if (screenState === 'settings') ui.cb.onCloseSettings();
@@ -1549,10 +1718,24 @@ async function boot() {
     );
   }
 
-  function applyLiveGraphicsSettings(cfg, rebuildWheat = false) {
-    const dpr = Math.min(window.devicePixelRatio || 1, cfg.maxDpr) * cfg.renderScale;
+  let adaptiveDprMult = 1.0;
+  let adaptiveLowFpsAccum = 0;
+  let adaptiveHighFpsAccum = 0;
+  function applyEffectivePixelRatio(cfg = settings) {
+    const cappedMaxDpr = Math.min(cfg.maxDpr || 2.0, isTouchDevice ? 1.75 : 2.0);
+    const dpr = Math.min(window.devicePixelRatio || 1, cappedMaxDpr) * (cfg.renderScale || 1.0) * adaptiveDprMult;
     rendererCtx.renderer.setPixelRatio(Math.max(0.5, dpr));
     rendererCtx.renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  function applyLiveGraphicsSettings(cfg, rebuildWheat = false) {
+    adaptiveDprMult = 1.0;
+    adaptiveLowFpsAccum = 0;
+    adaptiveHighFpsAccum = 0;
+    applyEffectivePixelRatio(cfg);
+    if (useThrottledLegacyShadows && rendererCtx.renderer?.shadowMap) {
+      rendererCtx.renderer.shadowMap.needsUpdate = true;
+    }
 
     camera.fov = cfg.fov;
     lastAppliedFov = cfg.fov;
@@ -1565,6 +1748,17 @@ async function boot() {
     farmWorld.setCloudShadowsEnabled(cfg.cloudShadows);
     farmWorld.setParallaxPbrEnabled(cfg.parallaxPbr);
     particles.setQuality(cfg.particles);
+    rainSystem?.setQuality(cfg.particles);
+    fireworksSystem?.setQuality(cfg.particles);
+    if (cfg.weatherMode === 'rain') {
+      weatherState.rainActive = true;
+      weatherState.rainIntensity = Math.max(weatherState.rainIntensity, 0.85);
+    } else if (cfg.weatherMode === 'clear') {
+      weatherState.rainActive = false;
+      weatherState.rainIntensity = 0;
+    }
+    farmWorld.setWeather(weatherState.rainIntensity);
+    fishing?.setWeatherRain(weatherState.rainIntensity > 0.35);
     farmWorld.setCloudsVisible(cfg.clouds);
     postFx?.setEnabled(cfg.bloom);
     playerCtrl.sensitivity = cfg.sensitivity;
@@ -2005,7 +2199,7 @@ async function boot() {
   // Десктопное управление броском тюка (ЛКМ зажать/отпустить, ПКМ взять в руки, F отпустить)
   if (typeof window !== 'undefined') {
     window.addEventListener('mousedown', (e) => {
-      if (screenState !== 'playing' || isTouchDevice) return;
+      if (screenState !== 'playing' || isTouchDevice || fishing.isActive()) return;
       if (e.button === 0 && heldBale) {
         startBaleThrowCharge();
       } else if (e.button === 2 && !heldBale) {
@@ -2013,6 +2207,7 @@ async function boot() {
       }
     });
     window.addEventListener('mouseup', (e) => {
+      if (fishing.isActive()) return;
       if (e.button === 0 && isChargingThrow && heldBale) {
         releaseBaleThrow();
       }
@@ -2027,8 +2222,108 @@ async function boot() {
     });
   }
 
+  const fishing = new FishingSystem();
+  let fishingHoldActive = false;
+
+  function enterFishing(seatIndex = 0) {
+    if (fishing.isActive()) return;
+    if (!store.state.fishing?.rodOwned) {
+      ui.showToast('Сначала купи «Удочку рыбака» в Магазине (вкладка «Рыбалка»)!', 'warn');
+      sound.play('ui_failure');
+      return;
+    }
+    const occupiedSeats = remotePlayers?.getOccupiedFishingSeats?.() || {};
+    if (occupiedSeats[seatIndex]) {
+      ui.showToast('Этот стульчик занят напарником — садись на второй!', 'warn');
+      sound.play('ui_failure');
+      return;
+    }
+    const curTool = getToolById(store.state.equippedToolId);
+    if (curTool.isVehicle) {
+      exitVehicle();
+    }
+    setCruiseState(false, false);
+    if (heldBale) {
+      cancelBaleCharge();
+      farmWorld.spawnFieldBale(playerCtrl.position.x, playerCtrl.position.z, 0, 0, {
+        baleId: heldBale.baleId,
+        wheatValue: heldBale.wheatValue,
+        isHeavy: heldBale.isHeavy
+      });
+      heldBale = null;
+      fpRig?.setHeldBale({ visible: false });
+    }
+    const seat = farmWorld.getFishingSeatTransform(seatIndex);
+    fishing.sitDown(seatIndex, store.state.fishing?.tackle);
+    fishingHoldActive = false;
+    playerCtrl?.setEnabled(false);
+    playerCtrl.position.set(seat.x, seat.y + 1.05, seat.z);
+    if (fpRig?.root) fpRig.root.visible = false;
+    farmWorld.setFishingSeatState(seatIndex, fishing.getRodState());
+    ui.updateFishingHud(fishing.getHudSnapshot(), store.state.fishInventory || 0);
+    sound.play('slot_tick');
+    ui.showToast('Ты сел на стул рыбака! Нажми Пробел или ЛКМ, чтобы забросить удочку.', 'info');
+  }
+
+  function exitFishing() {
+    if (!fishing.isActive()) return;
+    const seatIndex = fishing.seatIndex;
+    const seat = farmWorld.getFishingSeatTransform(seatIndex);
+    farmWorld.setFishingSeatState(seatIndex, null);
+    fishing.standUp();
+    fishingHoldActive = false;
+    const exitFloor = farmWorld.getFloorHeightAt(seat.exitX, seat.exitZ, false, 0.28);
+    playerCtrl.position.set(seat.exitX, fpRig.getEyeHeight() + exitFloor, seat.exitZ);
+    playerCtrl.yaw = seat.yaw + Math.PI;
+    playerCtrl.pitch = -0.04;
+    if (fpRig?.root) fpRig.root.visible = !heldBale;
+    ui.updateFishingHud(null, store.state.fishInventory || 0);
+    if (screenState === 'playing') {
+      playerCtrl?.setEnabled(true);
+      if (!isTouchDevice) playerCtrl?.requestPointerLock?.();
+    }
+    sound.play('slot_tick');
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (!fishing.isActive() || screenState !== 'playing') return;
+    if (e.code === 'KeyQ') {
+      e.preventDefault();
+      exitFishing();
+      return;
+    }
+    if (e.code === 'Space' || e.code === 'KeyE') {
+      e.preventDefault();
+      if (!e.repeat && fishing.phase !== 'reeling') {
+        const act = fishing.triggerAction();
+        if (act === 'cast') sound.play('slot_tick');
+        else if (act === 'hooked') sound.play('harvest_pluck');
+        else if (act === 'early_pull') sound.play('slot_tick');
+      }
+      fishingHoldActive = true;
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'Space' || e.code === 'KeyE') {
+      fishingHoldActive = false;
+    }
+  });
+  window.addEventListener('mousedown', (e) => {
+    if (!fishing.isActive() || screenState !== 'playing' || e.button !== 0) return;
+    if (e.target && e.target.closest && e.target.closest('button')) return;
+    fishingHoldActive = true;
+    if (fishing.phase !== 'reeling') {
+      const act = fishing.triggerAction();
+      if (act === 'cast') sound.play('slot_tick');
+      else if (act === 'hooked') sound.play('harvest_pluck');
+    }
+  });
+  window.addEventListener('mouseup', () => {
+    fishingHoldActive = false;
+  });
+
   function handleInteract() {
-    if (screenState !== 'playing') return;
+    if (screenState !== 'playing' || finaleCin.active) return;
 
     if (nearStation === 'barn') {
       screenState = 'barn';
@@ -2036,6 +2331,10 @@ async function boot() {
       ui.setScreen('barn');
       ui.renderBarn(store.state);
       sound.play('ui_menu_open');
+      return;
+    }
+    if (nearStation === 'fishing_chair_1' || nearStation === 'fishing_chair_2') {
+      enterFishing(nearStation === 'fishing_chair_2' ? 1 : 0);
       return;
     }
     if (nearStation === 'radio') {
@@ -2288,9 +2587,7 @@ async function boot() {
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
-    const dpr = Math.min(window.devicePixelRatio || 1, settings.maxDpr) * settings.renderScale;
-    rendererCtx.renderer.setPixelRatio(Math.max(0.5, dpr));
-    rendererCtx.renderer.setSize(window.innerWidth, window.innerHeight);
+    applyEffectivePixelRatio(settings);
   });
 
   const handleAppExit = () => {
@@ -2309,7 +2606,29 @@ async function boot() {
 
     const instFps = 1 / rawDt;
     fpsSmooth = fpsSmooth * 0.92 + instFps * 0.08;
-    // Не сбрасываем выбранный игроком масштаб разрешения автоматически
+    // Мягкий адаптивный DPR: сбавляет только при просадке < 44 FPS на 2+ сек и возвращает при > 56 FPS
+    if (screenState === 'playing') {
+      if (fpsSmooth < 44) {
+        adaptiveLowFpsAccum += rawDt;
+        adaptiveHighFpsAccum = 0;
+        if (adaptiveLowFpsAccum >= 2.0 && adaptiveDprMult > 0.76) {
+          adaptiveDprMult = Math.max(0.76, +(adaptiveDprMult - 0.12).toFixed(2));
+          adaptiveLowFpsAccum = 0;
+          applyEffectivePixelRatio(settings);
+        }
+      } else if (fpsSmooth > 56 && adaptiveDprMult < 1.0) {
+        adaptiveHighFpsAccum += rawDt;
+        adaptiveLowFpsAccum = 0;
+        if (adaptiveHighFpsAccum >= 3.0) {
+          adaptiveDprMult = Math.min(1.0, +(adaptiveDprMult + 0.06).toFixed(2));
+          adaptiveHighFpsAccum = 0;
+          applyEffectivePixelRatio(settings);
+        }
+      } else {
+        adaptiveLowFpsAccum = Math.max(0, adaptiveLowFpsAccum - rawDt * 0.5);
+        adaptiveHighFpsAccum = Math.max(0, adaptiveHighFpsAccum - rawDt * 0.5);
+      }
+    }
 
     let dt = rawDt;
     if (hitStopTimer > 0) {
@@ -2331,10 +2650,22 @@ async function boot() {
       const bakeRes = store.stepBakery(rawDt);
       if (bakeRes.loavesBaked > 0) {
         farmWorld.triggerBakedLoafFlights(bakeRes.loavesBaked, store.state.bakeryReadyLoaves, particles);
+        runAchievementCheck();
         if (screenState === 'playing' && playerCtrl) {
           farmWorld.getBakeryCounterWorldPosition(_counterPos);
           sound.playAt('oven_ready', _counterPos.x, _counterPos.z, playerCtrl.position.x, playerCtrl.position.z, { volume: 0.72, maxDist: 38, listenerYaw: playerCtrl.yaw });
         }
+      }
+    }
+
+    if (screenState === 'playing' || screenState === 'shop') {
+      const fishOrdRes = store.stepFishOrder(rawDt);
+      if (fishOrdRes.spawned && fishOrdRes.order) {
+        sound.play('ui_warning');
+        ui.showToast(`Новый заказ на свежую рыбу (${fishOrdRes.order.fishRequired} шт., +${fishOrdRes.order.reward} монет) в Магазине!`, 'gold');
+        if (screenState === 'shop' && ui.shopTab === 'fishing') ui.renderShop(store.state);
+      } else if (screenState === 'shop' && ui.shopTab === 'fishing' && !store.state.fishing?.fishOrder && store.state.fishing?.rodOwned) {
+        ui.updateFishOrderTimerText(store.state.fishing.fishOrderCooldown);
       }
     }
 
@@ -2349,8 +2680,10 @@ async function boot() {
       }
     }
 
-    const activeRecCost = getRecipeById(store.state.activeRecipeId || 'country_loaf').wheatCost || WHEAT_PER_LOAF;
-    const isBaking = store.state.bakeryHopperWheat >= activeRecCost;
+    const activeRecObj = getRecipeById(store.state.activeRecipeId || 'country_loaf');
+    const activeRecCost = activeRecObj.wheatCost || WHEAT_PER_LOAF;
+    const activeFishCost = activeRecObj.fishCost || 0;
+    const isBaking = store.state.bakeryHopperWheat >= activeRecCost && (activeFishCost === 0 || (store.state.fishInventory || 0) >= activeFishCost);
     if (isBaking) {
       steamTimer += rawDt;
       if (steamTimer > 0.22) {
@@ -2418,6 +2751,56 @@ async function boot() {
       // красиво располагались справа от левой панели стартового меню
       camera.lookAt(-3.6, 2.4, -3.5);
       fpRig.updateCutArcIndicator(false);
+    } else if (finaleCin.active) {
+      finaleCin.timer += rawDt;
+      const t = Math.min(1, finaleCin.timer / finaleCin.duration);
+      const angle = -0.85 + t * 1.75;
+      const radius = 17.5 - Math.sin(t * Math.PI) * 2.5;
+      camera.position.set(
+        Math.sin(angle) * radius,
+        7.2 + Math.sin(t * Math.PI) * 3.8,
+        -19.0 + Math.cos(angle) * radius
+      );
+      camera.lookAt(-1.2, 4.4, -21.5);
+      fpRig.updateCutArcIndicator(false);
+      if (finaleCin.timer >= finaleCin.duration) {
+        finaleCin.active = false;
+        farmWorld.setFinaleState(true, store.state.season || 1, false);
+        screenState = 'finale';
+        ui.renderFinale(store.state);
+        ui.setScreen('finale');
+        playerCtrl?.setEnabled(false);
+      }
+    } else if (fishing.isActive()) {
+      const seat = farmWorld.getFishingSeatTransform(fishing.seatIndex);
+      const ev = fishing.update(dt, fishingHoldActive);
+      const rodState = fishing.getRodState();
+      farmWorld.setFishingSeatState(fishing.seatIndex, rodState);
+
+      // Живой уютный ракурс камеры сидящего на стуле рыбака с видом на озеро и удочку
+      const wobble = fishing.phase === 'reeling' ? Math.sin(performance.now() * 0.022) * 0.035 : Math.sin(performance.now() * 0.002) * 0.015;
+      camera.position.set(
+        seat.x - Math.sin(seat.yaw) * 0.15,
+        seat.y + 1.18 + wobble,
+        seat.z - Math.cos(seat.yaw) * 0.15
+      );
+      camera.lookAt(LAKE_ZONE.x - 1.5, 0.55 + wobble * 1.5, LAKE_ZONE.z - 1.5);
+      fpRig.updateCutArcIndicator(false);
+
+      if (ev) {
+        if (ev.type === 'bite') {
+          sound.play('oven_ready');
+        } else if (ev.type === 'caught') {
+          store.addCaughtFish(ev.species.id, ev.weightKg, ev.fishValue);
+          runAchievementCheck();
+          persistFullSave();
+          sound.play('order_complete');
+          ui.showToast(`Улов: ${ev.species.name} (${ev.weightKg} кг)! +${ev.fishValue} свежей рыбы`, 'gold');
+        } else if (ev.type === 'escaped') {
+          sound.play('ui_failure');
+        }
+      }
+      ui.updateFishingHud(fishing.getHudSnapshot(), store.state.fishInventory || 0);
     } else {
       const tool = getToolById(store.state.equippedToolId);
       const artSpeedMult = 1 + getArtifactBonus(store.state.foundArtifacts, 'speed');
@@ -2543,7 +2926,7 @@ async function boot() {
         }
       }
 
-      const reachBonus = getHarvestReachBonus(store.state.upgrades);
+      const reachBonus = tool.isVehicle ? 0 : getHarvestReachBonus(store.state.upgrades);
       fpRig.updateCutArcIndicator(
         screenState === 'playing' && distFromHub > HUB_CLEAR_RADIUS - 2.0,
         playerCtrl.position,
@@ -2636,6 +3019,15 @@ async function boot() {
         const rd = Math.hypot(playerCtrl.position.x - HUB_STATIONS.radio.interactPos.x, playerCtrl.position.z - HUB_STATIONS.radio.interactPos.z);
         if (rd <= HUB_STATIONS.radio.interactRadius) nearStation = 'radio';
       }
+      if (!nearStation && !tool.isVehicle && !fishing.isActive()) {
+        for (const ch of [HUB_STATIONS.fishingChair1, HUB_STATIONS.fishingChair2]) {
+          const fd = Math.hypot(playerCtrl.position.x - ch.interactPos.x, playerCtrl.position.z - ch.interactPos.z);
+          if (fd <= ch.interactRadius) {
+            nearStation = ch.id;
+            break;
+          }
+        }
+      }
       if (!nearStation) {
         const cbPos = farmWorld.getParkedVehicleWorldPos('combine_harvester');
         if (cbPos) {
@@ -2695,13 +3087,59 @@ async function boot() {
       if (achCheckTimer >= 2.0) {
         achCheckTimer = 0;
         runAchievementCheck();
+        if (screenState === 'playing' && !finaleCin.active && !fishing.isActive() && store.isFinaleReady()) {
+          triggerFinaleCelebration();
+        }
       }
     }
 
     const activeTool = getToolById(store.state.equippedToolId);
     const pushR = activeTool.id === 'combine_harvester' ? 4.4 : activeTool.id === 'mini_tractor' ? 2.9 : 1.75;
 
-    wheatField.update(dt, playerCtrl.position, pushR);
+    // Динамическая погода и 3-слойный дождик (v3.3.0)
+    const wMode = settings.weatherMode || 'auto';
+    if (wMode === 'rain') {
+      weatherState.rainActive = true;
+    } else if (wMode === 'clear') {
+      weatherState.rainActive = false;
+    } else if (screenState === 'playing' && (!coopSession?.connected || coopSession.isHost)) {
+      weatherState.timer -= rawDt;
+      if (weatherState.timer <= 0) {
+        weatherState.rainActive = !weatherState.rainActive;
+        if (weatherState.rainActive) {
+          weatherState.timer = 75 + Math.random() * 40; // 1.25–1.9 мин дождика
+          ui.showToast('Начинается дождик — пшеница растёт быстрее, а редкая рыба клюёт чаще!', 'good');
+        } else {
+          weatherState.timer = 155 + Math.random() * 85; // 2.6–4.0 мин ясной погоды
+          ui.showToast('Дождик закончился, снова выглянуло солнце');
+        }
+      }
+    }
+    const targetRain = weatherState.rainActive ? 1.0 : 0.0;
+    if (weatherState.rainIntensity < targetRain) {
+      weatherState.rainIntensity = Math.min(targetRain, weatherState.rainIntensity + rawDt * 0.18);
+    } else if (weatherState.rainIntensity > targetRain) {
+      weatherState.rainIntensity = Math.max(targetRain, weatherState.rainIntensity - rawDt * 0.18);
+    }
+    const isRainingNow = weatherState.rainIntensity > 0.35;
+    farmWorld.setWeather(weatherState.rainIntensity);
+    fishing.setWeatherRain(isRainingNow);
+    rainSystem?.update(rawDt, playerCtrl.position, weatherState.rainIntensity, settings.particles);
+    fireworksSystem?.update(rawDt, settings.particles);
+
+    if (settings.timeOfDay !== 'auto' && Math.abs(weatherState.rainIntensity - weatherState.lastAppliedIntensity) > 0.015) {
+      weatherState.lightTick += rawDt;
+      if (weatherState.lightTick >= 0.08 || weatherState.rainIntensity === 0 || weatherState.rainIntensity === 1) {
+        weatherState.lightTick = 0;
+        weatherState.lastAppliedIntensity = weatherState.rainIntensity;
+        const theme = farmWorld.applyTimeOfDay(settings.timeOfDay, sunLight, hemiLight, scene.fog);
+        _sunDir.copy(theme.sunDir).normalize();
+        wheatField.setLightingTheme(_sunDir, theme.sunsetWarmth);
+      }
+    }
+
+    const rainRegrowthMult = isRainingNow ? 1.6 : 1.0;
+    wheatField.update(dt, playerCtrl.position, pushR, rainRegrowthMult);
     if (settings.timeOfDay === 'auto') {
       if (!coopSession?.connected || coopSession.isHost) {
         prevGameHour = gameHour;
@@ -2830,12 +3268,21 @@ async function boot() {
     }
 
     farmWorld.update(dt, elapsed, {
+      playerPos: playerCtrl.position,
       isBaking,
       hopperFillRatio: Math.min(1, store.state.bakeryHopperWheat / 60),
       readyLoaves: store.state.bakeryReadyLoaves
     });
     particles.update(dt, camera, elapsed, playerCtrl.position);
     remotePlayers?.update(rawDt);
+    if (coopSession?.connected && remotePlayers) {
+      const remSeats = remotePlayers.getOccupiedFishingSeats();
+      for (const sIdx of [0, 1]) {
+        if (!fishing.isActive() || fishing.seatIndex !== sIdx) {
+          farmWorld.setFishingSeatState(sIdx, remSeats[sIdx] || null);
+        }
+      }
+    }
     if (coopSession?.connected) {
       const localPose = (screenState !== 'menu' && playerCtrl) ? {
         x: playerCtrl.position.x,
@@ -2846,7 +3293,9 @@ async function boot() {
         carriedBales: store.state.carriedBales || 0,
         outfitId: store.state.cosmetics?.farmerOutfit || 'classic',
         holdingBale: Boolean(heldBale),
-        isMoving: screenState === 'playing' && Math.hypot(playerCtrl.velX || 0, playerCtrl.velZ || 0) > 0.25
+        fishSeatIndex: fishing.isActive() ? fishing.seatIndex : -1,
+        fishingRodState: fishing.isActive() ? fishing.getRodState() : null,
+        isMoving: !fishing.isActive() && screenState === 'playing' && Math.hypot(playerCtrl.velX || 0, playerCtrl.velZ || 0) > 0.25
       } : null;
       coopSession.step(
         rawDt,
@@ -2859,6 +3308,19 @@ async function boot() {
     if (autoSaveTimer >= 15) {
       autoSaveTimer = 0;
       persistFullSave();
+    }
+
+    if (useThrottledLegacyShadows && sunLight?.castShadow && rendererCtx.renderer?.shadowMap) {
+      _shadowUpdateAccum += rawDt;
+      const px = playerCtrl?.position?.x || 0;
+      const pz = playerCtrl?.position?.z || 0;
+      const movedSq = (px - _lastShadowX) ** 2 + (pz - _lastShadowZ) ** 2;
+      if (_shadowUpdateAccum >= 0.042 || movedSq > 0.14) {
+        _shadowUpdateAccum = 0;
+        _lastShadowX = px;
+        _lastShadowZ = pz;
+        rendererCtx.renderer.shadowMap.needsUpdate = true;
+      }
     }
 
     postFx.render();

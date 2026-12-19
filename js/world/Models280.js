@@ -1432,19 +1432,26 @@ export function buildTrailer280(matFactory, tex) {
   smv.position.set(0, 1.18, -1.54);
   root.add(smv);
 
-  // 12 детализированных золотых тюков (2 x 3 x 2)
+  // 16 детализированных золотых тюков (2x3 нижний, 2x3 средний + 2x2 верхний ярус от бонуса Рюкзака)
   const baleMeshes = [];
   const baleGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.72, 12);
   baleGeo.rotateZ(Math.PI / 2);
   const bandGeo = new THREE.TorusGeometry(0.328, 0.024, 5, 14);
   bandGeo.rotateY(Math.PI / 2);
-  for (let i = 0; i < 12; i++) {
-    const layer = Math.floor(i / 6);
-    const idx = i % 6;
-    const col = idx % 2;
-    const row = Math.floor(idx / 2);
+  for (let i = 0; i < 16; i++) {
     const bg = new THREE.Group();
-    bg.position.set(col === 0 ? -0.46 : 0.46, 1.14 + layer * 0.58, -0.90 + row * 0.90);
+    if (i < 12) {
+      const layer = Math.floor(i / 6);
+      const idx = i % 6;
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      bg.position.set(col === 0 ? -0.46 : 0.46, 1.14 + layer * 0.58, -0.90 + row * 0.90);
+    } else {
+      const topIdx = i - 12;
+      const col = topIdx % 2;
+      const row = Math.floor(topIdx / 2);
+      bg.position.set(col === 0 ? -0.38 : 0.38, 1.14 + 2 * 0.58, -0.45 + row * 0.90);
+    }
     bg.add(new THREE.Mesh(baleGeo, mats.bale));
     for (const bx of [-0.19, 0.19]) {
       const bnd = noOut(new THREE.Mesh(bandGeo, mats.twine));

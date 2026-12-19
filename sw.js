@@ -1,8 +1,35 @@
-const CACHE_VERSION = 'golden-harvest-v2.9.0';
-const VENDOR_CACHE = 'golden-harvest-vendor-v2.9.0';
+const CACHE_VERSION = 'golden-harvest-v3.4.1';
+const VENDOR_CACHE = 'golden-harvest-vendor-v3.4.1';
 
-self.addEventListener('install', () => {
-  self.skipWaiting();
+const PRECACHE_URLS = [
+  './',
+  './index.html',
+  './css/style.css?v=3.4.1',
+  './js/main.js?v=3.4.1',
+  './js/config/balance.js',
+  './js/config/graphics.js',
+  './js/state/GameState.js',
+  './js/ui/UIManager.js',
+  './js/systems/FishingSystem.js',
+  './js/systems/RainSystem.js',
+  './js/systems/FireworksSystem.js',
+  './js/world/FinaleModels340.js',
+  './js/render/StaticBatcher.js',
+  './js/render/OutlineHelper.js',
+  './js/render/CartoonTextures300.js',
+  './js/world/Models300.js',
+  './js/world/Models310.js',
+  './js/world/Artifacts300.js',
+  './js/world/FarmWorld.js',
+  './js/world/RemotePlayerManager.js'
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_VERSION)
+      .then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {}))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (event) => {
@@ -23,7 +50,7 @@ self.addEventListener('fetch', (event) => {
   // Не перехватываем Range-запросы (<audio> стрим музыки), иначе Cache API падает на 206 Partial Content
   if (event.request.headers.has('range')) return;
 
-  if (url.pathname.includes('/vendor/') || url.pathname.includes('/assets/fonts/') || url.pathname.includes('/assets/audio/')) {
+  if (url.pathname.includes('/vendor/') || url.pathname.includes('/assets/fonts/') || url.pathname.includes('/assets/audio/') || url.pathname.includes('/assets/textures/')) {
     event.respondWith(
       caches.open(VENDOR_CACHE).then((cache) =>
         cache.match(event.request).then((cached) => {

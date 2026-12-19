@@ -212,6 +212,8 @@ export class RemotePlayerManager {
     rec.toolId = peer.toolId || 'rusty_scythe';
     rec.carriedBales = peer.carriedBales || 0;
     rec.isMoving = Boolean(peer.isMoving);
+    rec.fishSeatIndex = typeof peer.fishSeatIndex === 'number' ? peer.fishSeatIndex : -1;
+    rec.fishingRodState = typeof peer.fishingRodState === 'string' ? peer.fishingRodState : null;
     const nextOutfit = peer.outfitId || 'classic';
     if (rec.outfitId !== nextOutfit) {
       rec.outfitId = nextOutfit;
@@ -321,17 +323,46 @@ export class RemotePlayerManager {
             swingProgress = 0;
           }
         }
-        updateRiggedFarmerAnimation(rec.farmer, dt, {
-          isMoving: rec.isMoving,
-          isSwinging: rec.isSwinging,
-          swingProgress,
-          carriedBales: rec.carriedBales,
-          toolId: rec.toolId
-        });
+        if (typeof rec.fishSeatIndex === 'number' && rec.fishSeatIndex >= 0) {
+          // Уютная сидячая поза на стуле рыбака у озера
+          updateRiggedFarmerAnimation(rec.farmer, dt, {
+            isMoving: false,
+            isSwinging: false,
+            swingProgress: 0,
+            carriedBales: 0,
+            toolId: rec.toolId
+          });
+          rec.farmer.group.position.y = -0.34;
+          if (rec.farmer.legL) rec.farmer.legL.rotation.x = -Math.PI * 0.44;
+          if (rec.farmer.legR) rec.farmer.legR.rotation.x = -Math.PI * 0.44;
+          if (rec.farmer.armR) rec.farmer.armR.rotation.x = -0.58;
+          if (rec.farmer.armL) rec.farmer.armL.rotation.x = -0.45;
+        } else {
+          rec.farmer.group.position.y = 0;
+          if (rec.farmer.legL && Math.abs(rec.farmer.legL.rotation.x) > 0.9) rec.farmer.legL.rotation.x = 0;
+          if (rec.farmer.legR && Math.abs(rec.farmer.legR.rotation.x) > 0.9) rec.farmer.legR.rotation.x = 0;
+          updateRiggedFarmerAnimation(rec.farmer, dt, {
+            isMoving: rec.isMoving,
+            isSwinging: rec.isSwinging,
+            swingProgress,
+            carriedBales: rec.carriedBales,
+            toolId: rec.toolId
+          });
+        }
         for (let i = 0; i < rec.farmer.baleMeshes.length; i++) {
           rec.farmer.baleMeshes[i].visible = i < rec.carriedBales;
         }
       }
     }
+  }
+
+  getOccupiedFishingSeats() {
+    const seats = {};
+    for (const rec of this.avatars.values()) {
+      if (typeof rec.fishSeatIndex === 'number' && rec.fishSeatIndex >= 0) {
+        seats[rec.fishSeatIndex] = rec.fishingRodState || 'held';
+      }
+    }
+    return seats;
   }
 }

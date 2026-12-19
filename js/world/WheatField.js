@@ -1146,7 +1146,7 @@ export class WheatField {
     if (dirty) this._fallMesh.instanceMatrix.needsUpdate = true;
   }
 
-  update(dt, playerPos, pushRadius = 1.85) {
+  update(dt, playerPos, pushRadius = 1.85, regrowthMult = 1.0) {
     this._elapsed += dt;
     this._updateFallingStalks(dt);
     for (const b of this._allBundles()) {
@@ -1180,9 +1180,19 @@ export class WheatField {
       for (let k = 0; k < batch; k++) {
         const i = this._regrowCursor;
         this._regrowCursor = (i + 1) % this.count;
-        const due = this.regrowAt[i];
+        let due = this.regrowAt[i];
+        if (due > 0 && regrowthMult > 1.01 && this.state[i] === 0) {
+          // В дождь вспаханная полоса отрастает в 1.6× быстрее
+          due -= dt * (regrowthMult - 1.0) * (this.count / Math.max(1, batch));
+          this.regrowAt[i] = due;
+        }
         if (due > 0 && this._elapsed >= due && this.state[i] === 0) {
           this.regrowAt[i] = 0;
+          this.state[i] = 1;
+          this.cutCount = Math.max(0, this.cutCount - 1);
+          this._setTuftMatrix(i, true);
+        } else if (regrowthMult > 1.15 && due === 0 && this.state[i] === 0 && (this._elapsed - this.cutTime[i]) > 24 && Math.random() < 0.012) {
+          // Грибной дождь мягко оживляет и обычные скошенные участки поля
           this.state[i] = 1;
           this.cutCount = Math.max(0, this.cutCount - 1);
           this._setTuftMatrix(i, true);

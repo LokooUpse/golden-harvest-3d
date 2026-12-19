@@ -115,6 +115,7 @@ export function createDefaultSettings(isTouch = detectIsTouchDevice()) {
     bloom: preset.bloom,
     parallaxPbr: preset.parallaxPbr,
     timeOfDay: 'auto',
+    weatherMode: 'auto',
     fov: isTouch ? 72 : 68,
     sensitivity: isTouch ? 1.15 : 1.0,
     showFps: false,

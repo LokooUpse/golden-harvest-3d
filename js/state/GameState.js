@@ -43,7 +43,12 @@ import {
   getBarnStageDef,
   getBarnModuleDef,
   getMarketStatesForSeason,
-  generateConstructionContract
+  generateConstructionContract,
+  FISHING_ROD_PRICE,
+  FISHING_TACKLE_UPGRADES,
+  FISH_ORDER_COOLDOWN_SEC,
+  getFishingTackleCost,
+  generateFishOrder
 } from '../config/balance.js';
 
 export const SAVE_STORAGE_KEY = 'golden_harvest_3d_save_v1';
@@ -67,6 +72,7 @@ export function createInitialGameState() {
     version: CURRENT_SCHEMA_VERSION,
     coins: 0,
     season: 1,
+    finaleCelebratedSeason: 0,
     wheatInBackpack: 0,
     carriedBales: 0,
     carriedBaleValues: [],
@@ -81,8 +87,21 @@ export function createInitialGameState() {
     bakeryHopperWheat: 0,
     bakeryBakeProgress: 0,
     bakeryReadyLoaves: 0,
+    bakeryReadyByRecipe: { country_loaf: 0, sweet_karavay: 0, honey_pie: 0, fish_pie: 0 },
     activeRecipeId: 'country_loaf',
-    unlockedRecipes: ['country_loaf'],
+    unlockedRecipes: ['country_loaf', 'fish_pie'],
+    fishInventory: 0,
+    fishing: {
+      rodOwned: false,
+      tackle: { bobber: 0, bait: 0, reel: 0 },
+      totalCaught: 0,
+      bestWeightKg: 0,
+      bestSpeciesId: null,
+      caughtBySpecies: {},
+      bestWeightBySpecies: {},
+      fishOrder: null,
+      fishOrderCooldown: 0
+    },
     ownedTools: ['rusty_scythe'],
     equippedToolId: 'rusty_scythe',
     upgrades,
@@ -113,7 +132,8 @@ export function createInitialGameState() {
       maxCombo: 0,
       maxClearedPercent: 0,
       constructionContractsCompleted: 0,
-      cultivatedPlots: 0
+      cultivatedPlots: 0,
+      fishPiesBaked: 0
     },
     onboarding: {
       harvestedFirstWheat: false,
@@ -196,6 +216,7 @@ export function migrateSaveData(raw) {
     version: CURRENT_SCHEMA_VERSION,
     coins: Math.max(0, Math.floor(Number(raw.coins) || 0)),
     season: Math.max(1, Math.floor(Number(raw.season) || 1)),
+    finaleCelebratedSeason: Math.max(0, Math.floor(Number(raw.finaleCelebratedSeason) || 0)),
     wheatInBackpack: Math.max(0, Math.min(maxCap, Number(raw.wheatInBackpack) || 0)),
     carriedBaleValues: Array.isArray(raw.carriedBaleValues)
       ? raw.carriedBaleValues.slice(0, MAX_CARRIED_BALES).map((v) => Math.max(10, Math.round(Number(v) || WHEAT_PER_BALE)))
@@ -213,10 +234,10 @@ export function migrateSaveData(raw) {
     },
     trailerBales: {
       mini_tractor: Array.isArray(raw.trailerBales?.mini_tractor)
-        ? raw.trailerBales.mini_tractor.slice(0, 12).map((v) => Math.max(10, Math.round(Number(v) || WHEAT_PER_BALE)))
+        ? raw.trailerBales.mini_tractor.slice(0, 16).map((v) => Math.max(10, Math.round(Number(v) || WHEAT_PER_BALE)))
         : [],
       combine_harvester: Array.isArray(raw.trailerBales?.combine_harvester)
-        ? raw.trailerBales.combine_harvester.slice(0, 12).map((v) => Math.max(10, Math.round(Number(v) || WHEAT_PER_BALE)))
+        ? raw.trailerBales.combine_harvester.slice(0, 16).map((v) => Math.max(10, Math.round(Number(v) || WHEAT_PER_BALE)))
         : []
     },
     bakeryHopperWheat: Math.max(0, Number(raw.bakeryHopperWheat) || 0),
@@ -240,7 +261,8 @@ export function migrateSaveData(raw) {
       maxCombo: Math.max(0, Math.floor(Number(raw.stats?.maxCombo) || 0)),
       maxClearedPercent: Math.max(0, Number(raw.stats?.maxClearedPercent) || 0),
       constructionContractsCompleted: Math.max(0, Math.floor(Number(raw.stats?.constructionContractsCompleted) || 0)),
-      cultivatedPlots: Math.max(0, Math.floor(Number(raw.stats?.cultivatedPlots) || 0))
+      cultivatedPlots: Math.max(0, Math.floor(Number(raw.stats?.cultivatedPlots) || 0)),
+      fishPiesBaked: Math.max(0, Math.floor(Number(raw.stats?.fishPiesBaked) || 0))
     },
     onboarding: {
       harvestedFirstWheat: Boolean(raw.onboarding?.harvestedFirstWheat),
@@ -250,8 +272,79 @@ export function migrateSaveData(raw) {
     },
     activeRecipeId: BAKERY_RECIPES.some((r) => r.id === raw.activeRecipeId) ? raw.activeRecipeId : 'country_loaf',
     unlockedRecipes: Array.isArray(raw.unlockedRecipes)
-      ? Array.from(new Set(['country_loaf', ...raw.unlockedRecipes.filter((id) => BAKERY_RECIPES.some((r) => r.id === id))]))
-      : ['country_loaf'],
+      ? Array.from(new Set(['country_loaf', 'fish_pie', ...raw.unlockedRecipes.filter((id) => BAKERY_RECIPES.some((r) => r.id === id))]))
+      : ['country_loaf', 'fish_pie'],
+    fishInventory: Math.max(0, Math.floor(Number(raw.fishInventory) || 0)),
+    bakeryReadyByRecipe: (() => {
+      const out = { country_loaf: 0, sweet_karavay: 0, honey_pie: 0, fish_pie: 0 };
+      const readyTotal = Math.max(0, Math.floor(Number(raw.bakeryReadyLoaves) || 0));
+      if (raw.bakeryReadyByRecipe && typeof raw.bakeryReadyByRecipe === 'object') {
+        let sum = 0;
+        for (const k of Object.keys(out)) {
+          const v = Math.max(0, Math.floor(Number(raw.bakeryReadyByRecipe[k]) || 0));
+          out[k] = v;
+          sum += v;
+        }
+        if (sum > 0) return out;
+      }
+      if (readyTotal > 0) out.country_loaf = readyTotal;
+      return out;
+    })(),
+    fishing: (() => {
+      const totalCaught = Math.max(0, Math.floor(Number(raw.fishing?.totalCaught) || 0));
+      const fishInv = Math.max(0, Math.floor(Number(raw.fishInventory) || 0));
+      const rodOwned = raw.fishing?.rodOwned !== undefined
+        ? Boolean(raw.fishing.rodOwned)
+        : (totalCaught > 0 || fishInv > 0);
+      const tackle = {
+        bobber: Math.max(0, Math.min(FISHING_TACKLE_UPGRADES.bobber.maxLevel, Math.floor(Number(raw.fishing?.tackle?.bobber) || 0))),
+        bait: Math.max(0, Math.min(FISHING_TACKLE_UPGRADES.bait.maxLevel, Math.floor(Number(raw.fishing?.tackle?.bait) || 0))),
+        reel: Math.max(0, Math.min(FISHING_TACKLE_UPGRADES.reel.maxLevel, Math.floor(Number(raw.fishing?.tackle?.reel) || 0)))
+      };
+      const caughtBySpecies = {};
+      if (raw.fishing?.caughtBySpecies && typeof raw.fishing.caughtBySpecies === 'object') {
+        for (const [k, v] of Object.entries(raw.fishing.caughtBySpecies)) {
+          const n = Math.max(0, Math.floor(Number(v) || 0));
+          if (n > 0) caughtBySpecies[String(k)] = n;
+        }
+      }
+      const bestWeightKg = Math.max(0, Number(raw.fishing?.bestWeightKg) || 0);
+      const bestSpeciesId = typeof raw.fishing?.bestSpeciesId === 'string' ? raw.fishing.bestSpeciesId : null;
+      const bestWeightBySpecies = {};
+      if (raw.fishing?.bestWeightBySpecies && typeof raw.fishing.bestWeightBySpecies === 'object') {
+        for (const [k, v] of Object.entries(raw.fishing.bestWeightBySpecies)) {
+          const w = Math.max(0, Number(v) || 0);
+          if (w > 0) bestWeightBySpecies[String(k)] = w;
+        }
+      }
+      if (bestSpeciesId && bestWeightKg > 0 && !bestWeightBySpecies[bestSpeciesId]) {
+        bestWeightBySpecies[bestSpeciesId] = bestWeightKg;
+      }
+      const rawFo = raw.fishing?.fishOrder;
+      let fishOrder = (rawFo && typeof rawFo === 'object' && Number(rawFo.fishRequired) > 0 && Number(rawFo.reward) > 0)
+        ? {
+            id: String(rawFo.id || 'fish_ord_saved'),
+            title: String(rawFo.title || 'Заказ на свежую рыбу'),
+            fishRequired: Math.max(1, Math.floor(Number(rawFo.fishRequired))),
+            reward: Math.max(10, Math.floor(Number(rawFo.reward)))
+          }
+        : null;
+      const fishOrderCooldown = Math.max(0, Math.min(FISH_ORDER_COOLDOWN_SEC, Number(raw.fishing?.fishOrderCooldown) || 0));
+      if (rodOwned && !fishOrder && fishOrderCooldown <= 0) {
+        fishOrder = generateFishOrder(Math.max(1, Math.floor(Number(raw.season) || 1)), upgrades);
+      }
+      return {
+        rodOwned,
+        tackle,
+        totalCaught,
+        bestWeightKg,
+        bestSpeciesId,
+        caughtBySpecies,
+        bestWeightBySpecies,
+        fishOrder,
+        fishOrderCooldown
+      };
+    })(),
     foundArtifacts: Array.isArray(raw.foundArtifacts)
       ? Array.from(new Set(raw.foundArtifacts.filter((id) => ARTIFACTS.some((a) => a.id === id))))
       : [],
@@ -270,7 +363,7 @@ export function migrateSaveData(raw) {
         : []
     },
     urgentOrder: raw.urgentOrder && typeof raw.urgentOrder === 'object' && raw.urgentOrder.timeLeft > 0 ? raw.urgentOrder : null,
-    urgentOrderCooldown: Math.max(0, Number(raw.urgentOrderCooldown) || 120),
+    urgentOrderCooldown: raw.urgentOrderCooldown !== undefined && Number.isFinite(Number(raw.urgentOrderCooldown)) ? Math.max(0, Number(raw.urgentOrderCooldown)) : 120,
     orderStreak: Math.max(0, Math.floor(Number(raw.orderStreak) || 0)),
     activeOrder,
     barn: {
@@ -518,6 +611,36 @@ export class GameStateStore {
       return { ok: false, reason: 'not_cleared_enough' };
     }
     const curSeason = Math.max(1, this.state.season || 1);
+    const reward = getSeasonRewardCoins(curSeason);
+    this.state.coins += reward;
+    this.state.stats.totalCoinsEarned += reward;
+    this.state.stats.fieldsCleared = (this.state.stats.fieldsCleared || 0) + 1;
+    this.state.season = curSeason + 1;
+    this.state.fieldBitmask = null;
+    this.state.fieldCount = 0;
+    return { ok: true, reward, newSeason: this.state.season };
+  }
+
+  isFinaleReady() {
+    const s = this.state;
+    const curSeason = Math.max(1, s.season || 1);
+    if ((s.finaleCelebratedSeason || 0) > 0) return false;
+    const barnStage = s.barn?.stage || 0;
+    const mods = Array.isArray(s.barn?.modules) ? s.barn.modules : [];
+    const allMods = BARN_MODULES.every((m) => mods.includes(m.id));
+    const hasCombine = Array.isArray(s.ownedTools) && s.ownedTools.includes('combine_harvester');
+    return barnStage >= 4 && allMods && hasCombine;
+  }
+
+  markFinaleCelebrated() {
+    const curSeason = Math.max(1, this.state.season || 1);
+    this.state.finaleCelebratedSeason = Math.max(this.state.finaleCelebratedSeason || 0, curSeason);
+    return this.state.finaleCelebratedSeason;
+  }
+
+  enterNextSeasonFromFinale() {
+    const curSeason = Math.max(1, this.state.season || 1);
+    this.state.finaleCelebratedSeason = Math.max(this.state.finaleCelebratedSeason || 0, curSeason);
     const reward = getSeasonRewardCoins(curSeason);
     this.state.coins += reward;
     this.state.stats.totalCoinsEarned += reward;
@@ -826,12 +949,110 @@ export class GameStateStore {
     return amount;
   }
 
+  _ensureFishingState() {
+    if (!this.state.fishing || typeof this.state.fishing !== 'object') {
+      this.state.fishing = {
+        rodOwned: false,
+        tackle: { bobber: 0, bait: 0, reel: 0 },
+        totalCaught: 0,
+        bestWeightKg: 0,
+        bestSpeciesId: null,
+        caughtBySpecies: {},
+        bestWeightBySpecies: {},
+        fishOrder: null,
+        fishOrderCooldown: 0
+      };
+    }
+    if (!this.state.fishing.tackle) this.state.fishing.tackle = { bobber: 0, bait: 0, reel: 0 };
+    if (!this.state.fishing.caughtBySpecies) this.state.fishing.caughtBySpecies = {};
+    if (!this.state.fishing.bestWeightBySpecies) this.state.fishing.bestWeightBySpecies = {};
+    return this.state.fishing;
+  }
+
+  buyFishingRod() {
+    const f = this._ensureFishingState();
+    if (f.rodOwned) return { ok: false, reason: 'already_owned' };
+    if (this.state.coins < FISHING_ROD_PRICE) {
+      return { ok: false, reason: 'insufficient_coins', cost: FISHING_ROD_PRICE };
+    }
+    this.state.coins -= FISHING_ROD_PRICE;
+    f.rodOwned = true;
+    if (!f.fishOrder && (f.fishOrderCooldown || 0) <= 0) {
+      f.fishOrder = generateFishOrder(this.state.season || 1, this.state.upgrades);
+    }
+    return { ok: true, cost: FISHING_ROD_PRICE, fishOrder: f.fishOrder };
+  }
+
+  buyFishingTackle(tackleId) {
+    const f = this._ensureFishingState();
+    if (!f.rodOwned) return { ok: false, reason: 'requires_rod' };
+    const def = FISHING_TACKLE_UPGRADES[tackleId];
+    if (!def) return { ok: false, reason: 'unknown_tackle' };
+    const curLvl = f.tackle[tackleId] || 0;
+    if (curLvl >= def.maxLevel) return { ok: false, reason: 'max_level' };
+    const cost = getFishingTackleCost(tackleId, curLvl);
+    if (cost === null || this.state.coins < cost) {
+      return { ok: false, reason: 'insufficient_coins', cost };
+    }
+    this.state.coins -= cost;
+    f.tackle[tackleId] = curLvl + 1;
+    return { ok: true, tackleId, newLevel: curLvl + 1, cost, def };
+  }
+
+  stepFishOrder(dt, rng = Math.random) {
+    const f = this._ensureFishingState();
+    if (!f.rodOwned) return { active: false };
+    if (f.fishOrder) return { active: true, order: f.fishOrder };
+    f.fishOrderCooldown = Math.max(0, (f.fishOrderCooldown || 0) - Math.max(0, dt));
+    if (f.fishOrderCooldown <= 0) {
+      f.fishOrder = generateFishOrder(this.state.season || 1, this.state.upgrades, rng);
+      return { spawned: true, order: f.fishOrder };
+    }
+    return { active: false, cooldown: f.fishOrderCooldown };
+  }
+
+  fulfillFishOrder() {
+    const f = this._ensureFishingState();
+    if (!f.rodOwned) return { ok: false, reason: 'requires_rod' };
+    const ord = f.fishOrder;
+    if (!ord) return { ok: false, reason: 'no_order', cooldown: f.fishOrderCooldown || 0 };
+    const avail = this.state.fishInventory || 0;
+    if (avail < ord.fishRequired) {
+      return { ok: false, reason: 'insufficient_fish', required: ord.fishRequired, available: avail };
+    }
+    this.state.fishInventory = Math.max(0, avail - ord.fishRequired);
+    this.state.coins += ord.reward;
+    this.state.stats.totalCoinsEarned = (this.state.stats.totalCoinsEarned || 0) + ord.reward;
+    f.fishOrder = null;
+    f.fishOrderCooldown = FISH_ORDER_COOLDOWN_SEC;
+    return { ok: true, order: ord, remainingFish: this.state.fishInventory, cooldown: FISH_ORDER_COOLDOWN_SEC };
+  }
+
+  addCaughtFish(speciesId, weightKg = 1.0, fishValue = 1) {
+    const s = this.state;
+    const val = Math.max(1, Math.floor(fishValue || 1));
+    s.fishInventory = (s.fishInventory || 0) + val;
+    const f = this._ensureFishingState();
+    f.totalCaught = (f.totalCaught || 0) + 1;
+    const w = Math.max(0, Number(weightKg) || 0);
+    if (w > (f.bestWeightKg || 0)) {
+      f.bestWeightKg = w;
+      f.bestSpeciesId = speciesId;
+    }
+    f.caughtBySpecies[speciesId] = (f.caughtBySpecies[speciesId] || 0) + 1;
+    if (w > (f.bestWeightBySpecies[speciesId] || 0)) {
+      f.bestWeightBySpecies[speciesId] = w;
+    }
+    return { totalFish: s.fishInventory, added: val };
+  }
+
   stepBakery(dt) {
     const s = this.state;
     const result = { loavesBaked: 0, coinsAutoSold: 0 };
     const recipe = getRecipeById(s.activeRecipeId || 'country_loaf');
     const wheatCost = recipe.wheatCost || WHEAT_PER_LOAF;
-    if (s.bakeryHopperWheat < wheatCost) {
+    const fishCost = recipe.fishCost || 0;
+    if (s.bakeryHopperWheat < wheatCost || (fishCost > 0 && (s.fishInventory || 0) < fishCost)) {
       s.bakeryBakeProgress = 0;
       return result;
     }
@@ -841,28 +1062,68 @@ export class GameStateStore {
     const maxBatch = getOvenBatchLoaves(s.upgrades);
     s.bakeryBakeProgress += dt;
 
-    while (s.bakeryBakeProgress >= cycleTime && s.bakeryHopperWheat >= wheatCost) {
+    while (
+      s.bakeryBakeProgress >= cycleTime &&
+      s.bakeryHopperWheat >= wheatCost &&
+      (fishCost === 0 || (s.fishInventory || 0) >= fishCost)
+    ) {
       s.bakeryBakeProgress -= cycleTime;
-      const possibleLoaves = Math.floor(s.bakeryHopperWheat / wheatCost);
+      let possibleLoaves = Math.floor(s.bakeryHopperWheat / wheatCost);
+      if (fishCost > 0) {
+        possibleLoaves = Math.min(possibleLoaves, Math.floor((s.fishInventory || 0) / fishCost));
+      }
       const baked = Math.min(maxBatch, possibleLoaves);
       if (baked <= 0) break;
 
       s.bakeryHopperWheat -= baked * wheatCost;
+      if (fishCost > 0) {
+        s.fishInventory = Math.max(0, (s.fishInventory || 0) - baked * fishCost);
+      }
       s.bakeryReadyLoaves += baked;
+      if (!s.bakeryReadyByRecipe || typeof s.bakeryReadyByRecipe !== 'object') {
+        s.bakeryReadyByRecipe = { country_loaf: 0, sweet_karavay: 0, honey_pie: 0, fish_pie: 0 };
+      }
+      s.bakeryReadyByRecipe[recipe.id] = (s.bakeryReadyByRecipe[recipe.id] || 0) + baked;
       s.stats.totalLoavesBaked += baked;
+      if (recipe.id === 'fish_pie') {
+        s.stats.fishPiesBaked = (s.stats.fishPiesBaked || 0) + baked;
+      }
       result.loavesBaked += baked;
     }
 
     return result;
   }
 
+  getReadyBreadPayout() {
+    const s = this.state;
+    const loaves = s.bakeryReadyLoaves || 0;
+    if (loaves <= 0) return { loaves: 0, coins: 0, priceEach: this.getCurrentBreadPrice() };
+    const byRec = s.bakeryReadyByRecipe;
+    let tracked = 0;
+    let earned = 0;
+    if (byRec && typeof byRec === 'object') {
+      for (const rec of BAKERY_RECIPES) {
+        const cnt = Math.max(0, Math.floor(Number(byRec[rec.id]) || 0));
+        if (cnt > 0) {
+          tracked += cnt;
+          earned += cnt * getRecipeSellPrice(s.upgrades, rec.id, this.market.multiplier, s.foundArtifacts);
+        }
+      }
+    }
+    if (tracked < loaves) {
+      const fallbackRec = tracked === 0 ? (s.activeRecipeId || 'country_loaf') : 'country_loaf';
+      earned += (loaves - tracked) * getRecipeSellPrice(s.upgrades, fallbackRec, this.market.multiplier, s.foundArtifacts);
+    }
+    const priceEach = Math.max(1, Math.round(earned / loaves));
+    return { loaves, coins: earned, priceEach };
+  }
+
   sellReadyBread() {
     const s = this.state;
-    const loaves = s.bakeryReadyLoaves;
-    if (loaves <= 0) return { loaves: 0, coins: 0, priceEach: this.getCurrentBreadPrice() };
-    const priceEach = this.getCurrentBreadPrice();
-    const earned = loaves * priceEach;
+    const { loaves, coins: earned, priceEach } = this.getReadyBreadPayout();
+    if (loaves <= 0) return { loaves: 0, coins: 0, priceEach };
     s.bakeryReadyLoaves = 0;
+    s.bakeryReadyByRecipe = { country_loaf: 0, sweet_karavay: 0, honey_pie: 0, fish_pie: 0 };
     s.coins += earned;
     s.stats.totalCoinsEarned += earned;
     s.onboarding.soldFirstBread = true;
@@ -947,13 +1208,17 @@ export class GameStateStore {
       bakeryHopperWheat: s.bakeryHopperWheat || 0,
       bakeryBakeProgress: s.bakeryBakeProgress || 0,
       bakeryReadyLoaves: s.bakeryReadyLoaves || 0,
+      bakeryReadyByRecipe: JSON.parse(JSON.stringify(s.bakeryReadyByRecipe || { country_loaf: 0, sweet_karavay: 0, honey_pie: 0, fish_pie: 0 })),
       activeRecipeId: s.activeRecipeId || 'country_loaf',
-      unlockedRecipes: [...(s.unlockedRecipes || ['country_loaf'])],
+      fishInventory: s.fishInventory || 0,
+      fishing: JSON.parse(JSON.stringify(s.fishing || { totalCaught: 0, bestWeightKg: 0, bestSpeciesId: null, caughtBySpecies: {} })),
+      unlockedRecipes: [...(s.unlockedRecipes || ['country_loaf', 'fish_pie'])],
       vehiclePaint: s.cosmetics?.vehiclePaint || 'classic_red',
       fenceStyle: s.cosmetics?.fenceStyle || 'classic_ranch',
       ownedPaints: [...(s.cosmetics?.ownedPaints || ['classic_red'])],
       ownedDecor: [...(s.cosmetics?.ownedDecor || [])],
       season: s.season || 1,
+      finaleCelebratedSeason: s.finaleCelebratedSeason || 0,
       barn: JSON.parse(JSON.stringify(s.barn || { stage: 0, modules: [] })),
       ownedAttachments: [...(s.ownedAttachments || ['none'])],
       activeAttachmentId: s.activeAttachmentId || 'none',
@@ -968,7 +1233,8 @@ export class GameStateStore {
     const personalTools = clone.ownedTools.filter((id) => id !== 'mini_tractor' && id !== 'combine_harvester');
     clone.ownedTools = Array.from(new Set([...personalTools, ...(soloBackup.sharedVehicles || [])]));
     if (!clone.ownedTools.includes(clone.equippedToolId)) {
-      clone.equippedToolId = this.getBestHandToolId();
+      const handIds = ['golden_scythe', 'steel_scythe', 'rusty_scythe', 'sickle', 'hands'];
+      clone.equippedToolId = handIds.find((id) => clone.ownedTools.includes(id)) || 'hands';
     }
     clone.parkedVehicles = JSON.parse(JSON.stringify(soloBackup.parkedVehicles || { mini_tractor: null, combine_harvester: null }));
     clone.upgrades.baleTrailer = soloBackup.baleTrailerLvl || 0;
@@ -981,8 +1247,11 @@ export class GameStateStore {
     clone.bakeryHopperWheat = soloBackup.bakeryHopperWheat || 0;
     clone.bakeryBakeProgress = soloBackup.bakeryBakeProgress || 0;
     clone.bakeryReadyLoaves = soloBackup.bakeryReadyLoaves || 0;
+    clone.bakeryReadyByRecipe = JSON.parse(JSON.stringify(soloBackup.bakeryReadyByRecipe || { country_loaf: clone.bakeryReadyLoaves, sweet_karavay: 0, honey_pie: 0, fish_pie: 0 }));
     clone.activeRecipeId = soloBackup.activeRecipeId || 'country_loaf';
-    clone.unlockedRecipes = [...(soloBackup.unlockedRecipes || ['country_loaf'])];
+    clone.fishInventory = soloBackup.fishInventory || 0;
+    if (soloBackup.fishing) clone.fishing = JSON.parse(JSON.stringify(soloBackup.fishing));
+    clone.unlockedRecipes = Array.from(new Set(['country_loaf', 'fish_pie', ...(soloBackup.unlockedRecipes || [])]));
     if (clone.cosmetics) {
       clone.cosmetics.vehiclePaint = soloBackup.vehiclePaint || 'classic_red';
       clone.cosmetics.fenceStyle = soloBackup.fenceStyle || 'classic_ranch';
@@ -990,6 +1259,7 @@ export class GameStateStore {
       clone.cosmetics.ownedDecor = [...(soloBackup.ownedDecor || [])];
     }
     clone.season = soloBackup.season || 1;
+    clone.finaleCelebratedSeason = soloBackup.finaleCelebratedSeason || 0;
     if (soloBackup.barn) clone.barn = JSON.parse(JSON.stringify(soloBackup.barn));
     if (soloBackup.ownedAttachments) clone.ownedAttachments = [...soloBackup.ownedAttachments];
     if (soloBackup.activeAttachmentId) clone.activeAttachmentId = soloBackup.activeAttachmentId;

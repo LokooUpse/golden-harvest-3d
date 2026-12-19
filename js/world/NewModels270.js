@@ -538,7 +538,7 @@ export function buildConstructionMaterials(textures = null) {
 }
 
 /** 7. Амбар PEAK: вывеска «АМБАР», подкова, цветочные ящики, водостоки, флюгер-петушок, кованые фонари */
-export function buildBarn(stage = 4, { cutaway = false, textures = null, modules = null } = {}) {
+export function buildBarn(stage = 4, { cutaway = false, textures = null, modules = null, hideDefaultVane = false } = {}) {
   const p = getPalette(textures);
   const hasMod = (id) => !Array.isArray(modules) || modules.includes(id);
   const g = new THREE.Group();
@@ -699,6 +699,7 @@ export function buildBarn(stage = 4, { cutaway = false, textures = null, modules
     cupRoof.rotation.y = Math.PI / 4;
     g.add(cupRoof);
 
+    if (!hideDefaultVane) {
     // Флюгер-петушок
     addCyl(g, 0.04, 0.04, 1.15, 8, 0, H + 6.80, 0, p.darkMetal);
     addBox(g, 0.95, 0.04, 0.04, 0, H + 6.72, 0, p.darkMetal);
@@ -709,6 +710,7 @@ export function buildBarn(stage = 4, { cutaway = false, textures = null, modules
     addSphere(g, 0.09, 8, 6, 0.20, H + 7.42, 0, p.gold);
     addBox(g, 0.10, 0.08, 0.04, 0.21, H + 7.52, 0, p.machineryRed); // гребешок
     addBox(g, 0.24, 0.14, 0.04, -0.22, H + 7.42, 0, p.gold, 0, 0, -0.45); // пышный хвост
+    }
 
     // Балка-лебёдка с блоком и крюком
     addBox(g, 0.26, 0.26, 1.60, 0, H + 3.85, D/2 + 0.52, p.darkWood);
