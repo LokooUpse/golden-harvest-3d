@@ -87,7 +87,7 @@ if ('serviceWorker' in navigator) {
   if (isLocal) {
     navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
   } else {
-    navigator.serviceWorker.register('./sw.js?v=3.4.2').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.4.4').catch(() => {});
   }
 }
 
@@ -1528,10 +1528,12 @@ async function boot() {
   sunLight = new THREE.DirectionalLight(0xfff5d6, 1.85);
   sunLight.position.set(46, 72, 48);
   sunLight.castShadow = settings.shadows;
-  sunLight.shadow.mapSize.set(settings.shadowMapSize, settings.shadowMapSize);
+  const minPresetShadow = settings.preset === 'low' ? 1024 : settings.preset === 'medium' ? 1536 : 2048;
+  const effShadowSize = Math.min(rendererCtx.maxTextureSize || 2048, Math.max(settings.shadowMapSize || minPresetShadow, minPresetShadow));
+  sunLight.shadow.mapSize.set(effShadowSize, effShadowSize);
   sunLight.shadow.camera.near = 10;
   sunLight.shadow.camera.far = 190;
-  const SHADOW_FRUSTUM_HALF = 34;
+  const SHADOW_FRUSTUM_HALF = 28;
   // Безопасный ~24 Hz троттлинг shadowMap ТОЛЬКО на WebGL/Legacy (WebGPURenderer всегда autoUpdate = true!)
   const useThrottledLegacyShadows = !rendererCtx.isNodeRenderer && Boolean(rendererCtx.renderer?.shadowMap);
   if (useThrottledLegacyShadows) {
@@ -1545,8 +1547,9 @@ async function boot() {
   sunLight.shadow.camera.right = SHADOW_FRUSTUM_HALF;
   sunLight.shadow.camera.top = SHADOW_FRUSTUM_HALF;
   sunLight.shadow.camera.bottom = -SHADOW_FRUSTUM_HALF;
-  sunLight.shadow.bias = -0.0006;
-  sunLight.shadow.normalBias = 0.045;
+  sunLight.shadow.bias = -0.00035;
+  sunLight.shadow.normalBias = 0.028;
+  sunLight.shadow.radius = 2.5;
   scene.add(sunLight);
   scene.add(sunLight.target);
 

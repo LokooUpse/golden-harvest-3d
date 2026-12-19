@@ -1,6 +1,6 @@
 {
   "name": "golden-harvest-3d",
-  "version": "3.4.2",
+  "version": "3.4.4",
   "description": "Золотая Жатва 3D — мультяшная 3D-игра про косьбу гигантского пшеничного поля на Three.js WebGPU + TSL",
   "scripts": {
     "test": "node tests/game.test.mjs",

@@ -1016,6 +1016,61 @@ export class FarmWorld {
     ground.userData.noOutline = true;
     this.root.add(ground);
 
+    if (!this.terrainBundle.isTSL) {
+      // Для Legacy WebGLRenderer добавляем каменную брусчатку хаба и внешнее кольцо зелёной травы
+      const cobbleTex = this.textures?.cobble ? this.textures.cobble.clone() : null;
+      if (cobbleTex) {
+        cobbleTex.wrapS = THREE.RepeatWrapping;
+        cobbleTex.wrapT = THREE.RepeatWrapping;
+        cobbleTex.repeat.set(9, 9);
+        cobbleTex.needsUpdate = true;
+      }
+      const hubGeo = new THREE.CircleGeometry(15.2, 48);
+      hubGeo.rotateX(-Math.PI / 2);
+      const hubMat = new THREE.MeshLambertMaterial({
+        map: cobbleTex,
+        color: cobbleTex ? 0xffffff : 0xcbc2b2,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1
+      });
+      const hubFloor = new THREE.Mesh(hubGeo, hubMat);
+      hubFloor.position.y = 0.018;
+      hubFloor.receiveShadow = true;
+      hubFloor.userData.noOutline = true;
+      this.root.add(hubFloor);
+
+      // Мягкая каменная окантовка двора хаба
+      const rimGeo = new THREE.RingGeometry(14.8, 15.8, 48);
+      rimGeo.rotateX(-Math.PI / 2);
+      const rimMat = new THREE.MeshLambertMaterial({
+        color: 0xa69b86,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2
+      });
+      const hubRim = new THREE.Mesh(rimGeo, rimMat);
+      hubRim.position.y = 0.022;
+      hubRim.receiveShadow = true;
+      hubRim.userData.noOutline = true;
+      this.root.add(hubRim);
+
+      // Внешний зелёный луг за пределами пшеничного поля
+      const grassRingGeo = new THREE.RingGeometry(88, 175, 48);
+      grassRingGeo.rotateX(-Math.PI / 2);
+      const grassRingMat = new THREE.MeshLambertMaterial({
+        color: 0x6ab344,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1
+      });
+      const grassRing = new THREE.Mesh(grassRingGeo, grassRingMat);
+      grassRing.position.y = 0.015;
+      grassRing.receiveShadow = true;
+      grassRing.userData.noOutline = true;
+      this.root.add(grassRing);
+    }
+
     const hillMat = this._mat({ color: 0x62b042, rimColor: 0xd9ff99, rimStrength: 0.18 });
     const hillCount = 18;
     for (let i = 0; i < hillCount; i++) {

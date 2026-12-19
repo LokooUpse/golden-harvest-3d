@@ -606,6 +606,8 @@ export function createCartoonMaterial(rendererCtx, textures, {
   return toonMat;
 }
 
+let _softCircleTex = null;
+
 export function createSoftParticleMaterial(rendererCtx, tintHex = 0xfff8e6, opacity = 0.85) {
   if (rendererCtx?.isNodeRenderer && rendererCtx.webgpuMod?.MeshBasicNodeMaterial && rendererCtx.tslMod) {
     try {
@@ -630,10 +632,28 @@ export function createSoftParticleMaterial(rendererCtx, tintHex = 0xfff8e6, opac
     }
   }
 
+  if (!_softCircleTex && typeof document !== 'undefined') {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    g.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+    g.addColorStop(0.45, 'rgba(255,255,255,0.85)');
+    g.addColorStop(0.82, 'rgba(255,255,255,0.22)');
+    g.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    _softCircleTex = new THREE.CanvasTexture(c);
+    _softCircleTex.colorSpace = THREE.SRGBColorSpace;
+  }
+
   return new THREE.MeshBasicMaterial({
     color: tintHex,
+    map: _softCircleTex || null,
     transparent: true,
     opacity,
+    alphaTest: 0.02,
     depthWrite: false,
     side: THREE.DoubleSide
   });

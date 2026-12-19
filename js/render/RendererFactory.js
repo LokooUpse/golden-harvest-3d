@@ -192,7 +192,7 @@ export async function createRendererContext({
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.06;
   renderer.shadowMap.enabled = !!shadowsEnabled;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.type = isNodeRenderer ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
   if (container && renderer.domElement) {
     container.innerHTML = '';
