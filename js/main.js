@@ -87,7 +87,7 @@ if ('serviceWorker' in navigator) {
   if (isLocal) {
     navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
   } else {
-    navigator.serviceWorker.register('./sw.js?v=3.4.4').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.5.0').catch(() => {});
   }
 }
 

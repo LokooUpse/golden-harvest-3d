@@ -9,6 +9,7 @@
 import { createTextures280 } from '../render/CartoonTextures280.js';
 import { createTextures290 } from '../render/CartoonTextures290.js';
 import { createTextures300 } from '../render/CartoonTextures300.js';
+import { buildBeachAndLake350 } from './BeachLake350.js';
 import { mergeStaticGroupByMaterial, freezeStaticMatrices } from '../render/StaticBatcher.js';
 import { buildNrg500_300, buildShop300, buildWell300 } from './Models300.js';
 import { buildArtifact300 } from './Artifacts300.js';
@@ -237,7 +238,7 @@ export class FarmWorld {
 
     this.textures280 = createTextures280(4);
     this.textures290 = createTextures290();
-    this.textures300 = createTextures300('3.1.1');
+    this.textures300 = createTextures300('3.5.0');
     this._matCache = new Map();
     this._distanceCulledGroups = [];
     this._managedPointLights = [];
@@ -2512,133 +2513,20 @@ export class FarmWorld {
     const lz = LAKE_ZONE.z;
     const g = new THREE.Group();
 
-    const sandMat = this._mat({ color: 0xe8d29c, rimColor: 0xfff4cc, rimStrength: 0.14 });
-    const waterTex = this.textures300.get('well', 5);
-    const waterMat = this._mat({
-      map: waterTex,
-      color: 0x3ec4ea,
-      rimColor: 0xbef4ff,
-      rimStrength: 0.30,
-      usePbr: false
-    });
-    const pierWoodMat = this._mat({ map: this.textures.wood, color: 0xb57b42 });
-    const pierPostMat = this._mat({ map: this.textures.wood, color: 0x6e4220 });
-    const stoneMat = this._mat({ map: this.textures.stoneWall, color: 0xaab4ba });
-    const reedStemMat = this._mat({ color: 0x458f36 });
-    const cattailMat = this._mat({ color: 0x5c341a });
-    const lilyMat = this._mat({ color: 0x48a846, side: THREE.DoubleSide });
-    const lotusMat = this._mat({ color: 0xff8fab });
-    const lanternGlowMat = this._mat({ color: 0xffe88c, emissive: 0xffb703, emissiveIntensity: 1.1 });
-
-    // Песчаный берег озера
-    const shore = new THREE.Mesh(new THREE.CylinderGeometry(LAKE_ZONE.shoreRadius, LAKE_ZONE.shoreRadius + 0.8, 0.08, 36), sandMat);
-    shore.position.set(lx, 0.01, lz);
-    shore.receiveShadow = true;
-    shore.userData.noOutline = true;
-    g.add(shore);
-
-    // Бирюзовая озёрная гладь
-    const lakeWater = new THREE.Mesh(new THREE.CylinderGeometry(LAKE_ZONE.waterRadius, LAKE_ZONE.waterRadius, 0.10, 36), waterMat);
-    lakeWater.position.set(lx, 0.05, lz);
-    lakeWater.receiveShadow = true;
-    lakeWater.userData.noOutline = true;
-    g.add(lakeWater);
-    this._fishingLakeWater = lakeWater;
-
-    // Прибрежные валуны и камыши по периметру (батчатся в lakeDecor с сохранением обводки валунов!)
-    const lakeDecor = new THREE.Group();
-    for (let i = 0; i < 16; i++) {
-      const ang = (i / 16) * Math.PI * 2;
-      const diffPier = Math.atan2(Math.sin(ang + 2.35), Math.cos(ang + 2.35));
-      if (Math.abs(diffPier) < 0.62) continue;
-
-      const rr = LAKE_ZONE.waterRadius + 0.4 + (i % 3) * 0.65;
-      const rx = lx + Math.cos(ang) * rr;
-      const rz = lz + Math.sin(ang) * rr;
-      if (i % 2 === 0) {
-        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.65 + (i % 3) * 0.22, 1), stoneMat);
-        rock.scale.set(1.25, 0.65, 1.05);
-        rock.position.set(rx, 0.25, rz);
-        rock.rotation.y = ang;
-        lakeDecor.add(rock);
-      }
-      for (let k = 0; k < 3; k++) {
-        const cx = rx + (k - 1) * 0.24;
-        const cz = rz + ((k % 2) - 0.5) * 0.22;
-        const h = 1.25 + (k % 2) * 0.35;
-        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.036, h, 5), reedStemMat);
-        stem.position.set(cx, h * 0.5, cz);
-        stem.rotation.z = (k - 1) * 0.09;
-        stem.userData.noOutline = true;
-        lakeDecor.add(stem);
-        const head = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.26, 6), cattailMat);
-        head.position.set(cx + (k - 1) * 0.08, h - 0.14, cz);
-        head.userData.noOutline = true;
-        lakeDecor.add(head);
-      }
-    }
-
-    // Кувшинки и розовые лотосы на воде
-    const lilySpots = [
-      [lx + 3.2, lz + 2.8], [lx + 4.4, lz - 1.6], [lx - 2.4, lz + 5.2],
-      [lx + 1.1, lz - 4.8], [lx - 4.8, lz + 1.8]
-    ];
-    for (let i = 0; i < lilySpots.length; i++) {
-      const [px, pz] = lilySpots[i];
-      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.03, 12, 1, false, 0.3, Math.PI * 1.82), lilyMat);
-      pad.position.set(px, 0.115, pz);
-      pad.rotation.y = i * 1.3;
-      pad.userData.noOutline = true;
-      lakeDecor.add(pad);
-      if (i % 2 === 0) {
-        const fl = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16, 0), lotusMat);
-        fl.scale.set(1.1, 0.65, 1.1);
-        fl.position.set(px, 0.19, pz);
-        fl.userData.noOutline = true;
-        lakeDecor.add(fl);
-      }
-    }
-    mergeStaticGroupByMaterial(lakeDecor, { castShadowMinSize: 0.45 });
-    this.outlineMgr.addOutlineToGroup(lakeDecor, 0.026);
-    freezeStaticMatrices(lakeDecor);
-    g.add(lakeDecor);
-
-    // Деревянный рыболовный мосток на сваях со стороны поля к воде!
-    const pierGroup = new THREE.Group();
-    const pierYaw = Math.atan2(lx - 48.0, lz - 40.0);
-    pierGroup.position.set(49.2, 0, 41.2);
-    pierGroup.rotation.y = pierYaw;
-
-    for (let i = 0; i < 10; i++) {
-      const plank = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.12, 0.48), pierWoodMat);
-      plank.position.set(0, 0.22, -2.2 + i * 0.52);
-      plank.receiveShadow = true;
-      plank.castShadow = true;
-      pierGroup.add(plank);
-    }
-    for (const sx of [-2.05, 2.05]) {
-      for (const sz of [-2.0, 0.3, 2.55]) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.05, 8), pierPostMat);
-        post.position.set(sx, 0.38, sz);
-        pierGroup.add(post);
-      }
-    }
-    const lampPost = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 2.6, 8), pierPostMat);
-    lampPost.position.set(-2.15, 1.3, -2.0);
-    pierGroup.add(lampPost);
-    const lampGlow = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), lanternGlowMat);
-    lampGlow.position.set(-2.15, 2.68, -2.0);
-    lampGlow.userData.noOutline = true;
-    lampGlow.userData.noShadow = true;
-    pierGroup.add(lampGlow);
-    const pierLight = new THREE.PointLight(0xffcf70, 1.4, 15, 1.5);
-    pierLight.position.set(-2.15, 2.75, -2.0);
-    pierGroup.add(pierLight);
-
-    mergeStaticGroupByMaterial(pierGroup, { castShadowMinSize: 0.35 });
-    this.outlineMgr.addOutlineToGroup(pierGroup, 0.024);
-    freezeStaticMatrices(pierGroup);
-    g.add(pierGroup);
+    // v3.5.0: Одобренный 3-зонный солнечный пляж, живая 5-слойная анимированная вода,
+    // 4 варианта камышей, фонарный столб на пирсе, полая лодка, зонт с шезлонгом,
+    // полотенце с аксессуарами, ведёрко с песочным замком и пышная прибрежная флора!
+    const beachBuilt = buildBeachAndLake350(
+      (opts) => this._mat(opts),
+      this.textures300,
+      this.outlineMgr,
+      LAKE_ZONE,
+      this._distanceCulledGroups
+    );
+    g.add(beachBuilt.group);
+    this._fishingLakeWater = beachBuilt.waterMesh;
+    this._beachLake350 = beachBuilt;
+    const pierYaw = beachBuilt.pierYaw;
 
     // 2 одобренных стульчика рыбака (соло + кооп!) + полуоткрытый ящик с банками «КОЛОС»
     this.fishingRods = [];
@@ -2695,10 +2583,9 @@ export class FarmWorld {
     g.add(cooler);
 
     this.root.add(g);
-    // Точная коллизия водной глади + боковые края берега (не пускает в воду и с края мостка, оставляя стулья доступными)
-    this.obstacles.push({ x: lx + 0.4, z: lz + 0.4, r: 9.35 });
-    this.obstacles.push({ x: lx - 7.6, z: lz + 2.2, r: 3.0 });
-    this.obstacles.push({ x: lx + 2.2, z: lz - 7.6, r: 3.0 });
+    for (const ob of beachBuilt.obstacles) {
+      this.obstacles.push(ob);
+    }
   }
 
   setFishingSeatState(seatIndex, rodState) {
@@ -2745,7 +2632,7 @@ export class FarmWorld {
   _buildHayBales() {
     const spots = [
       [-24, 18], [26, 20], [-28, -48], [30, -52],
-      [-55, -34], [56, -32], [-52, 46], [50, 48]
+      [-55, -34], [56, -32], [-52, 46], [32, 54]
     ];
     const strawMat = this._mat({ map: this.textures.wheat, color: 0xf4c44e });
     const twineMat = this._mat({ color: 0x6b3e1e });
@@ -2754,8 +2641,10 @@ export class FarmWorld {
     const bandGeo = new THREE.TorusGeometry(1.16, 0.055, 6, 14);
     bandGeo.rotateY(Math.PI / 2);
 
+    const lakeClearR = LAKE_ZONE.shoreRadius + 3.0;
     for (let i = 0; i < spots.length; i++) {
       const [x, z] = spots[i];
+      if (Math.hypot(x - LAKE_ZONE.x, z - LAKE_ZONE.z) < lakeClearR) continue;
       const g = new THREE.Group();
       g.position.set(x, 1.1, z);
       g.rotation.y = i * 0.9;
@@ -3742,6 +3631,9 @@ export class FarmWorld {
     }
     if (this.skyBundle?.uniforms?.uTime) {
       this.skyBundle.uniforms.uTime.value = elapsed;
+    }
+    if (this._beachLake350) {
+      this._beachLake350.update(dt, elapsed, this._eveningLevel || 0);
     }
 
     if (this.windmillBlades) {
