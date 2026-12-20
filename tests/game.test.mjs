@@ -22,7 +22,7 @@ const gameStateMod = await import(
 console.log('Running Golden Harvest 3D v4.0.0 unit tests...');
 
 // 1. Линейка инструментов, жёсткий ребаланс экономики и медленная техника
-assert.equal(balance.GAME_VERSION, '4.0.2');
+assert.equal(balance.GAME_VERSION, '4.1.1');
 assert.equal(balance.TOOLS.length, 6);
 assert.equal(balance.TOOLS[0].id, 'rusty_scythe');
 assert.equal(balance.TOOLS[3].id, 'brushcutter');
@@ -938,7 +938,7 @@ assert.ok(mainSrc.includes("screenState === 'barn'"), 'Escape должен за�
 // 20. Статический аудит v2.7.8: защита от регрессий (unlockPointer, SVG-иконки, свет амбара, защита кооп-гостя)
 assert.ok(!mainSrc.includes('unlockPointer('), 'В main.js не должно быть несуществующего playerCtrl.unlockPointer()');
 assert.ok(!fwSrc.includes('nightLanternLights'), 'В FarmWorld.js свет амбара должен пушиться в this.lanternLights');
-assert.ok(mainSrc.includes('Амбар строит хост комнаты'), 'Гость в коопе не должен тратить свои ресурсы на амбар хоста');
+assert.ok(mainSrc.includes("sendSharedUnlock('barn_stage'"), 'Постройка Амбара должна синхронизироваться между игроками в коопе');
 
 const iconsSrc = fs.readFileSync(path.join(rootDir, 'js/ui/CartoonIcons.js'), 'utf8');
 const validIcons = new Set([...iconsSrc.matchAll(/^\s*([a-z0-9_]+):\s*`/gm)].map((m) => m[1]));
@@ -959,7 +959,7 @@ assert.ok(!mainSrc.includes('+15% к урожаю навсегда'), 'В main.j
 const wfSrc = fs.readFileSync(path.join(rootDir, 'js/world/WheatField.js'), 'utf8');
 assert.ok(wfSrc.includes('this.cultivated?.fill(0)') && wfSrc.includes('this.regrowAt?.fill(0)'), 'replantAll должен сбрасывать культивацию и таймеры отрастания');
 assert.ok(mainSrc.includes("coopSession.sendTrailerLoad('mini_tractor', [actualBaleVal])"), 'Пресс-подборщик должен синхронизировать автопогруженный тюк в коопе');
-assert.ok(mainSrc.includes('Навесные модули на трактор ставит хост комнаты'), 'Гость в коопе не должен тратить свои монеты на модули хоста');
+assert.ok(mainSrc.includes("sendSharedUnlock('attachment'"), 'Навесные модули трактора должны синхронизироваться в коопе');
 const migratedZero = gameStateMod.migrateSaveData({
   version: '2.7.8',
   constructionContract: { id: 'cc_z', type: 'harvest_wheat', title: 'Тест', target: 100, progress: 0, rewardMaterials: { timber: 3, bricks: 0, blueprints: 0 } }
@@ -1229,7 +1229,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 
 // === v3.3.0: Категория Г — Динамическая погода, настройки и бонус редкой рыбы в дождь ===
 {
-  assert.equal(balance.GAME_VERSION, '4.0.2', 'Версия должна быть 4.0.0');
+  assert.equal(balance.GAME_VERSION, '4.1.1', 'Версия должна быть 4.0.0');
   const defCfg = graphics.createDefaultSettings();
   assert.equal(defCfg.weatherMode, 'auto', 'По умолчанию погода в режиме auto');
 
@@ -1560,5 +1560,90 @@ console.log('✅ All v3.9.5 unit + 3D smoke + static audit tests passed!');
   const apiaryModelSrc = fs.readFileSync(path.join(rootDir, 'js/render/ApiaryModels400.js'), 'utf8');
   assert.ok(!/ctx\.roundRect\s*\(/.test(apiaryModelSrc), 'ApiaryModels400.js не должен полагаться на ctx.roundRect');
 
-  console.log('PASS: v4.0.1 Windmill Stages + Apiary + Honey Pie + Live Market + Economy Rebalance + Render Hotfix!');
+  // 8. v4.1.0 Мультиплеер: проверка отсутствия дюпа монет, сохранности личной удочки/снастей, реконнекта и синхронизации
+  const hostStore = new gameStateMod.GameStateStore();
+  hostStore.state.coins = 500;
+  hostStore.state.bakeryReadyLoaves = 5;
+  hostStore.state.bakeryReadyByRecipe = { country_loaf: 5, sweet_karavay: 0, honey_pie: 0, fish_pie: 0 };
+  const hostCoinsBefore = hostStore.state.coins;
+  const guestSellRes = hostStore.sellReadyBread({ creditCoins: false });
+  assert.ok(guestSellRes.coins > 0, 'Продажа гостя должна вернуть монеты для sell_grant');
+  assert.equal(hostStore.state.coins, hostCoinsBefore, 'При продаже гостя монеты НЕ должны начисляться хосту');
+  assert.equal(hostStore.state.bakeryReadyLoaves, 0, 'Хлеб с прилавка хоста списан');
+
+  // Личная удочка и снасти гостя НЕ теряются при изоляции/восстановлении soloFarmBackup
+  const guestStore = new gameStateMod.GameStateStore();
+  guestStore.state.coins = 5000;
+  const soloBackup = guestStore.captureSoloFarmBackup();
+  assert.equal(guestStore.state.fishing.rodOwned, false);
+  const rodRes = guestStore.buyFishingRod();
+  assert.equal(rodRes.ok, true);
+  const tackRes = guestStore.buyFishingTackle('reel');
+  assert.equal(tackRes.ok, true);
+  const isolated = guestStore.buildIsolatedSoloSave(soloBackup);
+  assert.equal(isolated.fishing.rodOwned, true, 'Купленная в коопе удочка должна сохраняться в личном сейве гостя');
+  assert.equal(isolated.fishing.tackle.reel, 1, 'Купленные в коопе снасти должны сохраняться в личном сейве гостя');
+  guestStore.restoreSoloFarmBackup(soloBackup);
+  assert.equal(guestStore.state.fishing.rodOwned, true, 'После выхода из коопа удочка гостя остаётся при нём');
+
+  // CoopSession: реконнект хоста с новым playerId, markDisconnected и синхронизация пасеки/замка/регенерации
+  const hostOut = [];
+  const guestOut = [];
+  let apiaryResult = null;
+  let regrowGot = null;
+  let sandcastleGot = null;
+  const hSess = new coopMod.CoopSession({
+    playerId: 'host_1',
+    playerName: 'Host',
+    isHost: true,
+    roomCode: 'TEST',
+    sendFn: (m) => hostOut.push(m),
+    handlers: {
+      onBuildFullSnapshot: () => ({ windmillStage: 2, season: 1 }),
+      onRemoteApiaryHarvestRequest: (idx, ok) => ({ ok: true, harvested: ok, totalHoney: ok ? 1 : 0 }),
+      onRemoteSandcastleState: (intact) => { sandcastleGot = intact; }
+    }
+  });
+  const gSess = new coopMod.CoopSession({
+    playerId: 'guest_1',
+    playerName: 'Guest',
+    isHost: false,
+    roomCode: 'TEST',
+    sendFn: (m) => guestOut.push(m),
+    handlers: {
+      onApiaryHarvestResult: (r) => { apiaryResult = r; },
+      onRemoteFieldRegrow: (idxs) => { regrowGot = idxs; }
+    }
+  });
+  hSess.markConnected();
+  gSess.markConnected();
+  // Доставляем host_hello и join_req
+  for (const m of hostOut.splice(0)) gSess.handleMessage(m);
+  for (const m of guestOut.splice(0)) hSess.handleMessage(m);
+  for (const m of hostOut.splice(0)) gSess.handleMessage(m);
+  assert.equal(gSess.hostId, 'host_1');
+
+  // Хост перезашёл с новым playerId = 'host_2' -> гость обязан переключиться на 'host_2'
+  gSess.handleMessage({ k: 'host_hello', pid: 'host_2', name: 'Host' });
+  assert.equal(gSess.hostId, 'host_2', 'Гость должен принимать нового хоста после перезахода хоста');
+
+  // Проверка harvest пасеки, регенерации и песочного замка
+  gSess.hostId = 'host_1';
+  gSess.requestApiaryHarvest(0, true);
+  for (const m of guestOut.splice(0)) hSess.handleMessage(m);
+  for (const m of hostOut.splice(0)) gSess.handleMessage(m);
+  assert.ok(apiaryResult && apiaryResult.harvested && apiaryResult.totalHoney === 1, 'Сбор мёда гостем синхронизируется через хоста');
+
+  hSess.sendFieldRegrow([10, 20, 30]);
+  for (const m of hostOut.splice(0)) gSess.handleMessage(m);
+  assert.deepEqual(regrowGot, [10, 20, 30], 'Отросшая пшеница синхронизируется к гостю');
+
+  gSess.sendSandcastleState(false);
+  for (const m of guestOut.splice(0)) hSess.handleMessage(m);
+  assert.equal(sandcastleGot, false, 'Слом песочного замка доходит до хоста');
+
+  gSess.markDisconnected();
+  assert.equal(gSess.connected, false, 'markDisconnected обязан сбрасывать connected=false');
+
+  console.log('PASS: v4.1.0 Multiplayer Overhaul + Windmill + Apiary + Live Market + Economy Rebalance!');
 }

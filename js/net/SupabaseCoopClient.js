@@ -76,8 +76,74 @@ export class SupabaseRealtimeTransport {
     this.refCounter = 1;
     this.joinRef = null;
     this.heartbeatTimer = null;
+    this.reconnectTimer = null;
+    this.reconnectAttempt = 0;
+    this.maxReconnectAttempts = 8;
+    this.lastActivityAt = Date.now();
     this.connected = false;
     this._closedByUser = false;
+
+    this._onVisibility = () => {
+      if (this._closedByUser || typeof document === 'undefined') return;
+      if (!document.hidden && (!this.ws || (this.ws.readyState !== WebSocket.OPEN && this.ws.readyState !== WebSocket.CONNECTING))) {
+        this.reconnectAttempt = 0;
+        this._scheduleReconnect(350);
+      }
+    };
+    this._onOnline = () => {
+      if (this._closedByUser) return;
+      if (!this.ws || (this.ws.readyState !== WebSocket.OPEN && this.ws.readyState !== WebSocket.CONNECTING)) {
+        this.reconnectAttempt = 0;
+        this._scheduleReconnect(400);
+      }
+    };
+  }
+
+  _bindBrowserListeners() {
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this._onVisibility);
+      document.addEventListener('visibilitychange', this._onVisibility);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this._onOnline);
+      window.addEventListener('online', this._onOnline);
+    }
+  }
+
+  _unbindBrowserListeners() {
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this._onVisibility);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this._onOnline);
+    }
+  }
+
+  _clearTimers() {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  _scheduleReconnect(delayMs = null) {
+    if (this._closedByUser) return;
+    if (this.reconnectTimer) return;
+    if (this.reconnectAttempt >= this.maxReconnectAttempts) {
+      this.onStatus('failed', 'Связь с Supabase потеряна (превышено число попыток)');
+      return;
+    }
+    const backoff = delayMs !== null ? delayMs : Math.min(8000, Math.round(1200 * Math.pow(1.65, this.reconnectAttempt)));
+    this.reconnectAttempt += 1;
+    this.onStatus('reconnecting', `Переподключение (${this.reconnectAttempt}/${this.maxReconnectAttempts})...`);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this._closedByUser) this._openSocket(true);
+    }, backoff);
   }
 
   connect() {
@@ -87,16 +153,35 @@ export class SupabaseRealtimeTransport {
       return false;
     }
     this._closedByUser = false;
-    this.onStatus('connecting', `Подключение к комнате ${this.roomCode}...`);
+    this.reconnectAttempt = 0;
+    this._bindBrowserListeners();
+    return this._openSocket(false);
+  }
 
+  _openSocket(isReconnect = false) {
+    const wsUrl = buildSupabaseRealtimeWsUrl(this.url, this.anonKey);
+    if (!wsUrl || !this.roomCode) return false;
+    this._clearTimers();
+    if (this.ws) {
+      try { this.ws.onopen = this.ws.onmessage = this.ws.onerror = this.ws.onclose = null; this.ws.close(); } catch (_) {}
+      this.ws = null;
+    }
+    if (!isReconnect) {
+      this.onStatus('connecting', `Подключение к комнате ${this.roomCode}...`);
+    }
+
+    let ws;
     try {
-      this.ws = new WebSocket(wsUrl);
+      ws = new WebSocket(wsUrl);
+      this.ws = ws;
     } catch (err) {
       this.onStatus('error', `Ошибка WebSocket: ${err?.message || err}`);
       return false;
     }
 
-    this.ws.addEventListener('open', () => {
+    ws.addEventListener('open', () => {
+      if (this.ws !== ws) return;
+      this.lastActivityAt = Date.now();
       this.joinRef = String(this.refCounter++);
       this._sendFrame({
         topic: this.topic,
@@ -109,8 +194,14 @@ export class SupabaseRealtimeTransport {
         ref: this.joinRef
       });
 
+      // 15 сек heartbeat (на Android Firefox 25с часто пробивает 30с таймаут Phoenix) + watchdog 38с
       this.heartbeatTimer = setInterval(() => {
-        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        if (this.ws !== ws) return;
+        if (Date.now() - this.lastActivityAt > 38000) {
+          try { ws.close(); } catch (_) {}
+          return;
+        }
+        if (ws.readyState === WebSocket.OPEN) {
           this._sendFrame({
             topic: 'phoenix',
             event: 'heartbeat',
@@ -118,10 +209,12 @@ export class SupabaseRealtimeTransport {
             ref: String(this.refCounter++)
           });
         }
-      }, 25000);
+      }, 15000);
     });
 
-    this.ws.addEventListener('message', (ev) => {
+    ws.addEventListener('message', (ev) => {
+      if (this.ws !== ws) return;
+      this.lastActivityAt = Date.now();
       let frame;
       try {
         frame = JSON.parse(String(ev.data || '{}'));
@@ -131,10 +224,22 @@ export class SupabaseRealtimeTransport {
 
       if (frame.event === 'phx_reply' && frame.ref === this.joinRef) {
         if (frame.payload?.status === 'ok') {
+          const wasReconnect = this.reconnectAttempt > 0;
+          this.reconnectAttempt = 0;
           this.connected = true;
-          this.onStatus('connected', `Комната ${this.roomCode}`);
+          this.onStatus('connected', wasReconnect ? `Связь восстановлена · ${this.roomCode}` : `Комната ${this.roomCode}`);
         } else {
+          this.connected = false;
           this.onStatus('error', 'Supabase отклонил вход в канал Realtime');
+        }
+        return;
+      }
+
+      if (frame.event === 'phx_error' || frame.event === 'phx_close') {
+        this.connected = false;
+        if (!this._closedByUser) {
+          this.onStatus('disconnected', 'Канал Supabase закрыт — переподключаемся...');
+          this._scheduleReconnect();
         }
         return;
       }
@@ -144,20 +249,24 @@ export class SupabaseRealtimeTransport {
       }
     });
 
-    this.ws.addEventListener('error', () => {
-      if (!this._closedByUser) {
+    ws.addEventListener('error', () => {
+      if (this.ws !== ws || this._closedByUser) return;
+      if (this.reconnectAttempt === 0 && !this.connected) {
         this.onStatus('error', 'Не удалось подключиться к Supabase Realtime (проверь URL и Anon Key)');
       }
     });
 
-    this.ws.addEventListener('close', () => {
+    ws.addEventListener('close', () => {
+      if (this.ws !== ws) return;
+      const wasConnected = this.connected;
       this.connected = false;
       if (this.heartbeatTimer) {
         clearInterval(this.heartbeatTimer);
         this.heartbeatTimer = null;
       }
       if (!this._closedByUser) {
-        this.onStatus('disconnected', 'Соединение закрыто');
+        this.onStatus('disconnected', wasConnected ? 'Связь прервалась — переподключаемся...' : 'Соединение закрыто');
+        this._scheduleReconnect();
       }
     });
 
@@ -187,10 +296,8 @@ export class SupabaseRealtimeTransport {
   disconnect() {
     this._closedByUser = true;
     this.connected = false;
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
+    this._clearTimers();
+    this._unbindBrowserListeners();
     if (this.ws) {
       try { this.ws.close(); } catch (_) {}
       this.ws = null;
@@ -227,6 +334,8 @@ export class CoopSession {
     this._hasFullSnap = this.isHost;
     this._joinRetryAccum = 0;
     this._joinRetryCount = 0;
+    this._forceDeltaAccum = 0;
+    this._chunkTimers = [];
   }
 
   setTransport(sendFn) {
@@ -235,12 +344,22 @@ export class CoopSession {
 
   markConnected() {
     this.connected = true;
+    this._joinRetryAccum = 0;
+    this._joinRetryCount = 0;
     if (this.isHost) {
       this.hostId = this.playerId;
+      this._lastSharedSig = '';
       this.publish({ k: 'host_hello', name: this.playerName });
     } else {
+      this._hasFullSnap = false;
       this.publish({ k: 'join_req', name: this.playerName });
     }
+  }
+
+  markDisconnected() {
+    this.connected = false;
+    for (const t of this._chunkTimers) clearTimeout(t);
+    this._chunkTimers.length = 0;
   }
 
   publish(msg) {
@@ -440,6 +559,26 @@ export class CoopSession {
     this.publish({ k: 'season_reset', season: newSeason });
   }
 
+  requestApiaryHarvest(hiveIdx, success) {
+    if (this.isHost) return;
+    this.publish({ k: 'intent_apiary_harvest', idx: hiveIdx | 0, ok: success ? 1 : 0 });
+  }
+
+  sendFishOrderConsume(fishCount) {
+    const cnt = Math.max(1, Math.floor(Number(fishCount) || 0));
+    if (this.isHost) return;
+    this.publish({ k: 'intent_fish_order_consume', n: cnt });
+  }
+
+  sendFieldRegrow(indices) {
+    if (!this.isHost || !Array.isArray(indices) || indices.length === 0) return;
+    this.publish({ k: 'field_regrow', idx: indices });
+  }
+
+  sendSandcastleState(intact) {
+    this.publish({ k: this.isHost ? 'sandcastle_state' : 'intent_sandcastle_state', intact: intact ? 1 : 0 });
+  }
+
   sendBye() {
     this.publish({ k: 'bye' });
   }
@@ -449,39 +588,58 @@ export class CoopSession {
   step(dt, localPose, getSharedWorldStateFn = null) {
     if (!this.connected) return;
 
-    if (!this.isHost && !this._hasFullSnap && this._joinRetryCount < 8) {
+    if (!this.isHost && !this._hasFullSnap) {
       this._joinRetryAccum += dt;
       if (this._joinRetryAccum >= 2.0) {
         this._joinRetryAccum = 0;
-        this._joinRetryCount++;
-        this.publish({ k: 'join_req', name: this.playerName });
+        if (this._joinRetryCount < 6) {
+          this._joinRetryCount++;
+          this.publish({ k: 'join_req', name: this.playerName });
+        } else if (this._joinRetryCount === 6) {
+          this._joinRetryCount++;
+          this.handlers.onNoHostFound?.();
+        }
       }
     }
 
     if (localPose) {
       this._posAccum += dt;
-      if (this._posAccum >= 0.1) {
+      const posInterval = localPose.isMoving ? 0.12 : 0.65;
+      if (this._posAccum >= posInterval) {
         this._posAccum = 0;
         this.sendPlayerPose(localPose);
       }
     }
 
-    // Проверка таймаута отключившихся друзей (9 сек без пакетов)
+    // Проверка таймаута отключившихся друзей (12 сек без пакетов)
     const now = Date.now();
     for (const [pid, peer] of this.peers.entries()) {
-      if (now - peer.lastSeen > 9000) {
+      if (now - peer.lastSeen > 12000) {
         this._handlePeerLeave(pid, peer);
       }
     }
 
     if (this.isHost && getSharedWorldStateFn) {
       this._deltaAccum += dt;
-      if (this._deltaAccum >= 0.4) {
+      this._forceDeltaAccum += dt;
+      if (this._deltaAccum >= 0.65) {
         this._deltaAccum = 0;
         const snap = getSharedWorldStateFn();
-        const sig = JSON.stringify(snap);
-        if (sig !== this._lastSharedSig) {
+        // Исключаем плавно тикающие таймеры из сигнатуры, чтобы не спамить Supabase Broadcast каждую секунду
+        const sigObj = {
+          ...snap,
+          gameHour: Math.round((snap.gameHour || 0) * 10),
+          market: snap.market ? { label: snap.market.label, multiplier: snap.market.multiplier } : null,
+          goldenSector: snap.goldenSector ? { active: snap.goldenSector.active, x: snap.goldenSector.x, z: snap.goldenSector.z } : null,
+          apiary: snap.apiary ? {
+            hiveCount: snap.apiary.hiveCount,
+            readyMask: (snap.apiary.hives || []).map((h) => (h?.ready ? 1 : Math.floor((h?.progress || 0) / 10)))
+          } : null
+        };
+        const sig = JSON.stringify(sigObj);
+        if (sig !== this._lastSharedSig || this._forceDeltaAccum >= 5.0) {
           this._lastSharedSig = sig;
+          this._forceDeltaAccum = 0;
           this.publish({ k: 'world_delta', d: snap });
         }
       }
@@ -517,16 +675,19 @@ export class CoopSession {
     });
 
     if (typeof bitmask === 'string' && bitmask.length > 0) {
-      const chunkSize = 1800;
+      const chunkSize = 2400;
       const total = Math.ceil(bitmask.length / chunkSize);
       for (let i = 0; i < total; i++) {
-        this.publish({
-          k: 'field_chunk',
-          to: targetPid,
-          i,
-          n: total,
-          c: bitmask.slice(i * chunkSize, (i + 1) * chunkSize)
-        });
+        const slice = bitmask.slice(i * chunkSize, (i + 1) * chunkSize);
+        if (i === 0 || typeof setTimeout !== 'function') {
+          this.publish({ k: 'field_chunk', to: targetPid, i, n: total, c: slice });
+        } else {
+          const tId = setTimeout(() => {
+            if (!this.connected) return;
+            this.publish({ k: 'field_chunk', to: targetPid, i, n: total, c: slice });
+          }, i * 35);
+          this._chunkTimers.push(tId);
+        }
       }
     }
   }
@@ -711,6 +872,33 @@ export class CoopSession {
         return;
       }
 
+      if (msg.k === 'intent_apiary_harvest') {
+        const res = this.handlers.onRemoteApiaryHarvestRequest?.(msg.idx | 0, Boolean(msg.ok), pid);
+        if (res) {
+          this.publish({
+            k: 'apiary_harvest',
+            to: pid,
+            idx: msg.idx | 0,
+            ok: res.ok ? 1 : 0,
+            harvested: res.harvested ? 1 : 0,
+            totalHoney: res.totalHoney || 0
+          });
+        }
+        return;
+      }
+
+      if (msg.k === 'intent_fish_order_consume') {
+        this.handlers.onRemoteFishOrderConsume?.(Math.max(1, Math.floor(Number(msg.n) || 1)), pid);
+        return;
+      }
+
+      if (msg.k === 'intent_sandcastle_state') {
+        const intact = Boolean(msg.intact);
+        this.handlers.onRemoteSandcastleState?.(intact, pid);
+        this.publish({ k: 'sandcastle_state', intact: intact ? 1 : 0, from: pid });
+        return;
+      }
+
       if (msg.k === 'intent_season_reset') {
         const res = this.handlers.onRemoteSeasonResetRequest?.(pid);
         if (res && res.ok) {
@@ -727,11 +915,17 @@ export class CoopSession {
       this.hostId = pid;
     }
     if (msg.k === 'host_hello') {
+      const hostChanged = Boolean(this.hostId && this.hostId !== pid);
       this.hostId = pid;
-      if (!this._hasFullSnap) {
+      if (!this._hasFullSnap || hostChanged) {
+        this._hasFullSnap = false;
+        this._joinRetryCount = 0;
         this.publish({ k: 'join_req', name: this.playerName });
       }
       return;
+    }
+    if (msg.k === 'full_snap' && (!msg.to || msg.to === this.playerId)) {
+      this.hostId = pid;
     }
     if (this.hostId && pid !== this.hostId) return;
 
@@ -834,6 +1028,26 @@ export class CoopSession {
 
     if (msg.k === 'treasure_pick') {
       this.handlers.onRemoteTreasurePick?.(msg.idx, msg.by, msg.coins || 0);
+      return;
+    }
+
+    if (msg.k === 'apiary_harvest' && msg.to === this.playerId) {
+      this.handlers.onApiaryHarvestResult?.({
+        hiveIdx: msg.idx | 0,
+        ok: Boolean(msg.ok),
+        harvested: Boolean(msg.harvested),
+        totalHoney: msg.totalHoney || 0
+      });
+      return;
+    }
+
+    if (msg.k === 'field_regrow' && Array.isArray(msg.idx)) {
+      this.handlers.onRemoteFieldRegrow?.(msg.idx);
+      return;
+    }
+
+    if (msg.k === 'sandcastle_state' && msg.from !== this.playerId) {
+      this.handlers.onRemoteSandcastleState?.(Boolean(msg.intact), msg.from || pid);
       return;
     }
 

@@ -336,7 +336,21 @@ async function boot() {
       season: store.state.season,
       radio: { on: sound.getRadioState().isOn ? 1 : 0, idx: sound.getRadioState().trackIndex },
       barn: store.state.barn || { stage: 0, modules: [] },
+      windmillStage: typeof store.state.windmillStage === 'number' ? store.state.windmillStage : 0,
+      apiary: store.state.apiary
+        ? {
+            hiveCount: store.state.apiary.hiveCount || 0,
+            hives: (store.state.apiary.hives || []).map((h) => ({
+              progress: Number((Number(h?.progress) || 0).toFixed(1)),
+              ready: Boolean(h?.ready)
+            }))
+          }
+        : { hiveCount: 0, hives: [] },
+      honeyInventory: store.state.honeyInventory || 0,
+      recipeDemand: store.state.recipeDemand || { country_loaf: 1, sweet_karavay: 1, honey_pie: 1, fish_pie: 1 },
+      ownedAttachments: store.state.ownedAttachments || ['none'],
       activeAttachmentId: store.state.activeAttachmentId || 'none',
+      sandcastleIntact: farmWorld?.sandcastle ? Boolean(farmWorld.sandcastle.intact) : true,
       sharedVehicles,
       parkedVehicles: store.state.parkedVehicles,
       vehicleLocks: coopSession ? { ...coopSession.vehicleLocks } : { mini_tractor: null, combine_harvester: null },
@@ -377,6 +391,7 @@ async function boot() {
     };
     if (includeFieldBitmask) {
       snap.activeBales = activeBales;
+      snap.collectedTreasures = farmWorld?.getCollectedTreasureIndices?.() || [];
       if (wheatField) {
         const bm = wheatField.exportBitmask();
         snap.bitmask = bm.bitmask;
@@ -404,8 +419,33 @@ async function boot() {
         modules: Array.isArray(d.barn.modules) ? [...d.barn.modules] : []
       };
     }
+    if (typeof d.windmillStage === 'number') {
+      store.state.windmillStage = Math.max(0, Math.min(2, Math.floor(d.windmillStage)));
+    }
+    if (d.apiary && typeof d.apiary === 'object') {
+      store.state.apiary = {
+        ...(store.state.apiary || { totalHarvested: 0, totalFailed: 0 }),
+        hiveCount: Math.max(0, Math.min(4, Math.floor(Number(d.apiary.hiveCount) || 0))),
+        hives: Array.isArray(d.apiary.hives)
+          ? d.apiary.hives.map((h) => ({ progress: Number(h?.progress) || 0, ready: Boolean(h?.ready) }))
+          : []
+      };
+    }
+    if (typeof d.honeyInventory === 'number') {
+      store.state.honeyInventory = Math.max(0, Math.floor(d.honeyInventory));
+    }
+    if (d.recipeDemand && typeof d.recipeDemand === 'object') {
+      store.state.recipeDemand = { ...(store.state.recipeDemand || {}), ...d.recipeDemand };
+    }
+    if (Array.isArray(d.ownedAttachments)) {
+      store.state.ownedAttachments = Array.from(new Set(['none', ...d.ownedAttachments]));
+    }
     if (typeof d.activeAttachmentId === 'string') {
       store.state.activeAttachmentId = d.activeAttachmentId;
+    }
+    if (typeof d.sandcastleIntact === 'boolean' && farmWorld?.sandcastle) {
+      if (d.sandcastleIntact && !farmWorld.sandcastle.intact) farmWorld.rebuildSandcastle(null);
+      else if (!d.sandcastleIntact && farmWorld.sandcastle.intact) farmWorld.smashSandcastle(null);
     }
 
     if (Array.isArray(d.sharedVehicles)) {
@@ -512,6 +552,9 @@ async function boot() {
         fpRig?.equip(handId);
       }
       if (farmWorld) {
+        if (Array.isArray(d.collectedTreasures)) {
+          farmWorld.applyCollectedTreasureIndices?.(d.collectedTreasures);
+        }
         farmWorld.clearAllFieldBales();
         if (Array.isArray(d.activeBales)) {
           for (const b of d.activeBales) {
@@ -744,9 +787,11 @@ async function boot() {
           farmWorld?.getBakeryHopperWorldPosition(_hopperPos);
           particles?.spawnStarBurst(_hopperPos.x, _hopperPos.y + 0.3, _hopperPos.z, 8);
         },
-        onRemoteBakerySellRequest: () => store.sellReadyBread(),
+        onRemoteBakerySellRequest: () => store.sellReadyBread({ creditCoins: false }),
         onSellGrant: (msg) => {
           if (msg.coins > 0) {
+            store.state.bakeryReadyLoaves = 0;
+            store.state.bakeryReadyByRecipe = { country_loaf: 0, sweet_karavay: 0, honey_pie: 0, fish_pie: 0 };
             store.state.coins += msg.coins;
             store.state.stats.totalCoinsEarned += msg.coins;
             store.state.stats.totalLoavesSold += msg.loaves || 0;
@@ -811,6 +856,25 @@ async function boot() {
             if (!store.state.cosmetics.ownedDecor.includes(id)) store.state.cosmetics.ownedDecor.push(id);
             syncWorldProgressionVisuals();
             ui.showToast('Друг украсил хаб фермы!', 'gold');
+          } else if (kind === 'barn_stage') {
+            if (!store.state.barn) store.state.barn = { stage: 0, modules: [] };
+            store.state.barn.stage = Math.max(store.state.barn.stage || 0, Math.min(4, Math.floor(Number(lvl) || 1)));
+            syncWorldProgressionVisuals();
+            if (screenState === 'barn') ui.renderBarn(store.state);
+            ui.showToast(`Друг построил этап Амбара (${store.state.barn.stage}/4)!`, 'gold');
+          } else if (kind === 'barn_module' && id) {
+            if (!store.state.barn) store.state.barn = { stage: 0, modules: [] };
+            if (!Array.isArray(store.state.barn.modules)) store.state.barn.modules = [];
+            if (!store.state.barn.modules.includes(id)) store.state.barn.modules.push(id);
+            syncWorldProgressionVisuals();
+            if (screenState === 'barn') ui.renderBarn(store.state);
+            ui.showToast('Друг установил модуль в общем Амбаре!', 'gold');
+          } else if (kind === 'attachment' && id) {
+            if (!Array.isArray(store.state.ownedAttachments)) store.state.ownedAttachments = ['none'];
+            if (!store.state.ownedAttachments.includes(id)) store.state.ownedAttachments.push(id);
+            store.state.activeAttachmentId = id;
+            syncWorldProgressionVisuals();
+            ui.showToast('Друг установил навесной модуль на трактор!', 'gold');
           } else if (kind === 'fish_catch' && id) {
             const qty = Math.max(1, Math.floor(Number(lvl) || 1));
             store.addCaughtFish(id, 1.0, qty);
@@ -847,6 +911,47 @@ async function boot() {
           if (screenState === 'barn') ui.renderBarn(store.state);
           persistFullSave();
           ui.showToast(`Начался общий Сезон ${newSeason}!`, 'gold');
+        },
+        onNoHostFound: () => {
+          ui.showToast('Хост комнаты не отвечает — проверь код или переподключись', 'warn');
+          disconnectCoop(true);
+        },
+        onRemoteApiaryHarvestRequest: (hiveIdx, success) => {
+          const res = store.resolveHiveHarvest(hiveIdx, success);
+          syncWorldProgressionVisuals();
+          persistFullSave();
+          if (res.ok && res.harvested) {
+            ui.showToast(`Друг собрал 1 банку мёда на пасеке (в запасе: ${res.totalHoney})`, 'gold');
+          }
+          return res;
+        },
+        onApiaryHarvestResult: (res) => {
+          if (res.ok && res.harvested) {
+            store.state.honeyInventory = res.totalHoney;
+            sound.play('ui_success');
+            ui.spawnFloatingNumber('+1 мёд!', true);
+            ui.showToast(`Собрана 1 банка мёда! (В запасе: ${res.totalHoney})`, 'gold');
+          } else {
+            sound.play('ui_failure');
+            ui.showToast('Пчёлы разволновались или улей уже собран! Ждём 90 сек.', 'warn');
+          }
+          syncWorldProgressionVisuals();
+          persistFullSave();
+        },
+        onRemoteFishOrderConsume: (fishCount) => {
+          store.state.fishInventory = Math.max(0, (store.state.fishInventory || 0) - fishCount);
+          persistFullSave();
+        },
+        onRemoteFieldRegrow: (indices) => {
+          wheatField?.applyRemoteRegrowIndices?.(indices);
+        },
+        onRemoteSandcastleState: (intact) => {
+          if (!farmWorld?.sandcastle) return;
+          if (intact) {
+            if (farmWorld.rebuildSandcastle(particles)) sound.playLand('grass');
+          } else {
+            if (farmWorld.smashSandcastle(particles)) sound.playLand('dirt');
+          }
         }
       }
     });
@@ -862,7 +967,15 @@ async function boot() {
         if (status === 'connected') {
           session.markConnected();
           ui.showToast(isHost ? `Комната ${cleanCode} открыта!` : `Подключено к комнате ${cleanCode}`, 'gold');
+        } else if (status === 'disconnected' || status === 'reconnecting') {
+          session.markDisconnected();
+        } else if (status === 'failed') {
+          session.markDisconnected();
+          ui.showToast('Связь с сервером потеряна — возврат в одиночный режим', 'warn');
+          disconnectCoop(true);
+          return;
         } else if (status === 'error') {
+          session.markDisconnected();
           ui.showToast(text, 'warn');
         }
         refreshCoopBanner();
@@ -877,7 +990,7 @@ async function boot() {
   }
 
   function persistFullSave() {
-    if (coopSession?.connected && !coopSession.isHost && soloFarmBackup) {
+    if (coopSession && !coopSession.isHost && soloFarmBackup) {
       store.saveToBrowser(store.buildIsolatedSoloSave(soloFarmBackup));
       return;
     }
@@ -1289,6 +1402,9 @@ async function boot() {
     onFulfillFishOrder: () => {
       const res = store.fulfillFishOrder();
       if (res.ok) {
+        if (coopSession?.connected && !coopSession.isHost && res.order?.fishRequired) {
+          coopSession.sendFishOrderConsume(res.order.fishRequired);
+        }
         persistFullSave();
         ui.renderShop(store.state);
         sound.play('order_complete');
@@ -1302,6 +1418,7 @@ async function boot() {
     onSelectFenceStyle: (styleId) => {
       const res = store.setFenceStyle(styleId);
       if (res.ok) {
+        if (coopSession?.connected) coopSession.sendSharedUnlock('fence', styleId, 1);
         syncWorldProgressionVisuals();
         persistFullSave();
         ui.renderShop(store.state);
@@ -1348,13 +1465,9 @@ async function boot() {
       }
     },
     onBuyOrEquipAttachment: (attachmentId) => {
-      if (coopSession?.connected && !coopSession.isHost) {
-        sound.play('ui_warning');
-        ui.showToast('Навесные модули на трактор ставит хост комнаты!', 'warn');
-        return;
-      }
       const res = store.buyOrEquipAttachment(attachmentId);
       if (res.ok) {
+        if (coopSession?.connected) coopSession.sendSharedUnlock('attachment', attachmentId, 1);
         syncWorldProgressionVisuals();
         persistFullSave();
         ui.renderShop(store.state);
@@ -1370,13 +1483,9 @@ async function boot() {
       }
     },
     onBuildBarnStage: () => {
-      if (coopSession?.connected && !coopSession.isHost) {
-        sound.play('ui_warning');
-        ui.showToast('Амбар строит хост комнаты — ты можешь помогать с жатвой и тюками!', 'warn');
-        return;
-      }
       const res = store.buildNextBarnStage();
       if (res.ok) {
+        if (coopSession?.connected) coopSession.sendSharedUnlock('barn_stage', 'barn', res.stage || store.state.barn?.stage || 1);
         syncWorldProgressionVisuals();
         runAchievementCheck();
         persistFullSave();
@@ -1395,13 +1504,9 @@ async function boot() {
       }
     },
     onBuildBarnModule: (moduleId) => {
-      if (coopSession?.connected && !coopSession.isHost) {
-        sound.play('ui_warning');
-        ui.showToast('Амбар обустраивает хост комнаты!', 'warn');
-        return;
-      }
       const res = store.buildBarnModule(moduleId);
       if (res.ok) {
+        if (coopSession?.connected) coopSession.sendSharedUnlock('barn_module', moduleId, 1);
         syncWorldProgressionVisuals();
         runAchievementCheck();
         persistFullSave();
@@ -2472,8 +2577,16 @@ async function boot() {
       if (readyIdx >= 0) {
         playerCtrl?.setEnabled(false);
         ui.openApiaryMinigame(readyIdx, (hIdx, success) => {
-          const res = store.resolveHiveHarvest(hIdx, success);
           playerCtrl?.setEnabled(screenState === 'playing');
+          if (coopSession && !coopSession.isHost) {
+            if (!coopSession.connected) {
+              ui.showToast('Переподключение к комнате... попробуй ещё раз через секунду', 'warn');
+              return;
+            }
+            coopSession.requestApiaryHarvest(hIdx, success);
+            return;
+          }
+          const res = store.resolveHiveHarvest(hIdx, success);
           syncWorldProgressionVisuals();
           persistFullSave();
           if (res.ok && res.harvested) {
@@ -2567,6 +2680,7 @@ async function boot() {
     }
     if (nearStation === 'sandcastle_ruined' && farmWorld?.sandcastle) {
       if (farmWorld.rebuildSandcastle(particles)) {
+        if (coopSession?.connected) coopSession.sendSandcastleState(true);
         sound.playLand('grass');
         ui.showToast('Песочный замок снова построен!', 'info');
       }
@@ -2574,6 +2688,10 @@ async function boot() {
     }
 
     if (nearStation === 'field_treasure' && nearTreasure) {
+      if (coopSession && !coopSession.isHost && !coopSession.connected) {
+        ui.showToast('Переподключение к комнате... подожди секунду', 'warn');
+        return;
+      }
       if (coopSession?.connected && !coopSession.isHost) {
         coopSession.requestTreasurePickup(nearTreasure.idx, nearTreasure.coins);
         return;
@@ -2691,6 +2809,10 @@ async function boot() {
     }
 
     if (nearStation === 'bakery') {
+      if (coopSession && !coopSession.isHost && !coopSession.connected) {
+        ui.showToast('Переподключение к комнате... подожди секунду', 'warn');
+        return;
+      }
       const isCoopGuest = Boolean(coopSession?.connected && !coopSession.isHost);
       const depositedWheat = store.depositWheatToBakery();
       const depositedBales = store.depositBalesToBakery();
@@ -3292,6 +3414,7 @@ async function boot() {
         const scDist = Math.hypot(playerCtrl.position.x - sc.x, playerCtrl.position.z - sc.z);
         if (sc.intact && scDist < 1.15) {
           if (farmWorld.smashSandcastle(particles)) {
+            if (coopSession?.connected) coopSession.sendSandcastleState(false);
             sound.playLand('dirt');
             ui.showToast('Бах! Песочный замок разлетелся в песок!', 'gold');
           }
@@ -3395,8 +3518,12 @@ async function boot() {
       }
     }
 
-    const rainRegrowthMult = isRainingNow ? 1.6 : 1.0;
-    wheatField.update(dt, playerCtrl.position, pushR, rainRegrowthMult);
+    const isGuestCoop = Boolean(coopSession?.connected && !coopSession.isHost);
+    const rainRegrowthMult = isGuestCoop ? 0 : (isRainingNow ? 1.6 : 1.0);
+    const regrownIndices = wheatField.update(dt, playerCtrl.position, pushR, rainRegrowthMult);
+    if (coopSession?.connected && coopSession.isHost && regrownIndices?.length > 0) {
+      coopSession.sendFieldRegrow(regrownIndices);
+    }
     if (settings.timeOfDay === 'auto') {
       if (!coopSession?.connected || coopSession.isHost) {
         prevGameHour = gameHour;

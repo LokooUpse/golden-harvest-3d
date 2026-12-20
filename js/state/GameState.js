@@ -1284,17 +1284,19 @@ export class GameStateStore {
     return { loaves, coins: earned, priceEach };
   }
 
-  sellReadyBread() {
+  sellReadyBread({ creditCoins = true } = {}) {
     const s = this.state;
     const soldCounts = { ...(s.bakeryReadyByRecipe || {}) };
     const { loaves, coins: earned, priceEach } = this.getReadyBreadPayout();
     if (loaves <= 0) return { loaves: 0, coins: 0, priceEach };
     s.bakeryReadyLoaves = 0;
     s.bakeryReadyByRecipe = { country_loaf: 0, sweet_karavay: 0, honey_pie: 0, fish_pie: 0 };
-    s.coins += earned;
-    s.stats.totalCoinsEarned += earned;
-    s.onboarding.soldFirstBread = true;
-    s.stats.totalLoavesSold = (s.stats.totalLoavesSold || 0) + loaves;
+    if (creditCoins) {
+      s.coins += earned;
+      s.stats.totalCoinsEarned += earned;
+      s.onboarding.soldFirstBread = true;
+      s.stats.totalLoavesSold = (s.stats.totalLoavesSold || 0) + loaves;
+    }
     this.market.recentLoavesSold += loaves;
 
     if (!s.recipeDemand || typeof s.recipeDemand !== 'object') {
@@ -1396,8 +1398,11 @@ export class GameStateStore {
       bakeryReadyByRecipe: JSON.parse(JSON.stringify(s.bakeryReadyByRecipe || { country_loaf: 0, sweet_karavay: 0, honey_pie: 0, fish_pie: 0 })),
       activeRecipeId: s.activeRecipeId || 'country_loaf',
       fishInventory: s.fishInventory || 0,
-      fishing: JSON.parse(JSON.stringify(s.fishing || { totalCaught: 0, bestWeightKg: 0, bestSpeciesId: null, caughtBySpecies: {} })),
-      unlockedRecipes: [...(s.unlockedRecipes || ['country_loaf', 'fish_pie'])],
+      honeyInventory: s.honeyInventory || 0,
+      windmillStage: typeof s.windmillStage === 'number' ? s.windmillStage : 0,
+      apiary: JSON.parse(JSON.stringify(s.apiary || { hiveCount: 0, hives: [], totalHarvested: 0, totalFailed: 0 })),
+      recipeDemand: JSON.parse(JSON.stringify(s.recipeDemand || { country_loaf: 1, sweet_karavay: 1, honey_pie: 1, fish_pie: 1 })),
+      unlockedRecipes: [...(s.unlockedRecipes || ['country_loaf'])],
       vehiclePaint: s.cosmetics?.vehiclePaint || 'classic_red',
       fenceStyle: s.cosmetics?.fenceStyle || 'classic_ranch',
       ownedPaints: [...(s.cosmetics?.ownedPaints || ['classic_red'])],
@@ -1435,8 +1440,11 @@ export class GameStateStore {
     clone.bakeryReadyByRecipe = JSON.parse(JSON.stringify(soloBackup.bakeryReadyByRecipe || { country_loaf: clone.bakeryReadyLoaves, sweet_karavay: 0, honey_pie: 0, fish_pie: 0 }));
     clone.activeRecipeId = soloBackup.activeRecipeId || 'country_loaf';
     clone.fishInventory = soloBackup.fishInventory || 0;
-    if (soloBackup.fishing) clone.fishing = JSON.parse(JSON.stringify(soloBackup.fishing));
-    clone.unlockedRecipes = Array.from(new Set(['country_loaf', 'fish_pie', ...(soloBackup.unlockedRecipes || [])]));
+    clone.honeyInventory = soloBackup.honeyInventory || 0;
+    if (typeof soloBackup.windmillStage === 'number') clone.windmillStage = soloBackup.windmillStage;
+    if (soloBackup.apiary) clone.apiary = JSON.parse(JSON.stringify(soloBackup.apiary));
+    if (soloBackup.recipeDemand) clone.recipeDemand = JSON.parse(JSON.stringify(soloBackup.recipeDemand));
+    clone.unlockedRecipes = Array.from(new Set(['country_loaf', ...(soloBackup.unlockedRecipes || [])]));
     if (clone.cosmetics) {
       clone.cosmetics.vehiclePaint = soloBackup.vehiclePaint || 'classic_red';
       clone.cosmetics.fenceStyle = soloBackup.fenceStyle || 'classic_ranch';

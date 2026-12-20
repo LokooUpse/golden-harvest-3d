@@ -3271,6 +3271,28 @@ export class FarmWorld {
     return this.collectTreasure(tr);
   }
 
+  getCollectedTreasureIndices() {
+    const out = [];
+    if (!Array.isArray(this.fieldTreasures)) return out;
+    for (let i = 0; i < this.fieldTreasures.length; i++) {
+      if (this.fieldTreasures[i] && !this.fieldTreasures[i].active) out.push(i);
+    }
+    return out;
+  }
+
+  applyCollectedTreasureIndices(indices) {
+    if (!Array.isArray(this.fieldTreasures) || !Array.isArray(indices)) return;
+    const set = new Set(indices);
+    for (let i = 0; i < this.fieldTreasures.length; i++) {
+      const tr = this.fieldTreasures[i];
+      if (!tr) continue;
+      if (set.has(i) && tr.active) {
+        tr.active = false;
+        if (tr.group) tr.group.visible = false;
+      }
+    }
+  }
+
   _buildClouds() {
     const puffGeo = new THREE.SphereGeometry(1, 9, 7);
     const posAttr = puffGeo.attributes.position;

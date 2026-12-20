@@ -1379,7 +1379,8 @@ export class WheatField {
     }
 
     // Отрастают только участки, прокультивированные трактором с бороной (v2.7.0)
-    if (this.regrowAt && this.count > 0) {
+    const regrownIndices = [];
+    if (this.regrowAt && this.count > 0 && regrowthMult > 0) {
       this._dirtyMeshes.clear();
       const batch = Math.min(280, this.count);
       for (let k = 0; k < batch; k++) {
@@ -1396,15 +1397,32 @@ export class WheatField {
           this.state[i] = 1;
           this.cutCount = Math.max(0, this.cutCount - 1);
           this._setTuftMatrix(i, true);
+          regrownIndices.push(i);
         } else if (regrowthMult > 1.15 && due === 0 && this.state[i] === 0 && (this._elapsed - this.cutTime[i]) > 24 && Math.random() < 0.012) {
           // Грибной дождь мягко оживляет и обычные скошенные участки поля
           this.state[i] = 1;
           this.cutCount = Math.max(0, this.cutCount - 1);
           this._setTuftMatrix(i, true);
+          regrownIndices.push(i);
         }
       }
       for (const m of this._dirtyMeshes) m.instanceMatrix.needsUpdate = true;
     }
+    return regrownIndices;
+  }
+
+  applyRemoteRegrowIndices(indices) {
+    if (!this.state || !Array.isArray(indices) || indices.length === 0) return;
+    this._dirtyMeshes.clear();
+    for (let k = 0; k < indices.length; k++) {
+      const i = indices[k] | 0;
+      if (i < 0 || i >= this.count || this.state[i] === 1) continue;
+      this.regrowAt[i] = 0;
+      this.state[i] = 1;
+      this.cutCount = Math.max(0, this.cutCount - 1);
+      this._setTuftMatrix(i, true);
+    }
+    for (const m of this._dirtyMeshes) m.instanceMatrix.needsUpdate = true;
   }
 
   dispose() {
