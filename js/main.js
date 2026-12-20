@@ -812,7 +812,7 @@ async function boot() {
             syncWorldProgressionVisuals();
             ui.showToast('Друг украсил хаб фермы!', 'gold');
           } else if (kind === 'fish_catch' && id) {
-            const qty = Math.max(1, Math.floor(Number(value) || 1));
+            const qty = Math.max(1, Math.floor(Number(lvl) || 1));
             store.addCaughtFish(id, 1.0, qty);
             ui.showToast(`Друг поймал рыбу (+${qty} в общий запас)!`, 'gold');
           }
@@ -952,7 +952,7 @@ async function boot() {
           if (coopSession?.connected && coopSession.isHost) {
             coopSession.sendSeasonReset(res.newSeason);
           }
-          syncWorldProgress();
+          syncWorldProgressionVisuals();
           persistFullSave();
           sound.play('ui_confirm');
           ui.showToast(`Сезон ${res.newSeason}! +${res.reward.toLocaleString('ru-RU')} монет`, 'gold');
@@ -3300,7 +3300,7 @@ async function boot() {
         }
       }
       if (!nearStation) {
-        const apDist = Math.hypot(pPos.x - APIARY_ZONE.x, pPos.z - APIARY_ZONE.z);
+        const apDist = Math.hypot(playerCtrl.position.x - APIARY_ZONE.x, playerCtrl.position.z - APIARY_ZONE.z);
         if (apDist < APIARY_ZONE.interactRadius) {
           nearStation = 'apiary';
         }
