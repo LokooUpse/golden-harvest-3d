@@ -456,17 +456,20 @@ export function buildTrophyBooth370(makeMat, tex370) {
 
 function buildDetailedCogwheel(radius, thickness, teeth, woodMat, darkWoodMat, ironMat, brassMat) {
   const g = new THREE.Group();
+  const cogThin = 0.010;
   // Массивный дубовый обод с фаской (два кольца + боковой бандаж)
   const rimMain = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.80, radius * 0.18, 8, 20), woodMat);
   rimMain.rotation.y = Math.PI / 2;
   rimMain.scale.set(1, 1, 0.72);
+  rimMain.userData.outlineThickness = cogThin;
   g.add(rimMain);
 
-  // Кованое железное кольцо-стяжка с обеих сторон обода
+  // Кованое железное кольцо-стяжка с обеих сторон обода (без толстой обводки)
   for (const sx of [-thickness * 0.42, thickness * 0.42]) {
     const ironBand = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.80, 0.026, 6, 20), ironMat);
     ironBand.rotation.y = Math.PI / 2;
     ironBand.position.x = sx;
+    ironBand.userData.noOutline = true;
     g.add(ironBand);
   }
 
@@ -475,11 +478,13 @@ function buildDetailedCogwheel(radius, thickness, teeth, woodMat, darkWoodMat, i
     const ang = (s * Math.PI) / 4;
     const spoke = new THREE.Mesh(new THREE.BoxGeometry(thickness * 0.72, radius * 1.56, 0.105), darkWoodMat);
     spoke.rotation.x = ang;
+    spoke.userData.outlineThickness = cogThin;
     g.add(spoke);
     for (const dir of [-1, 1]) {
       const riv = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, thickness * 1.05, 6), brassMat);
       riv.rotation.z = Math.PI / 2;
       riv.position.set(0, Math.cos(ang) * dir * radius * 0.78, Math.sin(ang) * dir * radius * 0.78);
+      riv.userData.noOutline = true;
       g.add(riv);
     }
   }
@@ -487,12 +492,15 @@ function buildDetailedCogwheel(radius, thickness, teeth, woodMat, darkWoodMat, i
   // Усиленная ступица с железным фланцем и шестигранной гайкой
   const hubWood = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.34, radius * 0.36, thickness + 0.10, 12), darkWoodMat);
   hubWood.rotation.z = Math.PI / 2;
+  hubWood.userData.outlineThickness = cogThin;
   g.add(hubWood);
   const hubFlange = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.25, radius * 0.25, thickness + 0.16, 10), ironMat);
   hubFlange.rotation.z = Math.PI / 2;
+  hubFlange.userData.noOutline = true;
   g.add(hubFlange);
   const nut = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.14, radius * 0.14, thickness + 0.22, 6), brassMat);
   nut.rotation.z = Math.PI / 2;
+  nut.userData.noOutline = true;
   g.add(nut);
 
   // Крупные трапециевидные деревянные зубья с коваными наконечниками
@@ -501,10 +509,12 @@ function buildDetailedCogwheel(radius, thickness, teeth, woodMat, darkWoodMat, i
     const tooth = new THREE.Mesh(new THREE.BoxGeometry(thickness * 0.94, 0.17, 0.14), darkWoodMat);
     tooth.position.set(0, Math.cos(ang) * (radius + 0.045), Math.sin(ang) * (radius + 0.045));
     tooth.rotation.x = -ang;
+    tooth.userData.outlineThickness = cogThin;
     g.add(tooth);
     const cap = new THREE.Mesh(new THREE.BoxGeometry(thickness * 0.98, 0.045, 0.115), ironMat);
     cap.position.set(0, Math.cos(ang) * (radius + 0.125), Math.sin(ang) * (radius + 0.125));
     cap.rotation.x = -ang;
+    cap.userData.noOutline = true;
     g.add(cap);
   }
   return g;
@@ -1035,10 +1045,15 @@ export function buildRemasteredWindmill370(makeMat, tex370) {
   cogAxle2.position.set(-2.76, 2.34, 1.28);
   root.add(cogAxle2);
 
-  const cog1 = buildDetailedCogwheel(0.54, 0.18, 10, oakMat, darkWoodMat, ironMat, brassMat);
+  // Тёплые светлые материалы для шестерёнок, чтобы они чётко читались даже в тени башни
+  const cogOakMat = mat(0xf7d8a4, 5, { rep: [2, 1] });
+  const cogSpokeMat = mat(0xd49a56, 5, { rep: [1, 1] });
+  const cogIronMat = mat(0x7c8694, 0);
+  const cogBrassMat = mat(0xffd24c, 0);
+  const cog1 = buildDetailedCogwheel(0.54, 0.18, 10, cogOakMat, cogSpokeMat, cogIronMat, cogBrassMat);
   cog1.position.set(-3.00, 3.05, 0.55);
   root.add(cog1);
-  const cog2 = buildDetailedCogwheel(0.38, 0.18, 7, oakMat, darkWoodMat, ironMat, brassMat);
+  const cog2 = buildDetailedCogwheel(0.38, 0.18, 7, cogOakMat, cogSpokeMat, cogIronMat, cogBrassMat);
   cog2.position.set(-3.02, 2.34, 1.28);
   cog2.rotation.x = 0.25;
   root.add(cog2);

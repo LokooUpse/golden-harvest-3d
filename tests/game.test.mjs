@@ -19,10 +19,10 @@ const gameStateMod = await import(
   toDataUrl('js/state/GameState.js', (src) => src.replace('../config/balance.js', balanceDataUrl))
 );
 
-console.log('Running Golden Harvest 3D v3.7.0 unit tests...');
+console.log('Running Golden Harvest 3D v3.8.0 unit tests...');
 
 // 1. Линейка инструментов, жёсткий ребаланс экономики и медленная техника
-assert.equal(balance.GAME_VERSION, '3.7.0');
+assert.equal(balance.GAME_VERSION, '3.8.0');
 assert.equal(balance.TOOLS.length, 6);
 assert.equal(balance.TOOLS[0].id, 'rusty_scythe');
 assert.equal(balance.TOOLS[3].id, 'brushcutter');
@@ -1002,7 +1002,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
     'Рыбацкие предметы не должны быть добавлены в v3.3.0 до отдельной команды');
 
   const swSrc = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swSrc.includes('golden-harvest-v3.7.0'), 'sw.js должен иметь CACHE_VERSION v3.7.0');
+  assert.ok(swSrc.includes('golden-harvest-v3.8.0'), 'sw.js должен иметь CACHE_VERSION v3.8.0');
   assert.ok(swSrc.includes('/assets/textures/'), 'sw.js должен кэшировать /assets/textures/');
 }
 
@@ -1215,7 +1215,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 
 // === v3.3.0: Категория Г — Динамическая погода, настройки и бонус редкой рыбы в дождь ===
 {
-  assert.equal(balance.GAME_VERSION, '3.7.0', 'Версия должна быть 3.7.0');
+  assert.equal(balance.GAME_VERSION, '3.8.0', 'Версия должна быть 3.8.0');
   const defCfg = graphics.createDefaultSettings();
   assert.equal(defCfg.weatherMode, 'auto', 'По умолчанию погода в режиме auto');
 
@@ -1335,4 +1335,38 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
   assert.ok(psSrc.includes('spawnSandBurst('), 'ParticleSystem должен содержать spawnSandBurst');
 }
 
-console.log('✅ All v3.7.0 unit + 3D smoke + static audit tests passed!');
+
+// --- v3.7.1: Регрессионные проверки 3 исправленных багов ---
+{
+  const outlineSrc = fs.readFileSync(new URL('../js/render/OutlineHelper.js', import.meta.url), 'utf8');
+  assert.ok(outlineSrc.includes('outlineThickness'), 'OutlineHelper должен поддерживать индивидуальную толщину обводки (outlineThickness)');
+
+  const hub370Src = fs.readFileSync(new URL('../js/world/HubModels370.js', import.meta.url), 'utf8');
+  assert.ok(hub370Src.includes('const cogThin = 0.010;'), 'Шестерёнки мельницы должны иметь тонкую обводку 0.010');
+  assert.ok(hub370Src.includes('ironBand.userData.noOutline = true;'), 'Мелкие элементы шестерёнок не должны заливаться чёрной обводкой');
+
+  const mainSrc = fs.readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  assert.ok(mainSrc.includes('const candBale = !tool.isVehicle ? farmWorld.findNearestBale'), 'Ближайший тюк должен проверяться даже внутри зон станций');
+  assert.ok(mainSrc.includes('shouldPickBale'), 'Приоритет подбора тюка внутри зоны станции должен быть активен');
+
+  const uiSrc = fs.readFileSync(new URL('../js/ui/UIManager.js', import.meta.url), 'utf8');
+  assert.ok(uiSrc.includes('body.fishing-active #mobile-controls'), 'Мобильные контролы должны скрываться во время рыбалки');
+  assert.ok(uiSrc.includes('clamp(118px, 46vh, 185px)'), 'Шкала рыбалки должна быть адаптивной под компактный мобильный ландшафт');
+}
+
+
+// --- v3.8.0: Проверка оптимизации (батчинг статики, квантизация обводок, сохранение vertexColors) ---
+{
+  const batchSrc = fs.readFileSync(new URL('../js/render/StaticBatcher.js', import.meta.url), 'utf8');
+  assert.ok(batchSrc.includes("geo.attributes.color"), 'StaticBatcher должен сохранять vertexColors при склейке');
+
+  const outSrc = fs.readFileSync(new URL('../js/render/OutlineHelper.js', import.meta.url), 'utf8');
+  assert.ok(outSrc.includes('_quantizeThickness('), 'OutlineHelper должен квантизовать толщины обводки для уменьшения числа шейдеров');
+
+  const fwSrc = fs.readFileSync(new URL('../js/world/FarmWorld.js', import.meta.url), 'utf8');
+  assert.ok(fwSrc.includes('mergeStaticGroupByMaterial(boothGroup,'), 'Стенд трофеев должен быть сбатчен');
+  assert.ok(fwSrc.includes('mergeStaticGroupByMaterial(millBuilt.group,'), 'Статика мельницы должна быть сбатчена');
+  assert.ok(fwSrc.includes('mergeStaticGroupByMaterial(built.intactGroup,'), 'Песочный замок должен быть сбатчен');
+}
+
+console.log('✅ All v3.8.0 unit + 3D smoke + static audit tests passed!');

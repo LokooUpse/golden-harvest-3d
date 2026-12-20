@@ -429,6 +429,9 @@ export class FarmWorld {
       g.position.set(p.x, 0, p.z);
       g.rotation.y = p.rot;
 
+      // Батчинг статики фонаря по материалам + единая обводка (64 меша -> ~6!)
+      mergeStaticGroupByMaterial(g, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+
       const glassMat = built.glassMat;
       const haloMat = new THREE.MeshBasicMaterial({
         color: 0xffc857,
@@ -448,9 +451,9 @@ export class FarmWorld {
       g.add(lampLight);
       this.lanternLights.push(lampLight);
 
-      enableShadowsRecursive(g, true, true);
       this._addContactShadow(g, 0.52, 0.52, 0.035, 0, 0);
       this.outlineMgr.addOutlineToGroup(g, 0.022);
+      freezeStaticMatrices(g);
       this.root.add(g);
 
       this.lanternGlowMeshes.push({ glassMat, haloMat, halo, phase: i * 1.3 });
@@ -1123,8 +1126,32 @@ export class FarmWorld {
     const goldMat = this._mat({ color: 0xffca3a, emissive: 0xffb703, emissiveIntensity: 0.35 });
     const lanternMat = this._mat({ color: 0xfff0a6, emissive: 0xffae2b, emissiveIntensity: 1.15 });
 
-    // Детализированная оригинальная Пекарня-мельница v3.7.0 (с 3D-кренделем, шестерёнками и вынесенным валом)
+    // Детализированная оригинальная Пекарня-мельница v3.7.0 с батчингом статики (685 -> ~35 draw calls!)
     const millBuilt = buildRemasteredWindmill370((opts) => this._mat(opts), this.textures370);
+    millBuilt.group.updateMatrixWorld(true);
+    if (millBuilt.chuteGrainMesh && millBuilt.chuteGrainMesh.parent !== millBuilt.group) {
+      millBuilt.group.attach(millBuilt.chuteGrainMesh);
+    }
+    const dynMillParts = [
+      millBuilt.windmillBlades,
+      millBuilt.bakeryCog1,
+      millBuilt.bakeryCog2,
+      millBuilt.ovenGlowMesh,
+      millBuilt.ovenMouthMarker,
+      millBuilt.hopperWheatMesh,
+      millBuilt.chuteGrainMesh
+    ].filter(Boolean);
+    for (const dp of dynMillParts) millBuilt.group.remove(dp);
+    mergeStaticGroupByMaterial(millBuilt.group, { castShadowMinSize: 0.38, buildOutlineGeo: true });
+    if (millBuilt.windmillBlades) {
+      mergeStaticGroupByMaterial(millBuilt.windmillBlades, { castShadowMinSize: 0.45, buildOutlineGeo: true });
+    }
+    for (const cog of [millBuilt.bakeryCog1, millBuilt.bakeryCog2]) {
+      if (!cog) continue;
+      mergeStaticGroupByMaterial(cog, { castShadowMinSize: 0.99, buildOutlineGeo: true });
+      cog.userData.outlineThickness = 0.010;
+    }
+    for (const dp of dynMillParts) millBuilt.group.add(dp);
     g.add(millBuilt.group);
 
     this.ovenGlowMesh = millBuilt.ovenGlowMesh;
@@ -1285,8 +1312,10 @@ export class FarmWorld {
     g.add(t3);
     this.bakeryTierGroups[3] = t3;
 
-    enableShadowsRecursive(g, true, true);
-    this.outlineMgr.addOutlineToGroup(g, 0.042);
+    mergeStaticGroupByMaterial(t1, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+    mergeStaticGroupByMaterial(t2, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+    mergeStaticGroupByMaterial(t3, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+    this.outlineMgr.addOutlineToGroup(g, 0.026);
     this.root.add(g);
 
     this.bakeryRing = this._createZoneRing(0xffb703, 2.3);
@@ -1475,8 +1504,9 @@ export class FarmWorld {
     g.rotation.y = -Math.PI * 0.44;
 
     const boothGroup = buildTrophyBooth370((opts) => this._mat(opts), this.textures370);
-    enableShadowsRecursive(boothGroup, true, true);
+    mergeStaticGroupByMaterial(boothGroup, { castShadowMinSize: 0.35, buildOutlineGeo: true });
     this.outlineMgr.addOutlineToGroup(boothGroup, 0.026);
+    freezeStaticMatrices(boothGroup);
     g.add(boothGroup);
 
     const artIds = [
@@ -1612,8 +1642,9 @@ export class FarmWorld {
     const g = buildAchievementsBoard280((opts) => this._mat(opts), this.textures280);
     g.position.copy(HUB_STATIONS.achievements.pos);
 
-    enableShadowsRecursive(g, true, true);
+    mergeStaticGroupByMaterial(g, { castShadowMinSize: 0.35, buildOutlineGeo: true });
     this.outlineMgr.addOutlineToGroup(g, 0.036);
+    freezeStaticMatrices(g);
     this.root.add(g);
 
     this.achievementsRing = this._createZoneRing(0xffe066, 1.65);
@@ -1685,9 +1716,17 @@ export class FarmWorld {
 
     // 4. Сельский дубовый стул со спинкой + интерактивное радио «Колос-FM» слева от Пекарни-мельницы
     const radioBuilt = buildChairWithRadio290((opts) => this._mat(opts), this.textures290);
+    if (radioBuilt.radioPivot) {
+      radioBuilt.group.remove(radioBuilt.radioPivot);
+      mergeStaticGroupByMaterial(radioBuilt.group, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+      const rDyn = [radioBuilt.dialNeedle, radioBuilt.knobTune, radioBuilt.knobVol].filter(Boolean);
+      for (const rd of rDyn) radioBuilt.radioPivot.remove(rd);
+      mergeStaticGroupByMaterial(radioBuilt.radioPivot, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+      for (const rd of rDyn) radioBuilt.radioPivot.add(rd);
+      radioBuilt.group.add(radioBuilt.radioPivot);
+    }
     radioBuilt.group.position.copy(HUB_STATIONS.radio.pos);
     radioBuilt.group.rotation.y = 0.62;
-    enableShadowsRecursive(radioBuilt.group, true, true);
     this.outlineMgr.addOutlineToGroup(radioBuilt.group, 0.020);
     this.root.add(radioBuilt.group);
     this._radioObj = radioBuilt;
@@ -2517,9 +2556,13 @@ export class FarmWorld {
     for (let i = 0; i < 5; i++) {
       const built = buildFieldChest370((opts) => this._mat(opts), this.textures370, 0);
       const g = built.group;
+      if (built.lidPivot) g.remove(built.lidPivot);
+      mergeStaticGroupByMaterial(g, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+      if (built.lidPivot) {
+        mergeStaticGroupByMaterial(built.lidPivot, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+        g.add(built.lidPivot);
+      }
       g.scale.setScalar(1.06);
-
-      enableShadowsRecursive(g, true, true);
       this.outlineMgr.addOutlineToGroup(g, 0.024);
       this.root.add(g);
 
@@ -2620,9 +2663,11 @@ export class FarmWorld {
     built.group.rotation.y = -2.25;
     built.group.scale.setScalar(0.95);
 
-    enableShadowsRecursive(built.group, true, true);
+    mergeStaticGroupByMaterial(built.intactGroup, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+    mergeStaticGroupByMaterial(built.ruinedGroup, { castShadowMinSize: 0.35, buildOutlineGeo: true });
     this.outlineMgr.addOutlineToGroup(built.group, 0.020);
     this.root.add(built.group);
+    this._distanceCulledGroups.push({ group: built.group, x: sx, z: sz, maxDist: 95 });
 
     this.sandcastle = {
       group: built.group,
@@ -2678,6 +2723,13 @@ export class FarmWorld {
     for (let i = 0; i < crowSpots.length; i++) {
       const [cx, cz] = crowSpots[i];
       const built = buildFieldCrow370((opts) => this._mat(opts), this.textures370);
+      const crowDyn = [built.head, built.foldedWings, built.flyingWings, built.legsGroup].filter(Boolean);
+      for (const cd of crowDyn) built.bodyRoot.remove(cd);
+      mergeStaticGroupByMaterial(built.bodyRoot, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
+      for (const part of [built.head, built.foldedWings, built.leftWing, built.rightWing, built.legsGroup]) {
+        if (part) mergeStaticGroupByMaterial(part, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
+      }
+      for (const cd of crowDyn) built.bodyRoot.add(cd);
       built.group.position.set(cx, 0, cz);
       built.group.rotation.y = (i * 1.37) % (Math.PI * 2);
       built.group.scale.setScalar(1.08);
@@ -2721,6 +2773,17 @@ export class FarmWorld {
     for (let i = 0; i < bfAnchors.length; i++) {
       const a = bfAnchors[i];
       const built = buildButterfly370(i % 3, (opts) => this._mat(opts), this.textures370);
+      if (built.leftWing) built.group.remove(built.leftWing);
+      if (built.rightWing) built.group.remove(built.rightWing);
+      mergeStaticGroupByMaterial(built.group, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
+      if (built.leftWing) {
+        mergeStaticGroupByMaterial(built.leftWing, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
+        built.group.add(built.leftWing);
+      }
+      if (built.rightWing) {
+        mergeStaticGroupByMaterial(built.rightWing, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
+        built.group.add(built.rightWing);
+      }
       built.group.position.set(a.x, a.y, a.z);
       built.group.scale.setScalar(1.05 + (i % 3) * 0.10);
       this.outlineMgr.addOutlineToGroup(built.group, 0.008);
@@ -2740,8 +2803,16 @@ export class FarmWorld {
   }
 
   _updateFauna(dt, elapsed, playerPos) {
+    const px = playerPos ? playerPos.x : 0;
+    const pz = playerPos ? playerPos.z : 0;
     for (let i = 0; i < this.butterflies.length; i++) {
       const b = this.butterflies[i];
+      const bdSq = (b.ax - px) * (b.ax - px) + (b.az - pz) * (b.az - pz);
+      if (bdSq > 68 * 68) {
+        if (b.group.visible) b.group.visible = false;
+        continue;
+      }
+      if (!b.group.visible) b.group.visible = true;
       const t = elapsed * b.speed + b.phase;
       const nx = b.ax + Math.cos(t) * b.radius;
       const nz = b.az + Math.sin(t * 2.0) * b.radius * 0.55;
@@ -2761,6 +2832,12 @@ export class FarmWorld {
     for (let i = 0; i < this.fieldCrows.length; i++) {
       const c = this.fieldCrows[i];
       if (c.state === 'perched') {
+        const cdSq = (c.x - px) * (c.x - px) + (c.z - pz) * (c.z - pz);
+        if (cdSq > 74 * 74) {
+          if (c.group.visible) c.group.visible = false;
+          continue;
+        }
+        if (!c.group.visible) c.group.visible = true;
         c.peckTimer -= dt;
         if (c.peckTimer < 0.45 && c.peckTimer > 0) {
           const p = Math.sin((c.peckTimer / 0.45) * Math.PI);
@@ -3159,6 +3236,7 @@ export class FarmWorld {
         m.position.set((p - (puffs - 1) * 0.5) * 3.8, (p % 2) * 0.9, ((p * 17) % 3 - 1) * 1.2);
         cloud.add(m);
       }
+      mergeStaticGroupByMaterial(cloud, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
       this.outlineMgr.addOutlineToGroup(cloud, 0.16, 0x2f3b4a);
       const angle = (i / 16) * Math.PI * 2;
       const dist = 35 + (i % 4) * 28;
@@ -3239,6 +3317,7 @@ export class FarmWorld {
         m.scale.set(sx, sy, sz);
         cloud.add(m);
       }
+      mergeStaticGroupByMaterial(cloud, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
       this.outlineMgr.addOutlineToGroup(cloud, 0.18, 0x181e28);
       // Лёгкие штрихи дождя под тучей (без обводки)
       for (let s = 0; s < 4; s++) {

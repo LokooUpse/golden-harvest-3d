@@ -2039,42 +2039,44 @@ export class UIManager {
       const st = document.createElement('style');
       st.id = 'v310-fishing-style';
       st.textContent = `
+        body.fishing-active #mobile-controls,
+        body.fishing-active #interact-prompt { display: none !important; }
         .fishing-hud { position: fixed; inset: 0; pointer-events: none; z-index: 42; display: none; font-family: var(--font-ui, sans-serif); }
         .fishing-hud.open { display: block; }
         .fishing-banner {
-          position: absolute; top: 82px; left: 50%; transform: translateX(-50%);
-          background: rgba(252, 246, 228, 0.96); color: #2b1d12;
-          border: 3px solid #1b120b; border-radius: 16px; padding: 10px 20px;
-          box-shadow: 0 5px 0 #1b120b; text-align: center; min-width: 240px;
+          position: absolute; top: 54px; left: 50%; transform: translateX(-50%);
+          background: rgba(252, 246, 228, 0.94); color: #2b1d12;
+          border: 2.5px solid #1b120b; border-radius: 12px; padding: 6px 14px;
+          box-shadow: 0 3px 0 #1b120b; text-align: center; max-width: min(420px, 56vw);
         }
-        .fishing-banner-title { font-weight: 800; font-size: 18px; letter-spacing: 0.2px; }
-        .fishing-banner-sub { font-size: 13px; color: #5c422c; margin-top: 2px; font-weight: 600; }
+        .fishing-banner-title { font-weight: 800; font-size: 14px; line-height: 1.15; letter-spacing: 0.2px; }
+        .fishing-banner-sub { font-size: 11px; line-height: 1.2; color: #5c422c; margin-top: 2px; font-weight: 600; }
         .fishing-stardew-wrap {
-          position: absolute; right: max(22px, 5vw); top: 50%; transform: translateY(-50%);
-          display: none; align-items: stretch; gap: 10px;
-          background: #7c4a24; border: 3px solid #1b120b; border-radius: 16px;
-          padding: 12px 12px; box-shadow: 0 6px 0 #1b120b;
+          position: absolute; right: max(14px, 3vw); top: 55%; transform: translateY(-50%);
+          display: none; align-items: stretch; gap: 8px;
+          background: #7c4a24; border: 2.5px solid #1b120b; border-radius: 12px;
+          padding: 8px; box-shadow: 0 4px 0 #1b120b;
         }
         .fishing-stardew-wrap.active { display: flex; }
         .fishing-track {
-          position: relative; width: 46px; height: 270px;
+          position: relative; width: 38px; height: clamp(140px, 52vh, 236px);
           background: linear-gradient(180deg, #56ccf2 0%, #2d9cdb 55%, #165e8a 100%);
-          border: 3px solid #1b120b; border-radius: 10px; overflow: hidden;
+          border: 2.5px solid #1b120b; border-radius: 8px; overflow: hidden;
         }
         .fishing-green-bar {
-          position: absolute; left: 3px; right: 3px; border-radius: 7px;
+          position: absolute; left: 2px; right: 2px; border-radius: 6px;
           background: linear-gradient(180deg, #86efac 0%, #22c55e 100%);
           border: 2px solid #14532d; box-shadow: inset 0 2px 0 rgba(255,255,255,0.45);
           transition: background 0.08s;
         }
         .fishing-green-bar.dim { opacity: 0.72; background: linear-gradient(180deg, #fde047 0%, #eab308 100%); border-color: #713f12; }
         .fishing-fish-icon {
-          position: absolute; left: 50%; width: 34px; height: 24px;
+          position: absolute; left: 50%; width: 28px; height: 20px;
           transform: translate(-50%, 50%); pointer-events: none; filter: drop-shadow(0 2px 0 #1b120b);
         }
         .fishing-prog-track {
-          position: relative; width: 16px; height: 270px;
-          background: #2b1d12; border: 3px solid #1b120b; border-radius: 8px; overflow: hidden;
+          position: relative; width: 14px; height: clamp(140px, 52vh, 236px);
+          background: #2b1d12; border: 2.5px solid #1b120b; border-radius: 7px; overflow: hidden;
         }
         .fishing-prog-fill {
           position: absolute; left: 0; right: 0; bottom: 0; height: 28%;
@@ -2082,23 +2084,35 @@ export class UIManager {
           border-radius: 4px;
         }
         .fishing-controls {
-          position: absolute; bottom: max(22px, 4vh); left: 50%; transform: translateX(-50%);
-          display: flex; gap: 12px; align-items: center; pointer-events: auto;
+          position: absolute; bottom: max(12px, 2.5vh); left: 50%; transform: translateX(-50%);
+          display: flex; gap: 10px; align-items: center; pointer-events: auto;
         }
         .fishing-action-btn {
-          min-width: 196px; padding: 14px 26px; font-size: 17px; font-weight: 800;
-          border: 3px solid #1b120b; border-radius: 16px; box-shadow: 0 5px 0 #1b120b;
+          min-width: 148px; padding: 9px 18px; font-size: 14px; font-weight: 800;
+          border: 2.5px solid #1b120b; border-radius: 12px; box-shadow: 0 3px 0 #1b120b;
           background: linear-gradient(180deg, #4ade80 0%, #16a34a 100%); color: #fff;
           cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: none;
         }
         .fishing-action-btn.bite { background: linear-gradient(180deg, #fb923c 0%, #dc2626 100%); animation: fPulse 0.45s infinite alternate; }
-        .fishing-action-btn:active { transform: translateY(3px); box-shadow: 0 2px 0 #1b120b; }
+        .fishing-action-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #1b120b; }
         .fishing-exit-btn {
-          padding: 14px 18px; font-size: 15px; font-weight: 800;
-          border: 3px solid #1b120b; border-radius: 16px; box-shadow: 0 5px 0 #1b120b;
+          padding: 9px 14px; font-size: 13px; font-weight: 800;
+          border: 2.5px solid #1b120b; border-radius: 12px; box-shadow: 0 3px 0 #1b120b;
           background: #f5ebd4; color: #2b1d12; cursor: pointer;
         }
-        @keyframes fPulse { from { transform: scale(1); } to { transform: scale(1.06); } }
+        @media (max-height: 520px), (max-width: 920px) {
+          .fishing-banner { top: 44px; padding: 4px 12px; border-width: 2px; border-radius: 10px; max-width: 50vw; }
+          .fishing-banner-title { font-size: 12px; }
+          .fishing-banner-sub { font-size: 10px; margin-top: 1px; }
+          .fishing-stardew-wrap { right: 12px; top: 58%; padding: 6px; gap: 6px; border-width: 2px; border-radius: 10px; }
+          .fishing-track { width: 32px; height: clamp(118px, 46vh, 185px); border-width: 2px; }
+          .fishing-prog-track { width: 12px; height: clamp(118px, 46vh, 185px); border-width: 2px; }
+          .fishing-fish-icon { width: 24px; height: 17px; }
+          .fishing-controls { bottom: 10px; gap: 8px; }
+          .fishing-action-btn { min-width: 118px; padding: 7px 14px; font-size: 13px; border-width: 2px; border-radius: 10px; }
+          .fishing-exit-btn { padding: 7px 12px; font-size: 12px; border-width: 2px; border-radius: 10px; }
+        }
+        @keyframes fPulse { from { transform: scale(1); } to { transform: scale(1.05); } }
       `;
       document.head.appendChild(st);
     }
@@ -2108,13 +2122,13 @@ export class UIManager {
     wrap.innerHTML = `
       <div class="fishing-banner">
         <div class="fishing-banner-title" data-f-title>Рыбалка на озере</div>
-        <div class="fishing-banner-sub" data-f-sub>Свежей рыбы в запасе: 0</div>
+        <div class="fishing-banner-sub" data-f-sub>Рыбы в запасе: 0</div>
       </div>
       <div class="fishing-stardew-wrap" data-f-meter>
         <div class="fishing-track">
           <div class="fishing-green-bar" data-f-bar></div>
           <div class="fishing-fish-icon" data-f-fish>
-            <svg viewBox="0 0 40 26" width="34" height="24" fill="none">
+            <svg viewBox="0 0 40 26" width="100%" height="100%" fill="none">
               <path d="M37 13L29 6V10C23 4 12 4 4 13C12 22 23 22 29 16V20L37 13Z" fill="#f59e0b" stroke="#1b120b" stroke-width="2.5" stroke-linejoin="round"/>
               <circle cx="11" cy="11.5" r="2.2" fill="#1b120b"/>
               <path d="M18 7.5C16.5 11 16.5 15 18 18.5" stroke="#b45309" stroke-width="2" stroke-linecap="round"/>
@@ -2124,8 +2138,8 @@ export class UIManager {
         <div class="fishing-prog-track"><div class="fishing-prog-fill" data-f-prog></div></div>
       </div>
       <div class="fishing-controls">
-        <button type="button" class="fishing-action-btn" data-f-action>Забросить [Пробел]</button>
-        <button type="button" class="fishing-exit-btn" data-f-exit>Встать [Esc]</button>
+        <button type="button" class="fishing-action-btn" data-f-action>Забросить</button>
+        <button type="button" class="fishing-exit-btn" data-f-exit>Встать</button>
       </div>
     `;
     document.body.appendChild(wrap);
@@ -2157,7 +2171,8 @@ export class UIManager {
       bar: wrap.querySelector('[data-f-bar]'),
       fish: wrap.querySelector('[data-f-fish]'),
       prog: wrap.querySelector('[data-f-prog]'),
-      actionBtn
+      actionBtn,
+      exitBtn
     };
     return this._fishingEl;
   }
@@ -2165,7 +2180,11 @@ export class UIManager {
   updateFishingHud(snap, fishCount = 0) {
     const el = this.ensureFishingHud();
     if (!el) return;
-    if (!snap || snap.phase === 'idle') {
+    const isActive = Boolean(snap && snap.phase !== 'idle');
+    if (typeof document !== 'undefined' && document.body?.classList) {
+      document.body.classList.toggle('fishing-active', isActive);
+    }
+    if (!isActive) {
       el.wrap.classList.remove('open');
       return;
     }
@@ -2173,23 +2192,29 @@ export class UIManager {
     el.meter.classList.toggle('active', snap.phase === 'reeling');
     el.actionBtn.classList.toggle('bite', snap.phase === 'bite');
 
+    const isTouch = typeof window !== 'undefined' && (
+      window.matchMedia?.('(pointer: coarse)')?.matches || window.innerWidth <= 920
+    );
+    const spHint = isTouch ? '' : ' [Пробел]';
+    if (el.exitBtn) el.exitBtn.textContent = isTouch ? 'Встать' : 'Встать [Esc]';
+
     if (snap.phase === 'seated') {
-      el.title.textContent = 'Уютное место у озера';
-      el.sub.textContent = `Рыбы в запасе: ${fishCount} шт. · Используй улов для «Рыбного пирога» в Пекарне`;
-      el.actionBtn.textContent = 'Забросить [Пробел]';
+      el.title.textContent = 'Рыбалка на озере';
+      el.sub.textContent = `Рыбы: ${fishCount} шт. · Улов для «Рыбного пирога»`;
+      el.actionBtn.textContent = `Забросить${spHint}`;
     } else if (snap.phase === 'waiting') {
       el.title.textContent = 'Поплавок на воде...';
-      el.sub.textContent = 'Следи за поплавком и жди поклёвки';
-      el.actionBtn.textContent = 'Смотать удочку';
+      el.sub.textContent = 'Жди поклёвки';
+      el.actionBtn.textContent = 'Смотать';
     } else if (snap.phase === 'bite') {
       el.title.textContent = 'КЛЮЁТ! ПОДСЕКАЙ!';
-      el.sub.textContent = 'Быстро нажми Пробел или кнопку!';
+      el.sub.textContent = isTouch ? 'Жми кнопку!' : 'Жми Пробел или кнопку!';
       el.actionBtn.textContent = 'ПОДСЕЧЬ!';
     } else if (snap.phase === 'reeling') {
       const spName = snap.species?.name || 'Рыба';
       el.title.textContent = `На крючке: ${spName}!`;
-      el.sub.textContent = 'Удерживай кнопку / Пробел, чтобы держать рыбу в зелёной зоне';
-      el.actionBtn.textContent = 'Удерживать [Пробел]';
+      el.sub.textContent = 'Держи рыбу в зелёной зоне';
+      el.actionBtn.textContent = `Удерживать${spHint}`;
       el.bar.style.bottom = `${(snap.barPos * 100).toFixed(1)}%`;
       el.bar.style.height = `${(snap.barHeight * 100).toFixed(1)}%`;
       el.bar.classList.toggle('dim', !snap.isCatching);
@@ -2199,10 +2224,10 @@ export class UIManager {
       if (snap.lastResult?.caught) {
         const r = snap.lastResult;
         el.title.textContent = `Улов: ${r.species.name} (${r.weightKg} кг)!`;
-        el.sub.textContent = `+${r.fishValue} свеж. рыбы (всего: ${fishCount} шт.) · Можно печь «Рыбный пирог»!`;
+        el.sub.textContent = `+${r.fishValue} рыбы (всего: ${fishCount} шт.)`;
       } else {
         el.title.textContent = snap.lastResult?.reason === 'missed_bite' ? 'Упустил поклёвку!' : 'Рыба сорвалась!';
-        el.sub.textContent = 'Попробуй забросить ещё раз';
+        el.sub.textContent = 'Попробуй ещё раз';
       }
       el.actionBtn.textContent = 'Забросить снова';
     }

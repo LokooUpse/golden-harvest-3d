@@ -13,12 +13,17 @@ const _sz = new THREE.Vector3();
 
 function mergeNonIndexedParts(parts, includeUv = true) {
   let totalVerts = 0;
-  for (let i = 0; i < parts.length; i++) totalVerts += parts[i].vertCount;
+  let hasColors = false;
+  for (let i = 0; i < parts.length; i++) {
+    totalVerts += parts[i].vertCount;
+    if (parts[i].col) hasColors = true;
+  }
   if (totalVerts === 0) return null;
 
   const posArr = new Float32Array(totalVerts * 3);
   const normArr = new Float32Array(totalVerts * 3);
   const uvArr = includeUv ? new Float32Array(totalVerts * 2) : null;
+  const colArr = (includeUv && hasColors) ? new Float32Array(totalVerts * 3) : null;
 
   let vOff = 0;
   for (let i = 0; i < parts.length; i++) {
@@ -28,6 +33,10 @@ function mergeNonIndexedParts(parts, includeUv = true) {
     if (includeUv && uvArr && p.uv) {
       uvArr.set(p.uv, vOff * 2);
     }
+    if (colArr) {
+      if (p.col) colArr.set(p.col, vOff * 3);
+      else colArr.fill(1.0, vOff * 3, (vOff + p.vertCount) * 3);
+    }
     vOff += p.vertCount;
   }
 
@@ -36,6 +45,9 @@ function mergeNonIndexedParts(parts, includeUv = true) {
   geo.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
   if (includeUv && uvArr) {
     geo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+  }
+  if (colArr) {
+    geo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
   }
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
@@ -48,12 +60,14 @@ function extractBakedPart(geo, start, count, relMat, normMat) {
   if (!geo.attributes.normal) geo.computeVertexNormals();
   const normAttr = geo.attributes.normal;
   const uvAttr = geo.attributes.uv;
+  const colAttr = geo.attributes.color;
   const idx = geo.index;
 
   const vertCount = count;
   const pos = new Float32Array(vertCount * 3);
   const norm = new Float32Array(vertCount * 3);
   const uv = new Float32Array(vertCount * 2);
+  const col = colAttr ? new Float32Array(vertCount * 3) : null;
 
   for (let k = 0; k < vertCount; k++) {
     const vi = idx ? idx.getX(start + k) : (start + k);
@@ -75,8 +89,13 @@ function extractBakedPart(geo, start, count, relMat, normMat) {
       uv[k * 2] = uvAttr.getX(vi);
       uv[k * 2 + 1] = uvAttr.getY(vi);
     }
+    if (col && colAttr) {
+      col[k * 3] = colAttr.getX(vi);
+      col[k * 3 + 1] = colAttr.getY(vi);
+      col[k * 3 + 2] = colAttr.getZ(vi);
+    }
   }
-  return { pos, norm, uv, vertCount };
+  return { pos, norm, uv, col, vertCount };
 }
 
 /**

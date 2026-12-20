@@ -87,7 +87,7 @@ if ('serviceWorker' in navigator) {
   if (isLocal) {
     navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
   } else {
-    navigator.serviceWorker.register('./sw.js?v=3.7.0').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.8.0').catch(() => {});
   }
 }
 
@@ -3117,13 +3117,31 @@ async function boot() {
         nearTrailer = farmWorld.findNearestParkedTrailer(playerCtrl.position, 4.8);
         if (nearTrailer) nearStation = 'vehicle_trailer';
       }
+      // Всегда проверяем ближайший тюк на земле, чтобы брошенный в зону станции (Магазин, Пекарня и т.д.)
+      // тюк можно было без проблем подобрать обратно
+      const candBale = !tool.isVehicle ? farmWorld.findNearestBale(playerCtrl.position, 3.6) : null;
       if (!nearStation) {
         nearTreasure = farmWorld.findNearestTreasure(playerCtrl.position, 3.2);
         if (nearTreasure) {
           nearStation = 'field_treasure';
-        } else {
-          nearBale = farmWorld.findNearestBale(playerCtrl.position, 3.6);
-          if (nearBale) nearStation = 'field_bale';
+        } else if (candBale) {
+          nearBale = candBale;
+          nearStation = 'field_bale';
+        }
+      } else if (candBale && (store.state.carriedBales || 0) < store.getMaxBales()) {
+        const bdx = candBale.x - playerCtrl.position.x;
+        const bdz = candBale.z - playerCtrl.position.z;
+        const bDist = Math.hypot(bdx, bdz);
+        const fx = -Math.sin(playerCtrl.yaw);
+        const fz = -Math.cos(playerCtrl.yaw);
+        const lookDot = bDist > 0.05 ? ((bdx * fx + bdz * fz) / bDist) : 1.0;
+        const isDepositStation = nearStation === 'bakery' || nearStation === 'vehicle_trailer';
+        const shouldPickBale = isDepositStation
+          ? (bDist <= 2.1 || (bDist <= 3.3 && lookDot > 0.78))
+          : (bDist <= 2.6 || lookDot > 0.65);
+        if (shouldPickBale) {
+          nearBale = candBale;
+          nearStation = 'field_bale';
         }
       }
       if (farmWorld.sandcastle) {

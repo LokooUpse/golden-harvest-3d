@@ -14,7 +14,17 @@ export class OutlineManager {
     this.uniformsList = [];
   }
 
+  _quantizeThickness(t) {
+    if (t <= 0.009) return 0.008;
+    if (t <= 0.013) return 0.011;
+    if (t <= 0.021) return 0.018;
+    if (t <= 0.030) return 0.026;
+    if (t <= 0.050) return 0.036;
+    return 0.16;
+  }
+
   _getOutlineMaterial(baseThickness = 0.032, inkColor = 0x1a120b) {
+    baseThickness = this._quantizeThickness(baseThickness);
     const key = `${baseThickness.toFixed(4)}_${inkColor}`;
     if (this.materialCache.has(key)) return this.materialCache.get(key);
 
@@ -104,7 +114,8 @@ export class OutlineManager {
       }
     });
     for (const owner of mergedGeoOwners) {
-      const mat = this._getOutlineMaterial(baseThickness, inkColor);
+      const oThick = (typeof owner.userData?.outlineThickness === 'number') ? owner.userData.outlineThickness : baseThickness;
+      const mat = this._getOutlineMaterial(oThick, inkColor);
       const outline = new THREE.Mesh(owner._mergedOutlineGeo, mat);
       outline.name = `${owner.name || 'batched'}_outline`;
       outline.castShadow = false;
@@ -116,7 +127,8 @@ export class OutlineManager {
       this.outlineMeshes.push(outline);
     }
     for (const m of meshes) {
-      this.addOutline(m, baseThickness, inkColor);
+      const thick = (typeof m.userData?.outlineThickness === 'number') ? m.userData.outlineThickness : baseThickness;
+      this.addOutline(m, thick, inkColor);
     }
   }
 
