@@ -132,16 +132,28 @@ export function createApiaryTextures400() {
         const cg = Math.max(55, Math.min(155, Math.round(88 + delta * 0.6)));
         const cb = Math.max(35, Math.min(115, Math.round(54 + delta * 0.4)));
         ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
-        ctx.beginPath();
-        ctx.roundRect(x + 2, y + 2, cw - 4, rh - 2, [3, 3, 9, 9]);
+        const rx = x + 2, ry = y + 2, rw = cw - 4, rhh = rh - 2, rt = 3, rb = 9;
+        const traceShingle = () => {
+          ctx.beginPath();
+          ctx.moveTo(rx + rt, ry);
+          ctx.lineTo(rx + rw - rt, ry);
+          ctx.quadraticCurveTo(rx + rw, ry, rx + rw, ry + rt);
+          ctx.lineTo(rx + rw, ry + rhh - rb);
+          ctx.quadraticCurveTo(rx + rw, ry + rhh, rx + rw - rb, ry + rhh);
+          ctx.lineTo(rx + rb, ry + rhh);
+          ctx.quadraticCurveTo(rx, ry + rhh, rx, ry + rhh - rb);
+          ctx.lineTo(rx, ry + rt);
+          ctx.quadraticCurveTo(rx, ry, rx + rt, ry);
+          ctx.closePath();
+        };
+        traceShingle();
         ctx.fill();
         // Светлый блик сверху и тёмная тень нахлёста снизу
         ctx.fillStyle = 'rgba(255, 224, 175, 0.18)';
         ctx.fillRect(x + 5, y + 4, cw - 10, 5);
         ctx.strokeStyle = 'rgba(58, 22, 12, 0.68)';
         ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.roundRect(x + 2, y + 2, cw - 4, rh - 2, [3, 3, 9, 9]);
+        traceShingle();
         ctx.stroke();
       }
     }

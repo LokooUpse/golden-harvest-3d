@@ -2857,10 +2857,8 @@ async function boot() {
 
       const hasFlowerBeds = Array.isArray(store.state.cosmetics?.ownedDecor) && store.state.cosmetics.ownedDecor.includes('flower_beds');
       const clearedPctNow = wheatField ? wheatField.getClearedPercent() : 0;
-      const isNightOrRain = Boolean((farmWorld?._eveningLevel || 0) > 0.55 || (weatherSystem?.isRaining?.()));
+      const isNightOrRain = Boolean((farmWorld?._eveningLevel || 0) > 0.55 || (weatherState.rainIntensity > 0.35));
       store.tickApiary(rawDt, { hasFlowerBeds, clearedPercent: clearedPctNow, isNightOrRain });
-      farmWorld?.syncApiaryState?.(store.state.apiary, elapsed);
-      if (ui.isApiaryMinigameActive()) ui.updateApiaryMinigame(rawDt);
 
       const bakeRes = store.stepBakery(rawDt);
       if (bakeRes.loavesBaked > 0) {
@@ -2875,6 +2873,8 @@ async function boot() {
         }
       }
     }
+    farmWorld?.syncApiaryState?.(store.state.apiary, elapsed);
+    if (ui.isApiaryMinigameActive()) ui.updateApiaryMinigame(rawDt);
 
     if (screenState === 'playing' || screenState === 'shop') {
       const fishOrdRes = store.stepFishOrder(rawDt);

@@ -22,7 +22,7 @@ const gameStateMod = await import(
 console.log('Running Golden Harvest 3D v4.0.0 unit tests...');
 
 // 1. Линейка инструментов, жёсткий ребаланс экономики и медленная техника
-assert.equal(balance.GAME_VERSION, '4.0.0');
+assert.equal(balance.GAME_VERSION, '4.0.1');
 assert.equal(balance.TOOLS.length, 6);
 assert.equal(balance.TOOLS[0].id, 'rusty_scythe');
 assert.equal(balance.TOOLS[3].id, 'brushcutter');
@@ -1229,7 +1229,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 
 // === v3.3.0: Категория Г — Динамическая погода, настройки и бонус редкой рыбы в дождь ===
 {
-  assert.equal(balance.GAME_VERSION, '4.0.0', 'Версия должна быть 4.0.0');
+  assert.equal(balance.GAME_VERSION, '4.0.1', 'Версия должна быть 4.0.0');
   const defCfg = graphics.createDefaultSettings();
   assert.equal(defCfg.weatherMode, 'auto', 'По умолчанию погода в режиме auto');
 
@@ -1552,5 +1552,13 @@ console.log('✅ All v3.9.5 unit + 3D smoke + static audit tests passed!');
   const maxBatch = balance.getOvenBatchLoaves({ ovenBatch: 8 });
   assert.ok(maxBread <= 20, `Базовая цена хлеба на Lv10 должна быть умеренной (got ${maxBread})`);
   assert.equal(maxBatch, 5, 'Макс партия печи на Lv8 = 5 шт.');
-  console.log('PASS: v4.0.0 Windmill Stages + Apiary + Honey Pie + Live Market + Economy Rebalance!');
+
+  // 7. v4.0.1 регресс-проверка: никаких необъявленных weatherSystem в main.js и ctx.roundRect в ApiaryModels400
+  const mainJsSrc = fs.readFileSync(path.join(rootDir, 'js/main.js'), 'utf8');
+  assert.ok(!/\bweatherSystem\b/.test(mainJsSrc), 'js/main.js не должен ссылаться на необъявленный weatherSystem');
+  assert.ok(/weatherState\.rainIntensity/.test(mainJsSrc), 'js/main.js должен использовать weatherState.rainIntensity');
+  const apiaryModelSrc = fs.readFileSync(path.join(rootDir, 'js/render/ApiaryModels400.js'), 'utf8');
+  assert.ok(!/ctx\.roundRect\s*\(/.test(apiaryModelSrc), 'ApiaryModels400.js не должен полагаться на ctx.roundRect');
+
+  console.log('PASS: v4.0.1 Windmill Stages + Apiary + Honey Pie + Live Market + Economy Rebalance + Render Hotfix!');
 }
