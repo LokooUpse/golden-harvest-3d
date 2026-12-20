@@ -103,6 +103,26 @@ export const ICONS = {
     <path d="M22 5v11.5" fill="none" stroke="#cbd5e1" stroke-width="1.6" stroke-dasharray="2 1.5"/>
     <circle cx="22" cy="18.5" r="3" fill="#e64833" stroke="${INK}" stroke-width="1.8"/>
     <path d="M19.5 18.5h5" stroke="#fff7ed" stroke-width="1.5"/>
+  </svg>`,
+
+  honey: `<svg viewBox="0 0 28 28" class="svg-ico" aria-hidden="true">
+    <rect x="8" y="4.5" width="12" height="4" rx="1.5" fill="#d6a43a" stroke="${INK}" stroke-width="2"/>
+    <path d="M7.5 9.5h13c1.6 0 2.5 1.4 2.5 3.4v7.2c0 2.6-1.8 4.4-4.5 4.4h-9c-2.7 0-4.5-1.8-4.5-4.4v-7.2c0-2 0.9-3.4 2.5-3.4z" fill="#f7b322" stroke="${INK}" stroke-width="2.1"/>
+    <path d="M8.5 14.5h11" stroke="#ffe484" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="11" cy="18.5" r="1.4" fill="#fff2b2"/>
+  </svg>`,
+
+  beehive: `<svg viewBox="0 0 28 28" class="svg-ico" aria-hidden="true">
+    <path d="M4.5 11.5L14 4.5l9.5 7z" fill="#b85636" stroke="${INK}" stroke-width="2.1" stroke-linejoin="round"/>
+    <rect x="7" y="11.5" width="14" height="11" rx="1.5" fill="#f0dfa8" stroke="${INK}" stroke-width="2.1"/>
+    <rect x="10.5" y="16.5" width="7" height="2.4" rx="1" fill="${INK}"/>
+    <path d="M9 22.5v3M19 22.5v3" stroke="#8d5b32" stroke-width="2.4" stroke-linecap="round"/>
+  </svg>`,
+
+  windmill: `<svg viewBox="0 0 28 28" class="svg-ico" aria-hidden="true">
+    <path d="M9.5 24l1.5-12h6l1.5 12z" fill="#efe3c8" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M14 11L6 4M14 11l8-7M14 11l8 7M14 11l-8 7" stroke="#8d5b32" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="14" cy="11" r="2.2" fill="#e2b13c" stroke="${INK}" stroke-width="1.6"/>
   </svg>`
 };
 

@@ -528,7 +528,7 @@
           <input type="file" id="import-save-file" accept=".json" class="hidden" />
           <button id="btn-apply-reload" class="cartoon-btn primary-btn small-btn hidden">Применить и перезапустить</button>
         </div>
-        <div class="settings-credits">Звуки: One Shelf Studio · Case Portman Audio · nebula audio · v3.9.5</div>
+        <div class="settings-credits">Звуки: One Shelf Studio · Case Portman Audio · nebula audio · v4.0.0</div>
       </div>
     </div>
   </div>
@@ -539,5 +539,28 @@
   </div>
 
   <script type="module" src="./js/main.js?v=3.9.5"></script>
+
+  <!-- v4.0.0: Мини-игра пасеки (дымарь + вынимание рамки) -->
+  <div id="apiary-minigame-overlay" class="modal-backdrop hidden">
+    <div class="cartoon-panel apiary-modal">
+      <div class="modal-header">
+        <h2 id="apiary-mg-title">Улей №1 — Сбор мёда</h2>
+        <button id="btn-close-apiary-mg" class="cartoon-btn icon-close-btn" aria-label="Закрыть">✕</button>
+      </div>
+      <div id="apiary-mg-step" class="apiary-mg-step">Шаг 1/2: Успокой пчёл дымарем</div>
+      <div class="apiary-mg-track" id="apiary-smoke-track">
+        <div class="apiary-smoke-fill" id="apiary-smoke-fill"></div>
+      </div>
+      <div class="apiary-mg-track hidden" id="apiary-frame-track">
+        <div class="apiary-green-zone" id="apiary-green-zone"></div>
+        <div class="apiary-needle" id="apiary-needle"></div>
+      </div>
+      <div id="apiary-mg-hint" class="apiary-mg-hint">Нажми и удерживай кнопку, чтобы окурить улей дымом.</div>
+      <div class="apiary-mg-actions">
+        <button id="btn-apiary-action" class="cartoon-btn primary-btn big-btn">Пустить дым</button>
+      </div>
+    </div>
+  </div>
+
 </body>
 </html>

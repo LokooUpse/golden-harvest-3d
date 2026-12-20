@@ -42,7 +42,13 @@ import {
   FISHING_ROD_PRICE,
   FISHING_TACKLE_UPGRADES,
   getFishingTackleCost,
-  getFishSpeciesById
+  getFishSpeciesById,
+  WINDMILL_STAGES,
+  getWindmillStageDef,
+  isRecipeUnlockedByWindmill,
+  APIARY_CONFIG,
+  getApiaryHivePrice,
+  getRecipeDemandMultiplier
 } from '../config/balance.js';
 import { applyPresetToSettings } from '../config/graphics.js';
 import { iconHtml } from './CartoonIcons.js';
@@ -59,6 +65,17 @@ export class UIManager {
     this._displayCoins = null;
     this._lastJournalCtx = null;
     this._cache = {};
+    this._apiaryMg = {
+      active: false,
+      hiveIdx: -1,
+      phase: 'smoke',
+      smoke: 0,
+      smoking: false,
+      needle: 10,
+      dir: 1,
+      onResult: null
+    };
+    this._bindApiaryMinigameDOM();
     this._resetArmedUntil = 0;
     this._rotateDismissed = false;
     this.isTouchUI = false;
@@ -778,6 +795,19 @@ export class UIManager {
     } else if (nearStation === 'sandcastle_ruined') {
       desktopPrompt = '[E] Восстановить песочный замок';
       mobileBtnHtml = `${iconSlot('crown')}<span>Построить</span>`;
+    } else if (nearStation === 'apiary') {
+      const ap = state.apiary || { hiveCount: 0, hives: [] };
+      const readyCnt = (ap.hives || []).filter((h) => h && h.ready).length;
+      if ((ap.hiveCount || 0) <= 0) {
+        desktopPrompt = '[E] Пасека на опушке — открыть в Магазине (900 монет)';
+        mobileBtnHtml = `${iconSlot('beehive')}<span>Открыть пасеку</span>`;
+      } else if (readyCnt > 0) {
+        desktopPrompt = `[E] Собрать мёд с улья (готово: ${readyCnt}/${ap.hiveCount})`;
+        mobileBtnHtml = `${iconSlot('honey')}<span>Собрать мёд</span>`;
+      } else {
+        desktopPrompt = `[E] Пасека (${ap.hiveCount}/${APIARY_CONFIG.MAX_HIVES}) — ульи наполняются...`;
+        mobileBtnHtml = `${iconSlot('beehive')}<span>Проверить ульи</span>`;
+      }
     } else if (holdingBale) {
       if (throwTargetHint === 'peer') {
         desktopPrompt = 'ПАС НАПАРНИКУ! Держи [ЛКМ / F] для броска · [E] положить в мешок';
@@ -1262,29 +1292,108 @@ export class UIManager {
     }
 
     if (this.shopTab === 'recipes') {
+      const wmStage = Math.max(0, Math.floor(Number(state.windmillStage) || 0));
+      const nextWm = getWindmillStageDef(wmStage + 1);
+      const mats = state.materials || { timber: 0, bricks: 0, blueprints: 0 };
+
+      if (nextWm) {
+        const req = nextWm.costMaterials || {};
+        const hasMats = (mats.timber || 0) >= (req.timber || 0) &&
+          (mats.bricks || 0) >= (req.bricks || 0) &&
+          (mats.blueprints || 0) >= (req.blueprints || 0);
+        const canBuild = state.coins >= nextWm.costCoins && hasMats;
+        const wmCard = document.createElement('div');
+        wmCard.className = 'shop-item';
+        wmCard.innerHTML = `
+          <div>
+            <div class="shop-item-head">
+              <div class="shop-item-title">${iconSlot('windmill', '')}<span>Ветряная мельница · ${nextWm.name}</span></div>
+              <span class="shop-item-lvl">Этап ${wmStage}/2</span>
+            </div>
+            <div class="shop-item-desc">${nextWm.description}</div>
+            <div class="shop-item-meta">Нужно: Брёвна ${req.timber || 0} (есть ${mats.timber || 0}), Кирпичи ${req.bricks || 0} (есть ${mats.bricks || 0})${req.blueprints ? `, Чертежи ${req.blueprints} (есть ${mats.blueprints || 0})` : ''} · ${nextWm.costCoins.toLocaleString('ru-RU')} монет</div>
+          </div>
+        `;
+        const wBtn = document.createElement('button');
+        wBtn.className = 'cartoon-btn small-btn primary-btn';
+        wBtn.disabled = !canBuild;
+        wBtn.innerHTML = `<span>Построить ·</span>${iconSlot('coin')}<span>${nextWm.costCoins.toLocaleString('ru-RU')}</span>`;
+        wBtn.addEventListener('click', () => this.cb.onUpgradeWindmill?.());
+        wmCard.appendChild(wBtn);
+        this.el.shopContent.appendChild(wmCard);
+      }
+
+      const apiary = state.apiary || { hiveCount: 0, hives: [] };
+      const hiveCount = apiary.hiveCount || 0;
+      const nextHivePrice = getApiaryHivePrice(hiveCount);
+      const readyCount = (apiary.hives || []).filter((h) => h && h.ready).length;
+      const apCard = document.createElement('div');
+      apCard.className = 'shop-item';
+      apCard.innerHTML = `
+        <div>
+          <div class="shop-item-head">
+            <div class="shop-item-title">${iconSlot('beehive', '')}<span>Пасека на опушке</span></div>
+            <span class="shop-item-lvl">Ульи: ${hiveCount}/${APIARY_CONFIG.MAX_HIVES}</span>
+          </div>
+          <div class="shop-item-desc">Находится на северо-западном краю карты (напротив пляжа). Даёт мёд для Медового пирога (цикл 90 сек, сбор с дымарем).</div>
+          <div class="shop-item-meta">${iconSlot('honey', '')} Мёд в запасе: ${state.honeyInventory || 0} банок${hiveCount > 0 ? ` · Готово к сбору: ${readyCount} из ${hiveCount}` : ''}</div>
+        </div>
+      `;
+      const apBtn = document.createElement('button');
+      if (nextHivePrice === null) {
+        apBtn.className = 'cartoon-btn small-btn';
+        apBtn.disabled = true;
+        apBtn.innerHTML = `${iconSlot('check')}<span>Все 4 улья стоят</span>`;
+      } else {
+        apBtn.className = 'cartoon-btn small-btn primary-btn';
+        apBtn.disabled = state.coins < nextHivePrice;
+        const lbl = hiveCount === 0 ? 'Открыть пасеку ·' : `Улей №${hiveCount + 1} ·`;
+        apBtn.innerHTML = `<span>${lbl}</span>${iconSlot('coin')}<span>${nextHivePrice.toLocaleString('ru-RU')}</span>`;
+        apBtn.addEventListener('click', () => this.cb.onBuyApiaryHive?.());
+      }
+      apCard.appendChild(apBtn);
+      this.el.shopContent.appendChild(apCard);
+
       const unlocked = new Set(state.unlockedRecipes || ['country_loaf']);
       const activeId = state.activeRecipeId || 'country_loaf';
       for (const rec of BAKERY_RECIPES) {
+        const wmUnlocked = isRecipeUnlockedByWindmill(rec.id, wmStage);
         const isOwned = unlocked.has(rec.id);
         const isActive = activeId === rec.id;
         const canAfford = state.coins >= rec.unlockCost;
-        const priceNow = getRecipeSellPrice(state.upgrades, rec.id, 1.0, state.foundArtifacts);
+        const dMult = getRecipeDemandMultiplier(state.recipeDemand, rec.id);
+        const dPct = Math.round((dMult - 1) * 100);
+        const dCls = dPct >= 5 ? 'up' : (dPct <= -5 ? 'down' : 'flat');
+        const dTxt = dPct > 0 ? `Спрос +${dPct}%` : (dPct < 0 ? `Спрос ${dPct}%` : 'Спрос норм.');
+        const priceNow = getRecipeSellPrice(state.upgrades, rec.id, dMult, state.foundArtifacts);
         const bakeSec = getRecipeBakeTime(state.upgrades, rec.id, state.foundArtifacts);
+
+        const ingBits = [`${rec.wheatCost} пшен.`];
+        if (rec.fishCost) ingBits.push(`${rec.fishCost} рыб.`);
+        if (rec.honeyCost) ingBits.push(`${rec.honeyCost} мёд`);
+
+        const stockInfo = rec.fishCost
+          ? ` · Улов: ${state.fishInventory || 0} шт.`
+          : (rec.honeyCost ? ` · Мёд: ${state.honeyInventory || 0} б.` : '');
 
         const card = document.createElement('div');
         card.className = `shop-item${isActive ? ' equipped' : ''}`;
         card.innerHTML = `
           <div>
             <div class="shop-item-head">
-              <div class="shop-item-title">${iconSlot('bread', '')}<span>${rec.name}</span></div>
-              <span class="shop-item-lvl">${rec.wheatCost} пшен.${rec.fishCost ? ` + ${rec.fishCost} рыб.` : ''}</span>
+              <div class="shop-item-title">${iconSlot(rec.honeyCost ? 'honey' : 'bread', '')}<span>${rec.name}</span><span class="demand-pill ${dCls}">${dTxt}</span></div>
+              <span class="shop-item-lvl">${ingBits.join(' + ')}</span>
             </div>
             <div class="shop-item-desc">${rec.description}</div>
-            <div class="shop-item-meta">Цена: ~${priceNow} мон./шт · Выпечка: ${bakeSec.toFixed(1)}с${rec.fishCost ? ` · Улов в запасе: ${state.fishInventory || 0} шт.` : ''}</div>
+            <div class="shop-item-meta">Цена сейчас: ~${priceNow} мон./шт · Выпечка: ${bakeSec.toFixed(1)}с${stockInfo}</div>
           </div>
         `;
         const btn = document.createElement('button');
-        if (isActive) {
+        if (!wmUnlocked) {
+          btn.className = 'cartoon-btn small-btn';
+          btn.disabled = true;
+          btn.innerHTML = `${iconSlot('lock')}<span>Нужна Ветряная мельница</span>`;
+        } else if (isActive) {
           btn.className = 'cartoon-btn small-btn';
           btn.disabled = true;
           btn.innerHTML = `${iconSlot('check')}<span>Печётся сейчас</span>`;
@@ -2250,6 +2359,134 @@ export class UIManager {
         el.sub.textContent = 'Попробуй ещё раз';
       }
       el.actionBtn.textContent = 'Забросить снова';
+    }
+  }
+
+  _bindApiaryMinigameDOM() {
+    this._apiaryEl = {
+      overlay: document.getElementById('apiary-minigame-overlay'),
+      title: document.getElementById('apiary-mg-title'),
+      step: document.getElementById('apiary-mg-step'),
+      smokeTrack: document.getElementById('apiary-smoke-track'),
+      smokeFill: document.getElementById('apiary-smoke-fill'),
+      frameTrack: document.getElementById('apiary-frame-track'),
+      needle: document.getElementById('apiary-needle'),
+      hint: document.getElementById('apiary-mg-hint'),
+      actionBtn: document.getElementById('btn-apiary-action'),
+      closeBtn: document.getElementById('btn-close-apiary-mg')
+    };
+    const ae = this._apiaryEl;
+    if (!ae.overlay || !ae.actionBtn) return;
+
+    ae.closeBtn?.addEventListener('click', () => this.closeApiaryMinigame());
+    const startHold = (e) => {
+      e.preventDefault();
+      if (!this._apiaryMg.active) return;
+      if (this._apiaryMg.phase === 'smoke') {
+        this._apiaryMg.smoking = true;
+      } else if (this._apiaryMg.phase === 'frame') {
+        this._finishApiaryFrameAttempt();
+      }
+    };
+    const endHold = () => {
+      this._apiaryMg.smoking = false;
+    };
+    ae.actionBtn.addEventListener('pointerdown', startHold);
+    window.addEventListener('pointerup', endHold);
+    window.addEventListener('pointercancel', endHold);
+  }
+
+  isApiaryMinigameActive() {
+    return Boolean(this._apiaryMg?.active);
+  }
+
+  openApiaryMinigame(hiveIdx, onResult) {
+    const ae = this._apiaryEl;
+    if (!ae?.overlay) return;
+    this._apiaryMg = {
+      active: true,
+      hiveIdx,
+      phase: 'smoke',
+      smoke: 0,
+      smoking: false,
+      needle: 8,
+      dir: 1,
+      onResult
+    };
+    ae.title.textContent = `Улей №${hiveIdx + 1} — Сбор мёда`;
+    ae.step.textContent = 'Шаг 1/2: Успокой пчёл дымарем';
+    ae.hint.textContent = 'Удерживай кнопку (или Пробел), чтобы наполнить улей дымом.';
+    ae.actionBtn.textContent = 'Пустить дым';
+    ae.smokeTrack.classList.remove('hidden');
+    ae.frameTrack.classList.add('hidden');
+    ae.smokeFill.style.width = '0%';
+    ae.overlay.classList.remove('hidden');
+  }
+
+  closeApiaryMinigame() {
+    if (this._apiaryMg) {
+      this._apiaryMg.active = false;
+      this._apiaryMg.smoking = false;
+    }
+    this._apiaryEl?.overlay?.classList.add('hidden');
+  }
+
+  handleApiaryKeyDown(isDown) {
+    if (!this._apiaryMg?.active) return false;
+    if (this._apiaryMg.phase === 'smoke') {
+      this._apiaryMg.smoking = isDown;
+      return true;
+    }
+    if (this._apiaryMg.phase === 'frame' && isDown) {
+      this._finishApiaryFrameAttempt();
+      return true;
+    }
+    return false;
+  }
+
+  _finishApiaryFrameAttempt() {
+    if (!this._apiaryMg?.active || this._apiaryMg.phase !== 'frame') return;
+    const pos = this._apiaryMg.needle;
+    const success = pos >= 38 && pos <= 62;
+    const hiveIdx = this._apiaryMg.hiveIdx;
+    const cb = this._apiaryMg.onResult;
+    this.closeApiaryMinigame();
+    if (typeof cb === 'function') cb(hiveIdx, success);
+  }
+
+  updateApiaryMinigame(dt) {
+    const mg = this._apiaryMg;
+    const ae = this._apiaryEl;
+    if (!mg?.active || !ae?.overlay) return;
+    if (mg.phase === 'smoke') {
+      if (mg.smoking) {
+        mg.smoke = Math.min(100, mg.smoke + dt * 92);
+      } else {
+        mg.smoke = Math.max(0, mg.smoke - dt * 22);
+      }
+      ae.smokeFill.style.width = `${mg.smoke.toFixed(1)}%`;
+      if (mg.smoke >= 100) {
+        mg.phase = 'frame';
+        mg.smoking = false;
+        mg.needle = 10;
+        mg.dir = 1;
+        ae.step.textContent = 'Шаг 2/2: Вынь медовую рамку!';
+        ae.hint.textContent = 'Нажми кнопку (или Пробел), когда бегунок в зелёной зоне. Промах закроет улей на 90 сек!';
+        ae.actionBtn.textContent = 'Вынуть рамку!';
+        ae.smokeTrack.classList.add('hidden');
+        ae.frameTrack.classList.remove('hidden');
+        ae.needle.style.left = `${mg.needle}%`;
+      }
+    } else if (mg.phase === 'frame') {
+      mg.needle += mg.dir * dt * 112;
+      if (mg.needle >= 96) {
+        mg.needle = 96;
+        mg.dir = -1;
+      } else if (mg.needle <= 4) {
+        mg.needle = 4;
+        mg.dir = 1;
+      }
+      ae.needle.style.left = `${mg.needle.toFixed(1)}%`;
     }
   }
 

@@ -19,10 +19,10 @@ const gameStateMod = await import(
   toDataUrl('js/state/GameState.js', (src) => src.replace('../config/balance.js', balanceDataUrl))
 );
 
-console.log('Running Golden Harvest 3D v3.9.5 unit tests...');
+console.log('Running Golden Harvest 3D v4.0.0 unit tests...');
 
 // 1. Линейка инструментов, жёсткий ребаланс экономики и медленная техника
-assert.equal(balance.GAME_VERSION, '3.9.0');
+assert.equal(balance.GAME_VERSION, '4.0.0');
 assert.equal(balance.TOOLS.length, 6);
 assert.equal(balance.TOOLS[0].id, 'rusty_scythe');
 assert.equal(balance.TOOLS[3].id, 'brushcutter');
@@ -330,6 +330,7 @@ assert.ok(karavayPrice > loafPrice && karavayPrice / 14 < (loafPrice / 5) * 1.45
 assert.ok(piePrice > karavayPrice && piePrice / 30 < (loafPrice / 5) * 1.55, 'Медовый пирог должен быть сбалансирован без слома экономики');
 
 // Покупка и выпечка каравая
+v22Store.state.windmillStage = 2;
 const recBuy = v22Store.buyOrSelectRecipe('sweet_karavay');
 assert.equal(recBuy.ok, true);
 assert.equal(v22Store.state.activeRecipeId, 'sweet_karavay');
@@ -1064,6 +1065,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 
   // Пекарня: «Рыбный пирог» требует и пшеницу (18), и рыбу (1)!
   const pieStore = new gameStateMod.GameStateStore();
+  pieStore.state.windmillStage = 2;
   assert.equal(pieStore.buyOrSelectRecipe('fish_pie').ok, true);
   pieStore.state.bakeryHopperWheat = 36;
   pieStore.state.fishInventory = 0;
@@ -1227,7 +1229,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 
 // === v3.3.0: Категория Г — Динамическая погода, настройки и бонус редкой рыбы в дождь ===
 {
-  assert.equal(balance.GAME_VERSION, '3.9.0', 'Версия должна быть 3.9.0');
+  assert.equal(balance.GAME_VERSION, '4.0.0', 'Версия должна быть 4.0.0');
   const defCfg = graphics.createDefaultSettings();
   assert.equal(defCfg.weatherMode, 'auto', 'По умолчанию погода в режиме auto');
 
@@ -1465,3 +1467,90 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 }
 
 console.log('✅ All v3.9.5 unit + 3D smoke + static audit tests passed!');
+
+
+// =========================================================================
+// v4.0.0: СТАРТОВАЯ ВЕТРЯНАЯ МЕЛЬНИЦА, ПАСЕКА, МЁД И ЖИВОЙ РЫНОК
+// =========================================================================
+{
+  const s4 = new gameStateMod.GameStateStore();
+  assert.equal(s4.state.windmillStage, 0, 'Новая игра стартует с windmillStage = 0');
+  assert.equal(s4.state.honeyInventory, 0, 'Стартовый запас мёда = 0');
+  assert.equal(s4.state.apiary.hiveCount, 0, 'Стартовая пасека не куплена');
+
+  // 1. Рецепты кроме Батона закрыты до 2-го этапа мельницы
+  s4.state.coins = 50000;
+  assert.equal(s4.buyOrSelectRecipe('sweet_karavay').reason, 'need_windmill');
+  assert.equal(s4.buyOrSelectRecipe('honey_pie').reason, 'need_windmill');
+  assert.equal(s4.buyOrSelectRecipe('fish_pie').reason, 'need_windmill');
+  assert.equal(s4.buyOrSelectRecipe('country_loaf').ok, true);
+
+  // 2. Поэтапная постройка мельницы: Stage 0 -> 1 -> 2
+  assert.equal(s4.upgradeWindmill().reason, 'insufficient_materials');
+  s4.state.materials = { timber: 5, bricks: 3, blueprints: 1 };
+  const st1 = s4.upgradeWindmill();
+  assert.equal(st1.ok, true);
+  assert.equal(st1.stage, 1);
+  assert.equal(s4.buyOrSelectRecipe('sweet_karavay').reason, 'need_windmill', 'На Этапе 1 рецепты ещё закрыты');
+  const st2 = s4.upgradeWindmill();
+  assert.equal(st2.ok, true);
+  assert.equal(st2.stage, 2);
+  assert.equal(s4.buyOrSelectRecipe('sweet_karavay').ok, true, 'После Этапа 2 Каравай открыт');
+  assert.equal(s4.buyOrSelectRecipe('honey_pie').ok, true, 'После Этапа 2 Медовый пирог открыт');
+
+  // 3. Медовый пирог НЕ печётся без мёда и его priceMult НЕ вырос (7.32)
+  const hp = balance.getRecipeById('honey_pie');
+  assert.equal(hp.priceMult, 7.32, 'Цена Медового пирога не должна расти');
+  assert.equal(hp.honeyCost, 1, 'Медовый пирог требует 1 банку мёда');
+  s4.state.bakeryHopperWheat = 300;
+  const noHoneyBake = s4.stepBakery(20);
+  assert.equal(noHoneyBake.loavesBaked, 0, 'Без мёда Медовый пирог не печётся');
+
+  // 4. Пасека: покупка ульев, наполнение без AFK-накопления, сбор (прошёл=1, промазал=0 и сброс 90с)
+  const h1 = s4.buyApiaryHive();
+  assert.equal(h1.ok, true);
+  assert.equal(h1.hiveCount, 1);
+  s4.tickApiary(50, { hasFlowerBeds: false, clearedPercent: 0, isNightOrRain: false });
+  assert.equal(s4.state.apiary.hives[0].ready, false);
+  s4.tickApiary(500, { hasFlowerBeds: true, clearedPercent: 50, isNightOrRain: false });
+  assert.equal(s4.state.apiary.hives[0].ready, true);
+  assert.equal(s4.state.apiary.hives[0].progress, 90, 'В AFK прогресс не копится выше 90с');
+
+  // Промах в мини-игре -> 0 банок и полный сброс на 0/90с
+  const failRes = s4.resolveHiveHarvest(0, false);
+  assert.equal(failRes.ok, true);
+  assert.equal(failRes.harvested, false);
+  assert.equal(failRes.honeyAdded, 0);
+  assert.equal(s4.state.honeyInventory, 0);
+  assert.equal(s4.state.apiary.hives[0].ready, false);
+  assert.equal(s4.state.apiary.hives[0].progress, 0);
+
+  // Повторное созревание и успешный сбор -> строго +1 банка мёда
+  s4.tickApiary(95, {});
+  assert.equal(s4.state.apiary.hives[0].ready, true);
+  const okRes = s4.resolveHiveHarvest(0, true);
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.harvested, true);
+  assert.equal(okRes.honeyAdded, 1);
+  assert.equal(s4.state.honeyInventory, 1);
+
+  // Теперь Медовый пирог печётся ровно 1 шт. и тратит 1 мёд
+  const withHoneyBake = s4.stepBakery(20);
+  assert.equal(withHoneyBake.loavesBaked, 1, 'С 1 банкой мёда испечётся ровно 1 Медовый пирог');
+  assert.equal(s4.state.honeyInventory, 0, 'Мёд потрачен на выпечку');
+
+  // 5. Живой рынок по рецептам: продажа снижает спрос на проданный рецепт и поднимает на остальные
+  const beforeDemand = s4.state.recipeDemand.honey_pie;
+  const beforeLoafDemand = s4.state.recipeDemand.country_loaf;
+  const sold = s4.sellReadyBread();
+  assert.ok(sold.coins > 0);
+  assert.ok(s4.state.recipeDemand.honey_pie < beforeDemand, 'Спрос на проданный рецепт снизился');
+  assert.ok(s4.state.recipeDemand.country_loaf > beforeLoafDemand, 'Спрос на остальные рецепты вырос');
+
+  // 6. Ребаланс экономики: потолок пекарни на Lv10 заметно приглушён (нет x820 инфляции)
+  const maxBread = balance.getBreadSellPrice({ breadValue: 10 });
+  const maxBatch = balance.getOvenBatchLoaves({ ovenBatch: 8 });
+  assert.ok(maxBread <= 20, `Базовая цена хлеба на Lv10 должна быть умеренной (got ${maxBread})`);
+  assert.equal(maxBatch, 5, 'Макс партия печи на Lv8 = 5 шт.');
+  console.log('PASS: v4.0.0 Windmill Stages + Apiary + Honey Pie + Live Market + Economy Rebalance!');
+}

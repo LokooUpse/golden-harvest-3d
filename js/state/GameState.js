@@ -48,7 +48,18 @@ import {
   FISHING_TACKLE_UPGRADES,
   FISH_ORDER_COOLDOWN_SEC,
   getFishingTackleCost,
-  generateFishOrder
+  generateFishOrder,
+  WINDMILL_STAGES,
+  getWindmillStageDef,
+  isRecipeUnlockedByWindmill,
+  APIARY_CONFIG,
+  getApiaryHivePrice,
+  getApiaryFillRateMultiplier,
+  RECIPE_DEMAND_MIN,
+  RECIPE_DEMAND_MAX,
+  RECIPE_DEMAND_SELL_STEP,
+  RECIPE_DEMAND_RECOVER_STEP,
+  getRecipeDemandMultiplier
 } from '../config/balance.js';
 
 export const SAVE_STORAGE_KEY = 'golden_harvest_3d_save_v1';
@@ -88,9 +99,18 @@ export function createInitialGameState() {
     bakeryBakeProgress: 0,
     bakeryReadyLoaves: 0,
     bakeryReadyByRecipe: { country_loaf: 0, sweet_karavay: 0, honey_pie: 0, fish_pie: 0 },
+    windmillStage: 0,
     activeRecipeId: 'country_loaf',
     unlockedRecipes: ['country_loaf', 'fish_pie'],
+    recipeDemand: { country_loaf: 1.0, sweet_karavay: 1.0, honey_pie: 1.0, fish_pie: 1.0 },
     fishInventory: 0,
+    honeyInventory: 0,
+    apiary: {
+      hiveCount: 0,
+      hives: [],
+      totalHarvested: 0,
+      totalFailed: 0
+    },
     fishing: {
       rodOwned: false,
       tackle: { bobber: 0, bait: 0, reel: 0 },
@@ -133,6 +153,7 @@ export function createInitialGameState() {
       maxClearedPercent: 0,
       constructionContractsCompleted: 0,
       cultivatedPlots: 0,
+      totalHoneyCollected: 0,
       fishPiesBaked: 0
     },
     onboarding: {
@@ -262,6 +283,7 @@ export function migrateSaveData(raw) {
       maxClearedPercent: Math.max(0, Number(raw.stats?.maxClearedPercent) || 0),
       constructionContractsCompleted: Math.max(0, Math.floor(Number(raw.stats?.constructionContractsCompleted) || 0)),
       cultivatedPlots: Math.max(0, Math.floor(Number(raw.stats?.cultivatedPlots) || 0)),
+      totalHoneyCollected: Math.max(0, Math.floor(Number(raw.stats?.totalHoneyCollected) || 0)),
       fishPiesBaked: Math.max(0, Math.floor(Number(raw.stats?.fishPiesBaked) || 0))
     },
     onboarding: {
@@ -270,10 +292,48 @@ export function migrateSaveData(raw) {
       soldFirstBread: Boolean(raw.onboarding?.soldFirstBread),
       boughtFirstUpgrade: Boolean(raw.onboarding?.boughtFirstUpgrade)
     },
+    windmillStage: (() => {
+      if (raw.windmillStage !== undefined && Number.isFinite(Number(raw.windmillStage))) {
+        return Math.max(0, Math.min(2, Math.floor(Number(raw.windmillStage))));
+      }
+      const hadAdvRec = Array.isArray(raw.unlockedRecipes) && raw.unlockedRecipes.some((id) => id === 'sweet_karavay' || id === 'honey_pie');
+      if ((Number(raw.season) || 1) > 1 || hadAdvRec || (Number(raw.stats?.totalLoavesBaked) || 0) >= 30) {
+        return 2;
+      }
+      return 0;
+    })(),
     activeRecipeId: BAKERY_RECIPES.some((r) => r.id === raw.activeRecipeId) ? raw.activeRecipeId : 'country_loaf',
     unlockedRecipes: Array.isArray(raw.unlockedRecipes)
       ? Array.from(new Set(['country_loaf', 'fish_pie', ...raw.unlockedRecipes.filter((id) => BAKERY_RECIPES.some((r) => r.id === id))]))
       : ['country_loaf', 'fish_pie'],
+    recipeDemand: (() => {
+      const out = { country_loaf: 1.0, sweet_karavay: 1.0, honey_pie: 1.0, fish_pie: 1.0 };
+      if (raw.recipeDemand && typeof raw.recipeDemand === 'object') {
+        for (const k of Object.keys(out)) {
+          const v = Number(raw.recipeDemand[k]);
+          if (Number.isFinite(v)) out[k] = Math.max(RECIPE_DEMAND_MIN, Math.min(RECIPE_DEMAND_MAX, v));
+        }
+      }
+      return out;
+    })(),
+    honeyInventory: Math.max(0, Math.floor(Number(raw.honeyInventory) || 0)),
+    apiary: (() => {
+      const a = raw.apiary && typeof raw.apiary === 'object' ? raw.apiary : {};
+      const hiveCount = Math.max(0, Math.min(APIARY_CONFIG.MAX_HIVES, Math.floor(Number(a.hiveCount) || 0)));
+      const hives = [];
+      for (let i = 0; i < hiveCount; i++) {
+        const src = Array.isArray(a.hives) && a.hives[i] ? a.hives[i] : {};
+        const progress = Math.max(0, Math.min(APIARY_CONFIG.BASE_FILL_SEC, Number(src.progress) || 0));
+        const ready = Boolean(src.ready) || progress >= APIARY_CONFIG.BASE_FILL_SEC;
+        hives.push({ progress: ready ? APIARY_CONFIG.BASE_FILL_SEC : progress, ready });
+      }
+      return {
+        hiveCount,
+        hives,
+        totalHarvested: Math.max(0, Math.floor(Number(a.totalHarvested) || 0)),
+        totalFailed: Math.max(0, Math.floor(Number(a.totalFailed) || 0))
+      };
+    })(),
     fishInventory: Math.max(0, Math.floor(Number(raw.fishInventory) || 0)),
     bakeryReadyByRecipe: (() => {
       const out = { country_loaf: 0, sweet_karavay: 0, honey_pie: 0, fish_pie: 0 };
@@ -440,10 +500,12 @@ export class GameStateStore {
   }
 
   getCurrentBreadPrice() {
+    const recId = this.state.activeRecipeId || 'country_loaf';
+    const demandMult = getRecipeDemandMultiplier(this.state.recipeDemand, recId);
     return getRecipeSellPrice(
       this.state.upgrades,
-      this.state.activeRecipeId || 'country_loaf',
-      this.market.multiplier,
+      recId,
+      this.market.multiplier * demandMult,
       this.state.foundArtifacts
     );
   }
@@ -798,15 +860,95 @@ export class GameStateStore {
   buyOrSelectRecipe(recipeId) {
     const recipe = getRecipeById(recipeId);
     if (!recipe || recipe.id !== recipeId) return { ok: false, reason: 'unknown_recipe' };
+    if (!isRecipeUnlockedByWindmill(recipeId, this.state.windmillStage)) {
+      return { ok: false, reason: 'need_windmill', recipe };
+    }
     if (this.state.unlockedRecipes.includes(recipeId)) {
       this.state.activeRecipeId = recipeId;
       return { ok: true, action: 'selected', recipe };
     }
-    if (this.state.coins < recipe.unlockCost) return { ok: false, reason: 'insufficient_coins' };
+    if (this.state.coins < recipe.unlockCost) return { ok: false, reason: 'insufficient_coins', cost: recipe.unlockCost };
     this.state.coins -= recipe.unlockCost;
     this.state.unlockedRecipes.push(recipeId);
     this.state.activeRecipeId = recipeId;
-    return { ok: true, action: 'bought', recipe };
+    return { ok: true, action: 'bought', recipe, cost: recipe.unlockCost };
+  }
+
+  getNextWindmillStage() {
+    const cur = Math.max(0, Math.floor(Number(this.state.windmillStage) || 0));
+    return getWindmillStageDef(cur + 1);
+  }
+
+  upgradeWindmill() {
+    const s = this.state;
+    const next = this.getNextWindmillStage();
+    if (!next) return { ok: false, reason: 'max_stage' };
+    const mats = s.materials || { timber: 0, bricks: 0, blueprints: 0 };
+    if (s.coins < next.costCoins) {
+      return { ok: false, reason: 'insufficient_coins', cost: next.costCoins };
+    }
+    for (const [mk, need] of Object.entries(next.costMaterials || {})) {
+      if ((mats[mk] || 0) < need) {
+        return { ok: false, reason: 'insufficient_materials', missing: mk, need, have: mats[mk] || 0 };
+      }
+    }
+    s.coins -= next.costCoins;
+    if (!s.materials) s.materials = { timber: 0, bricks: 0, blueprints: 0 };
+    for (const [mk, need] of Object.entries(next.costMaterials || {})) {
+      s.materials[mk] = Math.max(0, (s.materials[mk] || 0) - need);
+    }
+    s.windmillStage = next.stage;
+    return { ok: true, stage: next.stage, def: next };
+  }
+
+  buyApiaryHive() {
+    const s = this.state;
+    if (!s.apiary) s.apiary = { hiveCount: 0, hives: [], totalHarvested: 0, totalFailed: 0 };
+    const price = getApiaryHivePrice(s.apiary.hiveCount);
+    if (price === null) return { ok: false, reason: 'max_hives' };
+    if (s.coins < price) return { ok: false, reason: 'insufficient_coins', cost: price };
+    s.coins -= price;
+    s.apiary.hiveCount += 1;
+    s.apiary.hives.push({ progress: 0, ready: false });
+    return { ok: true, hiveCount: s.apiary.hiveCount, cost: price };
+  }
+
+  tickApiary(dt, env = {}) {
+    const s = this.state;
+    if (!s.apiary || !Array.isArray(s.apiary.hives) || s.apiary.hives.length === 0) return { newlyReady: 0 };
+    const rate = getApiaryFillRateMultiplier(env);
+    const step = Math.max(0, dt) * rate;
+    let newlyReady = 0;
+    for (let i = 0; i < s.apiary.hives.length; i++) {
+      const h = s.apiary.hives[i];
+      if (!h || h.ready) continue;
+      h.progress = Math.min(APIARY_CONFIG.BASE_FILL_SEC, (Number(h.progress) || 0) + step);
+      if (h.progress >= APIARY_CONFIG.BASE_FILL_SEC) {
+        h.ready = true;
+        newlyReady += 1;
+      }
+    }
+    return { newlyReady };
+  }
+
+  resolveHiveHarvest(hiveIdx, success) {
+    const s = this.state;
+    if (!s.apiary || !Array.isArray(s.apiary.hives)) return { ok: false, reason: 'no_apiary' };
+    const h = s.apiary.hives[hiveIdx];
+    if (!h) return { ok: false, reason: 'invalid_hive' };
+    if (!h.ready) return { ok: false, reason: 'not_ready' };
+
+    h.progress = 0;
+    h.ready = false;
+
+    if (success) {
+      s.honeyInventory = Math.max(0, Math.floor(Number(s.honeyInventory) || 0)) + 1;
+      s.apiary.totalHarvested = (s.apiary.totalHarvested || 0) + 1;
+      s.stats.totalHoneyCollected = (s.stats.totalHoneyCollected || 0) + 1;
+      return { ok: true, harvested: true, honeyAdded: 1, totalHoney: s.honeyInventory };
+    }
+    s.apiary.totalFailed = (s.apiary.totalFailed || 0) + 1;
+    return { ok: true, harvested: false, honeyAdded: 0, totalHoney: s.honeyInventory || 0 };
   }
 
   setFenceStyle(styleId) {
@@ -1056,9 +1198,18 @@ export class GameStateStore {
     const s = this.state;
     const result = { loavesBaked: 0, coinsAutoSold: 0 };
     const recipe = getRecipeById(s.activeRecipeId || 'country_loaf');
+    if (!isRecipeUnlockedByWindmill(recipe.id, s.windmillStage)) {
+      s.bakeryBakeProgress = 0;
+      return result;
+    }
     const wheatCost = recipe.wheatCost || WHEAT_PER_LOAF;
     const fishCost = recipe.fishCost || 0;
-    if (s.bakeryHopperWheat < wheatCost || (fishCost > 0 && (s.fishInventory || 0) < fishCost)) {
+    const honeyCost = recipe.honeyCost || 0;
+    if (
+      s.bakeryHopperWheat < wheatCost ||
+      (fishCost > 0 && (s.fishInventory || 0) < fishCost) ||
+      (honeyCost > 0 && (s.honeyInventory || 0) < honeyCost)
+    ) {
       s.bakeryBakeProgress = 0;
       return result;
     }
@@ -1071,12 +1222,16 @@ export class GameStateStore {
     while (
       s.bakeryBakeProgress >= cycleTime &&
       s.bakeryHopperWheat >= wheatCost &&
-      (fishCost === 0 || (s.fishInventory || 0) >= fishCost)
+      (fishCost === 0 || (s.fishInventory || 0) >= fishCost) &&
+      (honeyCost === 0 || (s.honeyInventory || 0) >= honeyCost)
     ) {
       s.bakeryBakeProgress -= cycleTime;
       let possibleLoaves = Math.floor(s.bakeryHopperWheat / wheatCost);
       if (fishCost > 0) {
         possibleLoaves = Math.min(possibleLoaves, Math.floor((s.fishInventory || 0) / fishCost));
+      }
+      if (honeyCost > 0) {
+        possibleLoaves = Math.min(possibleLoaves, Math.floor((s.honeyInventory || 0) / honeyCost));
       }
       const baked = Math.min(maxBatch, possibleLoaves);
       if (baked <= 0) break;
@@ -1084,6 +1239,9 @@ export class GameStateStore {
       s.bakeryHopperWheat -= baked * wheatCost;
       if (fishCost > 0) {
         s.fishInventory = Math.max(0, (s.fishInventory || 0) - baked * fishCost);
+      }
+      if (honeyCost > 0) {
+        s.honeyInventory = Math.max(0, (s.honeyInventory || 0) - baked * honeyCost);
       }
       s.bakeryReadyLoaves += baked;
       if (!s.bakeryReadyByRecipe || typeof s.bakeryReadyByRecipe !== 'object') {
@@ -1112,13 +1270,15 @@ export class GameStateStore {
         const cnt = Math.max(0, Math.floor(Number(byRec[rec.id]) || 0));
         if (cnt > 0) {
           tracked += cnt;
-          earned += cnt * getRecipeSellPrice(s.upgrades, rec.id, this.market.multiplier, s.foundArtifacts);
+          const dMult = getRecipeDemandMultiplier(s.recipeDemand, rec.id);
+          earned += cnt * getRecipeSellPrice(s.upgrades, rec.id, this.market.multiplier * dMult, s.foundArtifacts);
         }
       }
     }
     if (tracked < loaves) {
       const fallbackRec = tracked === 0 ? (s.activeRecipeId || 'country_loaf') : 'country_loaf';
-      earned += (loaves - tracked) * getRecipeSellPrice(s.upgrades, fallbackRec, this.market.multiplier, s.foundArtifacts);
+      const dMult = getRecipeDemandMultiplier(s.recipeDemand, fallbackRec);
+      earned += (loaves - tracked) * getRecipeSellPrice(s.upgrades, fallbackRec, this.market.multiplier * dMult, s.foundArtifacts);
     }
     const priceEach = Math.max(1, Math.round(earned / loaves));
     return { loaves, coins: earned, priceEach };
@@ -1126,6 +1286,7 @@ export class GameStateStore {
 
   sellReadyBread() {
     const s = this.state;
+    const soldCounts = { ...(s.bakeryReadyByRecipe || {}) };
     const { loaves, coins: earned, priceEach } = this.getReadyBreadPayout();
     if (loaves <= 0) return { loaves: 0, coins: 0, priceEach };
     s.bakeryReadyLoaves = 0;
@@ -1135,6 +1296,24 @@ export class GameStateStore {
     s.onboarding.soldFirstBread = true;
     s.stats.totalLoavesSold = (s.stats.totalLoavesSold || 0) + loaves;
     this.market.recentLoavesSold += loaves;
+
+    if (!s.recipeDemand || typeof s.recipeDemand !== 'object') {
+      s.recipeDemand = { country_loaf: 1.0, sweet_karavay: 1.0, honey_pie: 1.0, fish_pie: 1.0 };
+    }
+    const activeFallback = s.activeRecipeId || 'country_loaf';
+    const anyTracked = BAKERY_RECIPES.some((r) => (soldCounts[r.id] || 0) > 0);
+    if (!anyTracked) soldCounts[activeFallback] = loaves;
+    for (const rec of BAKERY_RECIPES) {
+      const cnt = Math.max(0, Math.floor(Number(soldCounts[rec.id]) || 0));
+      const cur = getRecipeDemandMultiplier(s.recipeDemand, rec.id);
+      if (cnt > 0) {
+        const drop = Math.min(0.14, cnt * RECIPE_DEMAND_SELL_STEP);
+        s.recipeDemand[rec.id] = Math.max(RECIPE_DEMAND_MIN, +(cur - drop).toFixed(3));
+      } else {
+        const boost = Math.min(0.08, RECIPE_DEMAND_RECOVER_STEP * Math.max(1, Math.ceil(loaves / 3)));
+        s.recipeDemand[rec.id] = Math.min(RECIPE_DEMAND_MAX, +(cur + boost).toFixed(3));
+      }
+    }
     return { loaves, coins: earned, priceEach };
   }
 

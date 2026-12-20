@@ -40,7 +40,7 @@ import { createRendererContext, isPerfOverlayEnabled } from './render/RendererFa
 import { createCartoonTextureSet } from './render/CartoonTextures.js';
 import { OutlineManager } from './render/OutlineHelper.js';
 import { SelectiveBloomPipeline } from './render/PostFX.js';
-import { FarmWorld, HUB_STATIONS, HUB_CLEAR_RADIUS, LAKE_ZONE } from './world/FarmWorld.js';
+import { FarmWorld, HUB_STATIONS, HUB_CLEAR_RADIUS, LAKE_ZONE, APIARY_ZONE } from './world/FarmWorld.js';
 import { FishingSystem } from './systems/FishingSystem.js';
 import { RainSystem } from './systems/RainSystem.js';
 import { FireworksSystem } from './systems/FireworksSystem.js';
@@ -254,6 +254,8 @@ async function boot() {
     farmWorld.setFoundArtifacts(store.state.foundArtifacts || []);
     farmWorld.setHubDecor(store.state.cosmetics?.ownedDecor || []);
     farmWorld.setBarnState(store.state.barn?.stage || 0, store.state.barn?.modules || []);
+    farmWorld.setWindmillStage(store.state.windmillStage ?? 0);
+    farmWorld.syncApiaryState(store.state.apiary, performance.now() * 0.001);
     const finaleUnlocked = (store.state.finaleCelebratedSeason || 0) >= 1 || store.isFinaleReady();
     farmWorld.setFinaleState(finaleUnlocked, store.state.season || 1, finaleCin.active);
     farmWorld.setTractorAttachment(store.state.activeAttachmentId || 'none');
@@ -772,6 +774,18 @@ async function boot() {
             store.state.upgrades[id] = Math.max(store.state.upgrades[id] || 0, lvl || 1);
             syncWorldProgressionVisuals();
             ui.showToast('Друг улучшил общую Пекарню!', 'gold');
+          } else if (kind === 'windmill') {
+            store.state.windmillStage = Math.max(store.state.windmillStage || 0, lvl || 1);
+            syncWorldProgressionVisuals();
+            ui.showToast(`Друг продвинул стройку Ветряной мельницы (Этап ${store.state.windmillStage}/2)!`, 'gold');
+          } else if (kind === 'apiary_hive') {
+            if (!store.state.apiary) store.state.apiary = { hiveCount: 0, hives: [], totalHarvested: 0, totalFailed: 0 };
+            while (store.state.apiary.hiveCount < (lvl || 1)) {
+              store.state.apiary.hiveCount += 1;
+              store.state.apiary.hives.push({ progress: 0, ready: false });
+            }
+            syncWorldProgressionVisuals();
+            ui.showToast(`Друг поставил новый улей на Пасеке (${store.state.apiary.hiveCount}/4)!`, 'gold');
           } else if (kind === 'recipe' && id) {
             if (!store.state.unlockedRecipes.includes(id)) store.state.unlockedRecipes.push(id);
             store.state.activeRecipeId = id;
@@ -1199,6 +1213,50 @@ async function boot() {
         sound.play(res.action === 'bought' ? 'recipe_unlock' : 'slot_tick');
         ui.showToast(
           res.action === 'bought' ? `Открыт рецепт: ${res.recipe.name}!` : `Печь переключена: ${res.recipe.name}`,
+          'gold'
+        );
+      } else {
+        sound.play('ui_failure');
+        if (res.reason === 'need_windmill') {
+          ui.showToast('Сначала дострой Ветряную мельницу (Этап 2/2)!', 'warn');
+        }
+      }
+    },
+    onUpgradeWindmill: () => {
+      const res = store.upgradeWindmill();
+      if (res.ok) {
+        if (coopSession?.connected) coopSession.sendSharedUnlock('windmill', 'hub_windmill', res.stage);
+        syncWorldProgressionVisuals();
+        persistFullSave();
+        ui.renderShop(store.state);
+        sound.play('recipe_unlock');
+        ui.showToast(
+          res.stage >= 2
+            ? 'Ветряная мельница запущена! Открыты все рецепты пекарни!'
+            : 'Стройка Ветряной мельницы начата (Этап 1/2)!',
+          'gold'
+        );
+      } else {
+        sound.play('ui_failure');
+        if (res.reason === 'insufficient_materials') {
+          ui.showToast('Не хватает стройматериалов (выполняй стройконтракты в Амбаре)!', 'warn');
+        } else if (res.reason === 'insufficient_coins') {
+          ui.showToast(`Нужно ${res.cost} монет для постройки мельницы`, 'warn');
+        }
+      }
+    },
+    onBuyApiaryHive: () => {
+      const res = store.buyApiaryHive();
+      if (res.ok) {
+        if (coopSession?.connected) coopSession.sendSharedUnlock('apiary_hive', 'hive', res.hiveCount);
+        syncWorldProgressionVisuals();
+        persistFullSave();
+        ui.renderShop(store.state);
+        sound.play('recipe_unlock');
+        ui.showToast(
+          res.hiveCount === 1
+            ? 'Пасека открыта на северо-западе карты (напротив пляжа)!'
+            : `Улей №${res.hiveCount} установлен на пасеке!`,
           'gold'
         );
       } else {
@@ -2356,9 +2414,18 @@ async function boot() {
       fishingHoldActive = true;
     }
   });
+  window.addEventListener('keydown', (e) => {
+    if (ui.isApiaryMinigameActive() && e.code === 'Space') {
+      e.preventDefault();
+      if (!e.repeat) ui.handleApiaryKeyDown(true);
+    }
+  });
   window.addEventListener('keyup', (e) => {
     if (e.code === 'Space' || e.code === 'KeyE') {
       fishingHoldActive = false;
+      if (ui.isApiaryMinigameActive() && e.code === 'Space') {
+        ui.handleApiaryKeyDown(false);
+      }
     }
   });
   window.addEventListener('mousedown', (e) => {
@@ -2388,6 +2455,44 @@ async function boot() {
     }
     if (nearStation === 'fishing_chair_1' || nearStation === 'fishing_chair_2') {
       enterFishing(nearStation === 'fishing_chair_2' ? 1 : 0);
+      return;
+    }
+    if (nearStation === 'apiary') {
+      const ap = store.state.apiary || { hiveCount: 0, hives: [] };
+      if ((ap.hiveCount || 0) <= 0) {
+        screenState = 'shop';
+        playerCtrl?.setEnabled(false);
+        ui.shopTab = 'recipes';
+        ui.setScreen('shop');
+        ui.renderShop(store.state);
+        sound.play('ui_menu_open');
+        return;
+      }
+      const readyIdx = (ap.hives || []).findIndex((h) => h && h.ready);
+      if (readyIdx >= 0) {
+        playerCtrl?.setEnabled(false);
+        ui.openApiaryMinigame(readyIdx, (hIdx, success) => {
+          const res = store.resolveHiveHarvest(hIdx, success);
+          playerCtrl?.setEnabled(screenState === 'playing');
+          syncWorldProgressionVisuals();
+          persistFullSave();
+          if (res.ok && res.harvested) {
+            sound.play('ui_success');
+            ui.spawnFloatingNumber('+1 мёд!', true);
+            ui.showToast(`Собрана 1 банка мёда! (В запасе: ${res.totalHoney})`, 'gold');
+          } else {
+            sound.play('ui_failure');
+            ui.showToast('Пчёлы разволновались! Улей закрылся на 90 сек.', 'warn');
+          }
+        });
+      } else {
+        let minLeft = 90;
+        for (const h of ap.hives || []) {
+          minLeft = Math.min(minLeft, Math.max(1, Math.ceil(90 - (Number(h?.progress) || 0))));
+        }
+        sound.play('slot_tick');
+        ui.showToast(`Ульи ещё наполняются — ближайший будет готов через ~${minLeft} сек.`, 'info');
+      }
       return;
     }
     if (nearStation === 'radio') {
@@ -2749,6 +2854,13 @@ async function boot() {
         const sign = pct > 0 ? `+${pct}%` : pct < 0 ? `${pct}%` : 'обычная';
         const mLbl = marketStep.market.label || ''; ui.showToast((/^рынок\b/i.test(mLbl) ? `${mLbl} (${sign})` : `Рынок: ${mLbl} (${sign})`), pct > 0 ? 'gold' : '');
       }
+
+      const hasFlowerBeds = Array.isArray(store.state.cosmetics?.ownedDecor) && store.state.cosmetics.ownedDecor.includes('flower_beds');
+      const clearedPctNow = wheatField ? wheatField.getClearedPercent() : 0;
+      const isNightOrRain = Boolean((farmWorld?._eveningLevel || 0) > 0.55 || (weatherSystem?.isRaining?.()));
+      store.tickApiary(rawDt, { hasFlowerBeds, clearedPercent: clearedPctNow, isNightOrRain });
+      farmWorld?.syncApiaryState?.(store.state.apiary, elapsed);
+      if (ui.isApiaryMinigameActive()) ui.updateApiaryMinigame(rawDt);
 
       const bakeRes = store.stepBakery(rawDt);
       if (bakeRes.loavesBaked > 0) {
@@ -3185,6 +3297,12 @@ async function boot() {
           }
         } else if (!nearStation && scDist < 2.65) {
           nearStation = sc.intact ? 'sandcastle_intact' : 'sandcastle_ruined';
+        }
+      }
+      if (!nearStation) {
+        const apDist = Math.hypot(pPos.x - APIARY_ZONE.x, pPos.z - APIARY_ZONE.z);
+        if (apDist < APIARY_ZONE.interactRadius) {
+          nearStation = 'apiary';
         }
       }
 

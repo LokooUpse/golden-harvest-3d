@@ -4,7 +4,7 @@
 // - Апгрейд переноски тюков (2 -> 6 шт.) и престиж «Новый сезон» (+15% урожая за 100% зачистку)
 // Не зависит от Three.js — используется и в игре, и в автотестах Node.
 
-export const GAME_VERSION = '3.9.0';
+export const GAME_VERSION = '4.0.0';
 export const CURRENT_SCHEMA_VERSION = 3;
 
 export const WHEAT_PER_LOAF = 5;
@@ -371,8 +371,9 @@ export const BAKERY_RECIPES = [
     id: 'honey_pie',
     name: 'Медовый пирог',
     shortName: 'Пирог',
-    description: 'Решётчатый пирог с янтарным мёдом (30 пшеницы). Медленная выпечка, но +22% к выгоде за зерно.',
+    description: 'Решётчатый пирог с янтарным мёдом (30 пшеницы + 1 банка мёда с пасеки). Без мёда не испечь.',
     wheatCost: 30,
+    honeyCost: 1,
     priceMult: 7.32,
     bakeTimeMult: 2.35,
     unlockCost: 1550
@@ -685,17 +686,17 @@ export function getHarvestReachBonus(upgrades) {
 
 export function getBakeTimePerCycle(upgrades) {
   const lvl = upgrades?.bakeSpeed || 0;
-  return Math.max(0.36, 1.95 / (1 + lvl * 0.34));
+  return Math.max(0.62, 1.95 / (1 + lvl * 0.22));
 }
 
 export function getOvenBatchLoaves(upgrades) {
   const lvl = upgrades?.ovenBatch || 0;
-  return 1 + lvl;
+  return 1 + Math.floor((lvl + 1) / 2);
 }
 
 export function getBreadSellPrice(upgrades) {
   const lvl = upgrades?.breadValue || 0;
-  return Math.round(5 * (1 + lvl * 0.25) + lvl * 1.2);
+  return Math.round(5 * (1 + lvl * 0.16) + lvl * 0.55);
 }
 
 export function getDynamicBreadSellPrice(upgrades, marketMultiplier = 1.0) {
@@ -973,4 +974,69 @@ export function generateConstructionContract(completedCount = 0, season = 1, own
         progress: 0,
         rewardMaterials: { timber: 2, bricks: 2, blueprints: 2 + extraBlueprint }
       };
+}
+
+
+// =========================================================================
+// v4.0.0: СТАРТОВАЯ ВЕТРЯНАЯ МЕЛЬНИЦА, ПАСЕКА НА ОПУШКЕ И ЖИВОЙ РЫНОК
+// =========================================================================
+export const WINDMILL_STAGES = [
+  {
+    stage: 1,
+    name: 'Этап 1: Башня и строительные леса',
+    description: 'Возводим каменную башню мельницы, стропила крыши и леса с подъёмным краном.',
+    costCoins: 550,
+    costMaterials: { timber: 2, bricks: 1, blueprints: 0 }
+  },
+  {
+    stage: 2,
+    name: 'Этап 2: Крыша и паруса мельницы',
+    description: 'Запускаем Ветряную мельницу! Открывает все рецепты пекарни: Каравай, Рыбный и Медовый пироги.',
+    costCoins: 1400,
+    costMaterials: { timber: 3, bricks: 2, blueprints: 1 }
+  }
+];
+
+export function getWindmillStageDef(stage) {
+  return WINDMILL_STAGES.find((st) => st.stage === stage) || null;
+}
+
+export function isRecipeUnlockedByWindmill(recipeId, windmillStage = 0) {
+  if (recipeId === 'country_loaf') return true;
+  return (Number(windmillStage) || 0) >= 2;
+}
+
+export const APIARY_CONFIG = {
+  BASE_FILL_SEC: 90,
+  MAX_HIVES: 4,
+  HIVE_PRICES: [900, 1800, 3200, 5200],
+  FLOWER_BEDS_BONUS: 0.20,
+  CLEARED_FIELD_MAX_BONUS: 0.20,
+  NIGHT_RAIN_SPEED_MULT: 0.30
+};
+
+export function getApiaryHivePrice(currentHiveCount = 0) {
+  const idx = Math.max(0, Math.floor(Number(currentHiveCount) || 0));
+  if (idx >= APIARY_CONFIG.MAX_HIVES) return null;
+  return APIARY_CONFIG.HIVE_PRICES[idx] ?? null;
+}
+
+export function getApiaryFillRateMultiplier({ hasFlowerBeds = false, clearedPercent = 0, isNightOrRain = false } = {}) {
+  const flowerBonus = hasFlowerBeds ? APIARY_CONFIG.FLOWER_BEDS_BONUS : 0;
+  const clearedRatio = Math.max(0, Math.min(1, (Number(clearedPercent) || 0) / 100));
+  const fieldBonus = clearedRatio * APIARY_CONFIG.CLEARED_FIELD_MAX_BONUS;
+  const envMult = isNightOrRain ? APIARY_CONFIG.NIGHT_RAIN_SPEED_MULT : 1.0;
+  return (1 + flowerBonus + fieldBonus) * envMult;
+}
+
+// Живой рынок по рецептам: спам одним хлебом снижает спрос до 0.75 (-25%),
+// а переключение на другие рецепты поднимает их спрос до 1.25 (+25%).
+export const RECIPE_DEMAND_MIN = 0.75;
+export const RECIPE_DEMAND_MAX = 1.25;
+export const RECIPE_DEMAND_SELL_STEP = 0.035;
+export const RECIPE_DEMAND_RECOVER_STEP = 0.025;
+
+export function getRecipeDemandMultiplier(recipeDemand, recipeId = 'country_loaf') {
+  const raw = recipeDemand && typeof recipeDemand[recipeId] === 'number' ? recipeDemand[recipeId] : 1.0;
+  return Math.max(RECIPE_DEMAND_MIN, Math.min(RECIPE_DEMAND_MAX, raw));
 }

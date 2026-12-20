@@ -23,6 +23,8 @@ import {
   buildEveningGarlandsGroup395
 } from '../render/HubDecorModels395.js';
 import { buildNrg500_300, buildShop300, buildWell300 } from './Models300.js';
+import { createApiaryTextures400, buildBeehivePavilion400 } from '../render/ApiaryModels400.js';
+import { buildWindmillStage0_400, buildWindmillStage1_400 } from '../render/WindmillStages400.js';
 import { buildArtifact300 } from './Artifacts300.js';
 import { buildFishermanChair310, buildBeerCooler310, buildFishingRod3States310, buildFishPie310 } from './Models310.js';
 import { buildGoldenTrophyModel, buildFestiveGarlandsModel, buildGoldenWeathervaneModel } from './FinaleModels340.js';
@@ -61,8 +63,16 @@ export const FIELD_ISLANDS = [
   { id: 'stone_boundary', x: 44, z: -28, clearRadius: 5.6, collisionRadius: 2.7 },
   { id: 'field_pump', x: -8, z: 48, clearRadius: 5.4, collisionRadius: 2.6 },
   { id: 'fishing_lake', x: 56, z: 48, clearRadius: 15.8, collisionRadius: 0 },
-  { id: 'basketball_hoop', x: 1.6, z: 15.6, clearRadius: 2.8, collisionRadius: 0.72 }
+  { id: 'basketball_hoop', x: 1.6, z: 15.6, clearRadius: 2.8, collisionRadius: 0.72 },
+  { id: 'apiary_meadow', x: -60, z: -50, clearRadius: 8.2, collisionRadius: 0 }
 ];
+
+export const APIARY_ZONE = {
+  x: -60,
+  z: -50,
+  clearRadius: 8.2,
+  interactRadius: 5.2
+};
 
 export const LAKE_ZONE = {
   x: 56,
@@ -325,6 +335,7 @@ export class FarmWorld {
     this._buildPerimeterFoliage();
     this._buildFieldIslands();
     this._buildFishingLake();
+    this._buildApiaryMeadow();
     this._buildScarecrows();
     this._buildDiegeticSigns();
     this._buildHayBales();
@@ -1188,6 +1199,23 @@ export class FarmWorld {
     this.bakeryCog1 = millBuilt.bakeryCog1;
     this.bakeryCog2 = millBuilt.bakeryCog2;
     this.windmillBlades = millBuilt.windmillBlades;
+    this._windmillStage2Group = millBuilt.group;
+
+    // v4.0.0: Поэтапная стартовая постройка мельницы (Этап 0: печь + остов; Этап 1: стройка с лесами)
+    const stage0 = buildWindmillStage0_400((opts) => this._mat(opts), this.textures370);
+    stage0.updateMatrixWorld(true);
+    mergeStaticGroupByMaterial(stage0, { castShadowMinSize: 0.38, buildOutlineGeo: true });
+    stage0.visible = false;
+    g.add(stage0);
+    this._windmillStage0Group = stage0;
+
+    const stage1 = buildWindmillStage1_400((opts) => this._mat(opts), this.textures370);
+    stage1.updateMatrixWorld(true);
+    mergeStaticGroupByMaterial(stage1, { castShadowMinSize: 0.38, buildOutlineGeo: true });
+    stage1.visible = false;
+    g.add(stage1);
+    this._windmillStage1Group = stage1;
+    this._windmillStage = 2;
 
     this.ovenLight = new THREE.PointLight(0xff8c2b, 0.85, 11, 1.5);
     this.ovenLight.position.set(0, 1.15, 3.85);
@@ -3790,6 +3818,134 @@ export class FarmWorld {
 
   getBakeryCounterWorldPosition(outVec) {
     return outVec.set(HUB_STATIONS.bakery.interactPos.x + 0.65, 1.5, HUB_STATIONS.bakery.interactPos.z);
+  }
+
+
+  setWindmillStage(stage = 2) {
+    const st = Math.max(0, Math.min(2, Math.floor(Number(stage) || 0)));
+    this._windmillStage = st;
+    if (this._windmillStage0Group) this._windmillStage0Group.visible = (st === 0);
+    if (this._windmillStage1Group) this._windmillStage1Group.visible = (st === 1);
+    if (this._windmillStage2Group) this._windmillStage2Group.visible = (st >= 2);
+  }
+
+  _buildApiaryMeadow() {
+    const ax = APIARY_ZONE.x;
+    const az = APIARY_ZONE.z;
+    const g = new THREE.Group();
+    g.position.set(ax, 0, az);
+
+    if (!this.textures.apiary400) {
+      this.textures.apiary400 = createApiaryTextures400();
+    }
+
+    const meadowMat = this._mat({ color: 0x7ab456 });
+    const meadow = new THREE.Mesh(new THREE.CircleGeometry(7.6, 24), meadowMat);
+    meadow.rotation.x = -Math.PI / 2;
+    meadow.position.y = 0.025;
+    meadow.receiveShadow = true;
+    g.add(meadow);
+
+    const fenceWoodMat = this._mat({ color: 0x8d5b32 });
+    const staticProps = new THREE.Group();
+    for (let i = 0; i < 9; i++) {
+      const ang = -Math.PI * 0.85 + (i / 8) * Math.PI * 0.70;
+      const r = 6.2;
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.05, 0.16), fenceWoodMat);
+      post.position.set(Math.sin(ang) * r, 0.52, Math.cos(ang) * r);
+      post.rotation.y = ang;
+      staticProps.add(post);
+      if (i < 8) {
+        const ang2 = -Math.PI * 0.85 + ((i + 1) / 8) * Math.PI * 0.70;
+        const am = (ang + ang2) * 0.5;
+        const span = 2 * r * Math.sin((ang2 - ang) * 0.5);
+        for (const ry of [0.35, 0.75]) {
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(span + 0.08, 0.10, 0.08), fenceWoodMat);
+          rail.position.set(Math.sin(am) * r, ry, Math.cos(am) * r);
+          rail.rotation.y = am;
+          staticProps.add(rail);
+        }
+      }
+    }
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.56, 0.65), this._mat({ color: 0xb88246 }));
+    crate.position.set(-2.9, 0.28, 2.4);
+    crate.rotation.y = 0.3;
+    staticProps.add(crate);
+
+    staticProps.updateMatrixWorld(true);
+    mergeStaticGroupByMaterial(staticProps, { castShadowMinSize: 0.45, buildOutlineGeo: true });
+    g.add(staticProps);
+
+    const hiveSlots = [
+      { x: -2.2, z: -1.4, ry: 0.35 },
+      { x: 0.0, z: -2.0, ry: 0.12 },
+      { x: 2.2, z: -1.4, ry: -0.22 },
+      { x: 3.1, z: 0.8, ry: -0.65 }
+    ];
+    this._apiaryHives = [];
+    for (let i = 0; i < hiveSlots.length; i++) {
+      const slot = hiveSlots[i];
+      const hive = buildBeehivePavilion400((opts) => this._mat(opts), this.textures, {
+        fillRatio: 0.02,
+        includeBees: true
+      });
+      hive.updateMatrixWorld(true);
+      const { honeyFillMesh, honeyDropsGroup, beesGroup } = hive.userData;
+      const fillParent = honeyFillMesh?.parent;
+      if (honeyFillMesh && fillParent) {
+        hive.attach(honeyFillMesh);
+      }
+      const dyn = [honeyFillMesh, honeyDropsGroup, beesGroup].filter(Boolean);
+      for (const d of dyn) hive.remove(d);
+      mergeStaticGroupByMaterial(hive, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+      for (const d of dyn) hive.add(d);
+
+      hive.position.set(slot.x, 0, slot.z);
+      hive.rotation.y = slot.ry;
+      hive.visible = false;
+      g.add(hive);
+
+      this._apiaryHives.push({
+        group: hive,
+        honeyFillMesh,
+        honeyDropsGroup,
+        beesGroup,
+        worldX: ax + slot.x,
+        worldZ: az + slot.z
+      });
+    }
+
+    this.obstacles.push({ x: ax, z: az - 2.2, radius: 1.1 });
+
+    this.scene.add(g);
+    this._apiaryGroup = g;
+    this._distanceCulledGroups.push({ group: g, x: ax, z: az, maxDist: this.isMobile ? 52 : 72 });
+  }
+
+  syncApiaryState(apiaryState, elapsed = 0) {
+    if (!Array.isArray(this._apiaryHives)) return;
+    const count = Math.max(0, Math.min(this._apiaryHives.length, apiaryState?.hiveCount || 0));
+    const hivesData = Array.isArray(apiaryState?.hives) ? apiaryState.hives : [];
+    for (let i = 0; i < this._apiaryHives.length; i++) {
+      const hObj = this._apiaryHives[i];
+      const active = i < count;
+      hObj.group.visible = active;
+      if (!active) continue;
+      const hd = hivesData[i] || { progress: 0, ready: false };
+      const ratio = hd.ready ? 1.0 : Math.max(0.02, Math.min(1.0, (Number(hd.progress) || 0) / 90));
+      if (hObj.honeyFillMesh) {
+        hObj.honeyFillMesh.visible = ratio > 0.025;
+        hObj.honeyFillMesh.scale.y = ratio;
+      }
+      if (hObj.honeyDropsGroup) {
+        hObj.honeyDropsGroup.visible = ratio >= 0.75;
+      }
+      if (hObj.beesGroup && this._apiaryGroup?.visible) {
+        const phase = elapsed * 2.4 + i * 1.7;
+        hObj.beesGroup.position.y = Math.sin(phase) * 0.06;
+        hObj.beesGroup.rotation.y = Math.sin(phase * 0.7) * 0.22;
+      }
+    }
   }
 
   update(dt, elapsed, { isBaking = false, hopperFillRatio = 0, readyLoaves = 0, playerPos = null } = {}) {
