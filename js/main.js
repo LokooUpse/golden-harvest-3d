@@ -88,7 +88,7 @@ if ('serviceWorker' in navigator) {
   if (isLocal) {
     navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
   } else {
-    navigator.serviceWorker.register('./sw.js?v=3.8.1').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.9.2').catch(() => {});
   }
 }
 
@@ -1771,7 +1771,7 @@ async function boot() {
     const { w, h } = getViewportSize();
     lastViewportW = w;
     lastViewportH = h;
-    const mobileDprCap = isBudgetMobileGpu ? 1.0 : 1.5;
+    const mobileDprCap = isBudgetMobileGpu ? 1.25 : 1.5;
     const cappedMaxDpr = Math.min(cfg.maxDpr || 2.0, isTouchDevice ? mobileDprCap : 2.0);
     const dpr = Math.min(window.devicePixelRatio || 1, cappedMaxDpr) * (cfg.renderScale || 1.0) * adaptiveDprMult;
     rendererCtx.renderer.setPixelRatio(Math.max(0.5, dpr));
@@ -2706,9 +2706,9 @@ async function boot() {
     fpsSmooth = fpsSmooth * 0.92 + instFps * 0.08;
     // Мягкий адаптивный DPR: сбавляет только при просадке < 44 FPS на 2+ сек и возвращает при > 56 FPS
     if (screenState === 'playing') {
-      const lowFpsThresh = isTouchDevice ? 36 : 44;
-      const dprFloor = isTouchDevice ? 0.66 : 0.76;
-      const lowFpsWait = isTouchDevice ? 1.2 : 2.0;
+      const lowFpsThresh = isTouchDevice ? 22 : 44;
+      const dprFloor = isTouchDevice ? 0.90 : 0.76;
+      const lowFpsWait = isTouchDevice ? 3.0 : 2.0;
       if (fpsSmooth < lowFpsThresh) {
         adaptiveLowFpsAccum += rawDt;
         adaptiveHighFpsAccum = 0;

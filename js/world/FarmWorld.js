@@ -1068,6 +1068,7 @@ export class FarmWorld {
     }
 
     const hillMat = this._mat({ color: 0x62b042, rimColor: 0xd9ff99, rimStrength: 0.18 });
+    const nearHillsGroup = new THREE.Group();
     const hillCount = 18;
     for (let i = 0; i < hillCount; i++) {
       const a = (i / hillCount) * Math.PI * 2;
@@ -1089,15 +1090,21 @@ export class FarmWorld {
       hill.scale.set(1.25, h / r, 1.0);
       hill.rotation.y = a;
       hill.receiveShadow = false;
-      this.outlineMgr.addOutline(hill, 0.35);
-      this.root.add(hill);
+      hill.userData.noShadow = true;
+      nearHillsGroup.add(hill);
     }
+    mergeStaticGroupByMaterial(nearHillsGroup, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
+    this.outlineMgr.addOutlineToGroup(nearHillsGroup, 0.35);
+    freezeStaticMatrices(nearHillsGroup);
+    this.root.add(nearHillsGroup);
 
     // Второй слой дальних синеватых холмов для воздушной перспективы и глубины горизонта
     this.distantHillMat = new THREE.MeshBasicMaterial({
       color: 0x5c969b,
       fog: true
     });
+    this.distantHillMat.userData.noColorBatch = true;
+    const farHillsGroup = new THREE.Group();
     const farCount = 14;
     for (let i = 0; i < farCount; i++) {
       const a = (i / farCount) * Math.PI * 2 + 0.22;
@@ -1111,8 +1118,11 @@ export class FarmWorld {
       farHill.rotation.y = a;
       farHill.userData.noOutline = true;
       farHill.userData.noShadow = true;
-      this.root.add(farHill);
+      farHillsGroup.add(farHill);
     }
+    mergeStaticGroupByMaterial(farHillsGroup, { castShadowMinSize: 999, buildOutlineGeo: false, receiveShadow: false });
+    freezeStaticMatrices(farHillsGroup);
+    this.root.add(farHillsGroup);
   }
 
   _buildBakery() {
@@ -1938,6 +1948,8 @@ export class FarmWorld {
       arm.position.set(Math.sin((i * Math.PI) / 2) * 3.6, Math.cos((i * Math.PI) / 2) * 3.6, 0);
       dmHub.add(arm);
     }
+    mergeStaticGroupByMaterial(dm, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
+    mergeStaticGroupByMaterial(dmHub, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
     dm.add(dmHub);
     this.distantMillBlades = dmHub;
     this.outlineMgr.addOutlineToGroup(dm, 0.16);

@@ -23,8 +23,8 @@ export const GRAPHICS_PRESETS = {
   medium: {
     id: 'medium',
     label: 'Средние',
-    renderScale: 0.92,
-    maxDpr: 1.1,
+    renderScale: 0.95,
+    maxDpr: 1.25,
     shadows: true,
     shadowMapSize: 1024,
     outlines: true,
