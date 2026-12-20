@@ -87,7 +87,7 @@ if ('serviceWorker' in navigator) {
   if (isLocal) {
     navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
   } else {
-    navigator.serviceWorker.register('./sw.js?v=3.5.2').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.7.0').catch(() => {});
   }
 }
 
@@ -1601,6 +1601,20 @@ async function boot() {
       persistFullSave();
     }
   };
+  farmWorld.onBaleBasketballScore = (bale, score, rimPos) => {
+    const rx = rimPos ? rimPos.x : 1.6;
+    const ry = rimPos ? rimPos.y : 2.95;
+    const rz = rimPos ? rimPos.z : 15.6;
+    particles?.spawnStarBurst?.(rx, ry, rz, 26);
+    particles?.spawnSteamPuff?.(rx, ry - 0.15, rz);
+    sound.play('harvest_pop', { volume: 0.78, pitch: 1.08 });
+    sound.play('order_complete', { volume: 0.72, pitch: 1.04 });
+    const scoreStr = String(score % 100).padStart(2, '0');
+    const msg = score === 0
+      ? 'Счётчик «Колос-310» обнулился: 00!'
+      : `Точно в кольцо! На телике «Колос-310»: ${scoreStr}`;
+    ui.showToast(msg, 'gold', 'basketball_hoop');
+  };
   wheatField = new WheatField(
     scene,
     rendererCtx,
@@ -2417,6 +2431,21 @@ async function boot() {
       return;
     }
 
+    if (nearStation === 'sandcastle_intact' && farmWorld?.sandcastle) {
+      if (farmWorld.smashSandcastle(particles)) {
+        sound.playLand('dirt');
+        ui.showToast('Бах! Песочный замок разлетелся в песок!', 'gold');
+      }
+      return;
+    }
+    if (nearStation === 'sandcastle_ruined' && farmWorld?.sandcastle) {
+      if (farmWorld.rebuildSandcastle(particles)) {
+        sound.playLand('grass');
+        ui.showToast('Песочный замок снова построен!', 'info');
+      }
+      return;
+    }
+
     if (nearStation === 'field_treasure' && nearTreasure) {
       if (coopSession?.connected && !coopSession.isHost) {
         coopSession.requestTreasurePickup(nearTreasure.idx, nearTreasure.coins);
@@ -3095,6 +3124,18 @@ async function boot() {
         } else {
           nearBale = farmWorld.findNearestBale(playerCtrl.position, 3.6);
           if (nearBale) nearStation = 'field_bale';
+        }
+      }
+      if (farmWorld.sandcastle) {
+        const sc = farmWorld.sandcastle;
+        const scDist = Math.hypot(playerCtrl.position.x - sc.x, playerCtrl.position.z - sc.z);
+        if (sc.intact && scDist < 1.15) {
+          if (farmWorld.smashSandcastle(particles)) {
+            sound.playLand('dirt');
+            ui.showToast('Бах! Песочный замок разлетелся в песок!', 'gold');
+          }
+        } else if (!nearStation && scDist < 2.65) {
+          nearStation = sc.intact ? 'sandcastle_intact' : 'sandcastle_ruined';
         }
       }
 

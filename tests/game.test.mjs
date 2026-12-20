@@ -19,10 +19,10 @@ const gameStateMod = await import(
   toDataUrl('js/state/GameState.js', (src) => src.replace('../config/balance.js', balanceDataUrl))
 );
 
-console.log('Running Golden Harvest 3D v3.5.2 unit tests...');
+console.log('Running Golden Harvest 3D v3.7.0 unit tests...');
 
 // 1. Линейка инструментов, жёсткий ребаланс экономики и медленная техника
-assert.equal(balance.GAME_VERSION, '3.5.2');
+assert.equal(balance.GAME_VERSION, '3.7.0');
 assert.equal(balance.TOOLS.length, 6);
 assert.equal(balance.TOOLS[0].id, 'rusty_scythe');
 assert.equal(balance.TOOLS[3].id, 'brushcutter');
@@ -611,8 +611,59 @@ assert.ok(mainSrc.includes("screenState === 'barn'"), 'Escape должен за�
   farmWorld.update(0.016, 1.0, { x: 0, z: 0 }, 0.2);
   // v3.4.0: 3D-финал (Кубок Золотой Жатвы, гирлянды, золотой флюгер-колос)
   assert.ok(farmWorld.finaleGroup, 'FarmWorld должен содержать группу финального декора finaleGroup');
-  assert.ok(farmWorld._beachLake350 && typeof farmWorld._beachLake350.update === 'function', 'FarmWorld должен содержать живой пляж и озеро v3.5.2');
+  assert.ok(farmWorld._beachLake350 && typeof farmWorld._beachLake350.update === 'function', 'FarmWorld должен содержать живой пляж и озеро v3.6.0');
   farmWorld._beachLake350.update(0.05, 1.25, 0.3);
+  // v3.6.0: Баскетбольное кольцо и пасхалка со счётом (00–99 -> 00) на телике «Колос-310»
+  assert.ok(farmWorld.basketballHoop && typeof farmWorld.basketballHoop.update === 'function', 'FarmWorld должен содержать баскетбольное кольцо v3.6.0');
+
+  // v3.7.0: Открывающиеся полевые сундуки с крышкой на шарнире
+  assert.equal(farmWorld.fieldTreasures.length, 5, 'Должно быть 5 полевых сундуков');
+  const firstChest = farmWorld.fieldTreasures[0];
+  assert.ok(firstChest.lidPivot, 'У полевого сундука должен быть lidPivot для анимации открытия');
+  const reward = farmWorld.collectTreasure(firstChest);
+  assert.ok(reward && reward.coins > 0, 'collectTreasure должен выдавать монеты');
+  assert.equal(firstChest.openState, 'opening', 'Сундук должен переходить в состояние opening');
+  farmWorld.update(0.25, 1.0, { playerPos: new THREE.Vector3(0, 0, 0) });
+  assert.ok(firstChest.lidPivot.rotation.x < -0.5, 'Крышка сундука должна физически открываться');
+
+  // v3.7.0: Разрушаемый песочный замок на пляже
+  assert.ok(farmWorld.sandcastle && farmWorld.sandcastle.intact === true, 'Песочный замок должен стартовать целым');
+  let sandBurstCalled = false;
+  const mockParticles = {
+    spawnSandBurst: () => { sandBurstCalled = true; },
+    spawnSandRebuildPuff: () => {},
+  };
+  assert.equal(farmWorld.smashSandcastle(mockParticles), true, 'smashSandcastle должен разрушать целый замок');
+  assert.equal(farmWorld.sandcastle.intact, false, 'После удара замок должен стать разрушенным');
+  assert.equal(farmWorld.sandcastle.intactGroup.visible, false);
+  assert.equal(farmWorld.sandcastle.ruinedGroup.visible, true);
+  assert.equal(sandBurstCalled, true, 'При разрушении замка должен вызываться spawnSandBurst');
+  assert.equal(farmWorld.rebuildSandcastle(mockParticles), true, 'rebuildSandcastle должен восстанавливать замок');
+  assert.equal(farmWorld.sandcastle.intact, true);
+  assert.equal(farmWorld.sandcastle.intactGroup.visible, true);
+  assert.equal(farmWorld.sandcastle.ruinedGroup.visible, false);
+
+  // v3.7.0: Живая фауна (10 ворон и 14 бабочек)
+  assert.equal(farmWorld.fieldCrows.length, 10, 'Должно быть 10 полевых ворон');
+  assert.equal(farmWorld.butterflies.length, 14, 'Должно быть 14 бабочек');
+  const c0 = farmWorld.fieldCrows[0];
+  assert.equal(c0.state, 'perched', 'Ворона изначально сидит на земле');
+  farmWorld.update(0.05, 1.5, { playerPos: new THREE.Vector3(c0.x + 1.0, 0, c0.z) });
+  assert.equal(c0.state, 'flying', 'Ворона должна взлетать при приближении игрока');
+  assert.equal(c0.flyingWings.visible, true, 'У взлетевшей вороны должны раскрыться крылья');
+  assert.ok(farmWorld.tvScoreboard && typeof farmWorld.tvScoreboard.incrementScore === 'function', 'FarmWorld должен содержать пасхальный счётчик телика «Колос-310»');
+  assert.equal(farmWorld.tvScoreboard.isActive(), false, 'Телик «Колос-310» должен быть выключен до первого попадания');
+  assert.equal(farmWorld.tvScoreboard.mesh.visible, false, 'Экран счётчика телика должен быть скрыт до первого попадания');
+  assert.equal(farmWorld.tvScoreboard.incrementScore(), 1, 'Первое попадание должно выставлять счёт 1');
+  assert.equal(farmWorld.tvScoreboard.isActive(), true, 'После первого попадания телик должен загореться');
+  assert.equal(farmWorld.tvScoreboard.mesh.visible, true, 'Экран счётчика должен стать видимым');
+  farmWorld.tvScoreboard.setScore(99, false);
+  assert.equal(farmWorld.tvScoreboard.getScore(), 99, 'Счёт 99 должен корректно устанавливаться');
+  assert.equal(farmWorld.tvScoreboard.incrementScore(), 0, 'После 99 счётчик должен сбрасываться до 0');
+  assert.equal(farmWorld.tvScoreboard.getScore(), 0, 'Текущий счёт после сброса должен быть 0');
+  farmWorld.basketballHoop.triggerSwish();
+  farmWorld.basketballHoop.update(0.05);
+  farmWorld.tvScoreboard.update(0.05);
   assert.equal(farmWorld.finaleGroup.visible, false, 'До финала декор скрыт');
   farmWorld.setBarnState(4, ['hayloft', 'workshop', 'silo']);
   farmWorld.setFinaleState(true, 2, true);
@@ -951,7 +1002,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
     'Рыбацкие предметы не должны быть добавлены в v3.3.0 до отдельной команды');
 
   const swSrc = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swSrc.includes('golden-harvest-v3.5.2'), 'sw.js должен иметь CACHE_VERSION v3.5.2');
+  assert.ok(swSrc.includes('golden-harvest-v3.7.0'), 'sw.js должен иметь CACHE_VERSION v3.7.0');
   assert.ok(swSrc.includes('/assets/textures/'), 'sw.js должен кэшировать /assets/textures/');
 }
 
@@ -1164,7 +1215,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 
 // === v3.3.0: Категория Г — Динамическая погода, настройки и бонус редкой рыбы в дождь ===
 {
-  assert.equal(balance.GAME_VERSION, '3.5.2', 'Версия должна быть 3.4.0');
+  assert.equal(balance.GAME_VERSION, '3.7.0', 'Версия должна быть 3.7.0');
   const defCfg = graphics.createDefaultSettings();
   assert.equal(defCfg.weatherMode, 'auto', 'По умолчанию погода в режиме auto');
 
@@ -1220,7 +1271,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 }
 
 
-// --- v3.5.2: Детализированный солнечный пляж, живая вода, аксессуары и фикс стогов сена ---
+// --- v3.6.0: Детализированный солнечный пляж, живая вода, аксессуары и фикс стогов сена ---
 {
   const beachSrc = fs.readFileSync(new URL('../js/world/BeachLake350.js', import.meta.url), 'utf8');
   assert.ok(beachSrc.includes('export function buildBeachAndLake350('), 'BeachLake350.js должен экспортировать buildBeachAndLake350');
@@ -1237,7 +1288,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
   assert.ok(!fwSrc.includes('[50, 48]'), 'Старый стог сена [50, 48] в озере должен быть убран');
   assert.ok(fwSrc.includes('lakeClearR'), 'Должна быть защита от спавна стогов сена в LAKE_ZONE');
 
-  // Проверяем наличие WebP-текстур v3.5.2 на диске
+  // Проверяем наличие WebP-текстур v3.6.0 на диске
   const texDir = new URL('../assets/textures/v300/', import.meta.url);
   for (const fn of [
     'reeds350_t1.webp', 'lantern350_t1.webp', 'sand350_t1.webp',
@@ -1248,4 +1299,40 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
   }
 }
 
-console.log('✅ All v3.5.2 unit + 3D smoke + static audit tests passed!');
+// --- v3.6.0: Статические проверки баскетбольного кольца и пасхалки телика «Колос-310» ---
+{
+  // Проверяем наличие WebP-текстур баскетбольного кольца v3.6.0 на диске
+  const texDir = new URL('../assets/textures/v300/', import.meta.url);
+  for (let i = 1; i <= 6; i++) {
+    const fn = `hoop360_t${i}.webp`;
+    assert.ok(fs.existsSync(new URL(fn, texDir)), `Текстура ${fn} должна существовать`);
+  }
+
+  // Проверяем, что в main.js подключён onBaleBasketballScore без выдачи монет
+  const mainSrc = fs.readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  assert.ok(mainSrc.includes('farmWorld.onBaleBasketballScore'), 'main.js должен обрабатывать onBaleBasketballScore');
+}
+
+// --- v3.7.0: Статические проверки всех 38 WebP-текстур и интеграции новых моделей ---
+{
+  const texDir370 = new URL('../assets/textures/v370/', import.meta.url);
+  const expectedCounts = [
+    ['booth370', 8],
+    ['chest370', 4],
+    ['mill370', 8],
+    ['lantern370', 5],
+    ['bale370', 5],
+    ['castle370', 4],
+    ['fauna370', 4],
+  ];
+  for (const [prefix, count] of expectedCounts) {
+    for (let i = 1; i <= count; i++) {
+      const fn = `${prefix}_t${i}.webp`;
+      assert.ok(fs.existsSync(new URL(fn, texDir370)), `Текстура v3.7.0 ${fn} должна существовать`);
+    }
+  }
+  const psSrc = fs.readFileSync(new URL('../js/world/ParticleSystem.js', import.meta.url), 'utf8');
+  assert.ok(psSrc.includes('spawnSandBurst('), 'ParticleSystem должен содержать spawnSandBurst');
+}
+
+console.log('✅ All v3.7.0 unit + 3D smoke + static audit tests passed!');

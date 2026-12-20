@@ -2787,16 +2787,7 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
   beachPropsGroup.add(bucketTools);
   distanceCulledGroups.push({ group: bucketTools, x: lx + 8.6, z: lz + 8.4, maxDist: 62 });
 
-  // 5E. Одобренный детализированный песочный замок с ракушкой, звёздочкой и вымпелом
-  const sandcastle = buildDetailedSandcastle350();
-  sandcastle.position.set(lx + 9.2, 0.16, lz + 6.7);
-  sandcastle.rotation.y = -2.25;
-  sandcastle.scale.setScalar(0.48);
-  mergeStaticGroupByMaterial(sandcastle, { castShadowMinSize: 0.35 });
-  outlineMgr.addOutlineToGroup(sandcastle, 0.018);
-  freezeStaticMatrices(sandcastle);
-  beachPropsGroup.add(sandcastle);
-  distanceCulledGroups.push({ group: sandcastle, x: lx + 9.6, z: lz + 6.6, maxDist: 72 });
+  // 5E. Интерактивный разрушаемый песочный замок v3.7.0 создаётся в FarmWorld._buildDestructibleSandcastle()
 
   // 5F. Одобренная пышная прибрежная растительность (цветущие кусты, пампасы, перистые папоротники)
   const floraSpots = [

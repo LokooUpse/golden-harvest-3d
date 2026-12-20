@@ -765,6 +765,12 @@ export class UIManager {
     } else if (nearStation === 'field_treasure' && nearTreasure) {
       desktopPrompt = '[E] Открыть редкий сундук в пшенице';
       mobileBtnHtml = `${iconSlot('coin')}<span>Сундук</span>`;
+    } else if (nearStation === 'sandcastle_intact') {
+      desktopPrompt = '[E] Сломать песочный замок (или пробеги сквозь него)';
+      mobileBtnHtml = `${iconSlot('crown')}<span>Сломать</span>`;
+    } else if (nearStation === 'sandcastle_ruined') {
+      desktopPrompt = '[E] Восстановить песочный замок';
+      mobileBtnHtml = `${iconSlot('crown')}<span>Построить</span>`;
     } else if (holdingBale) {
       if (throwTargetHint === 'peer') {
         desktopPrompt = 'ПАС НАПАРНИКУ! Держи [ЛКМ / F] для броска · [E] положить в мешок';

@@ -386,6 +386,101 @@ export class ParticleSystem {
     );
   }
 
+  /**
+   * Сочный взрыв разлетающегося песка и песчаной пыли при разрушении песочного замка (v3.7.0).
+   */
+  spawnSandBurst(x, y, z, count = 28) {
+    if (this.quality === 'off') return;
+    const mult = this.quality === 'low' ? 0.5 : this.quality === 'medium' ? 0.78 : 1.0;
+    const nGrains = Math.max(8, Math.min(36, Math.round(count * mult)));
+    const sandColors = [0xf5d88e, 0xe8c16c, 0xd4a44c, 0xc28f3a];
+
+    // Летящие песчаные комья и брызги (высокая гравитация для дуги осыпания песка)
+    for (let k = 0; k < nGrains; k++) {
+      const idx = this._starCursor;
+      this._starCursor = (this._starCursor + 1) % MAX_STARS;
+      const p = this.stars[idx];
+      const a = Math.random() * Math.PI * 2;
+      const spd = 1.4 + Math.random() * 3.8;
+      p.active = true;
+      p.isAmbient = false;
+      p.gravity = 9.2;
+      p.spinSpeed = 10 + Math.random() * 8;
+      p.x = x + (Math.random() - 0.5) * 0.95;
+      p.y = y + 0.15 + Math.random() * 0.65;
+      p.z = z + (Math.random() - 0.5) * 0.95;
+      p.vx = Math.cos(a) * spd;
+      p.vy = 2.4 + Math.random() * 3.6;
+      p.vz = Math.sin(a) * spd;
+      p.spin = Math.random() * 6;
+      p.life = 0;
+      p.maxLife = 0.55 + Math.random() * 0.42;
+      p.scale = 0.55 + Math.random() * 0.95;
+      _col.setHex(sandColors[k % sandColors.length]);
+      this.starMesh.setColorAt(idx, _col);
+    }
+    if (this.starMesh.instanceColor) this.starMesh.instanceColor.needsUpdate = true;
+
+    // Разлетающиеся куски-щепки песка из пула chaff
+    const nChunks = Math.max(4, Math.min(18, Math.round(14 * mult)));
+    for (let k = 0; k < nChunks; k++) {
+      const c = this.chaff[this._chaffCursor];
+      this._chaffCursor = (this._chaffCursor + 1) % MAX_CHAFF;
+      const a = Math.random() * Math.PI * 2;
+      const spd = 1.6 + Math.random() * 3.2;
+      c.active = true;
+      c.x = x + (Math.random() - 0.5) * 0.85;
+      c.y = y + 0.18 + Math.random() * 0.55;
+      c.z = z + (Math.random() - 0.5) * 0.85;
+      c.vx = Math.cos(a) * spd;
+      c.vy = 2.6 + Math.random() * 2.9;
+      c.vz = Math.sin(a) * spd;
+      c.rx = Math.random() * 3;
+      c.ry = Math.random() * 3;
+      c.rz = Math.random() * 3;
+      c.vrx = (Math.random() - 0.5) * 16;
+      c.vry = (Math.random() - 0.5) * 16;
+      c.life = 0;
+      c.maxLife = 0.48 + Math.random() * 0.34;
+    }
+
+    // Облака золотистой песчаной пыли, расходящиеся кольцом
+    const nPuffs = Math.max(4, Math.round(12 * mult));
+    for (let k = 0; k < nPuffs; k++) {
+      const a = (k / nPuffs) * Math.PI * 2 + Math.random() * 0.35;
+      const spd = 0.9 + Math.random() * 1.9;
+      this._spawnColoredPuff(
+        x + Math.cos(a) * 0.35,
+        y + 0.22 + Math.random() * 0.28,
+        z + Math.sin(a) * 0.35,
+        Math.cos(a) * spd,
+        0.85 + Math.random() * 1.25,
+        Math.sin(a) * spd,
+        0.28 + Math.random() * 0.22,
+        0.65 + Math.random() * 0.42,
+        sandColors[k % 3]
+      );
+    }
+  }
+
+  spawnSandRebuildPuff(x, y, z) {
+    if (this.quality === 'off') return;
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      this._spawnColoredPuff(
+        x + Math.cos(a) * 0.55,
+        y + 0.25,
+        z + Math.sin(a) * 0.55,
+        Math.cos(a) * 0.65,
+        0.95 + Math.random() * 0.5,
+        Math.sin(a) * 0.65,
+        0.24,
+        0.55,
+        0xf2d68a
+      );
+    }
+  }
+
   spawnDustPuff(x, z) {
     this._spawnColoredPuff(
       x + (Math.random() - 0.5) * 0.9, 0.32, z + (Math.random() - 0.5) * 0.9,

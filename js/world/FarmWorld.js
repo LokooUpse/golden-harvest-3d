@@ -9,7 +9,11 @@
 import { createTextures280 } from '../render/CartoonTextures280.js';
 import { createTextures290 } from '../render/CartoonTextures290.js';
 import { createTextures300 } from '../render/CartoonTextures300.js';
+import { createTextures370 } from '../render/CartoonTextures370.js';
+import { buildTrophyBooth370, buildRemasteredWindmill370, buildHubLantern370 } from './HubModels370.js';
+import { buildFieldChest370, buildFieldHayBale370, buildDestructibleSandcastle370, buildFieldCrow370, buildButterfly370 } from './FieldModels370.js';
 import { buildBeachAndLake350 } from './BeachLake350.js';
+import { buildBasketballHoop360, createTvScoreboard360 } from './BasketballHoop360.js';
 import { mergeStaticGroupByMaterial, freezeStaticMatrices } from '../render/StaticBatcher.js';
 import { buildNrg500_300, buildShop300, buildWell300 } from './Models300.js';
 import { buildArtifact300 } from './Artifacts300.js';
@@ -49,7 +53,8 @@ export const FIELD_ISLANDS = [
   { id: 'old_oak', x: -42, z: -34, clearRadius: 6.2, collisionRadius: 3.1 },
   { id: 'stone_boundary', x: 44, z: -28, clearRadius: 5.6, collisionRadius: 2.7 },
   { id: 'field_pump', x: -8, z: 48, clearRadius: 5.4, collisionRadius: 2.6 },
-  { id: 'fishing_lake', x: 56, z: 48, clearRadius: 15.8, collisionRadius: 0 }
+  { id: 'fishing_lake', x: 56, z: 48, clearRadius: 15.8, collisionRadius: 0 },
+  { id: 'basketball_hoop', x: 1.6, z: 15.6, clearRadius: 2.8, collisionRadius: 0.72 }
 ];
 
 export const LAKE_ZONE = {
@@ -238,7 +243,11 @@ export class FarmWorld {
 
     this.textures280 = createTextures280(4);
     this.textures290 = createTextures290();
-    this.textures300 = createTextures300('3.5.2');
+    this.textures300 = createTextures300('3.7.0');
+    this.textures370 = createTextures370('3.7.0');
+    this.sandcastle = null;
+    this.fieldCrows = [];
+    this.butterflies = [];
     this._matCache = new Map();
     this._distanceCulledGroups = [];
     this._managedPointLights = [];
@@ -312,6 +321,8 @@ export class FarmWorld {
     this._buildDiegeticSigns();
     this._buildHayBales();
     this._buildFieldTreasures();
+    this._buildDestructibleSandcastle();
+    this._buildFauna();
     this._buildCombineBalePool();
     this._buildClouds();
     this._buildFinaleDecor();
@@ -401,9 +412,6 @@ export class FarmWorld {
   }
 
   _buildHubLanterns() {
-    const woodMat = this._mat({ map: this.textures.wood, color: 0x8f5d32 });
-    const darkMat = this._mat({ color: 0x3b2d24 });
-    const glassGeo = new THREE.BoxGeometry(0.24, 0.34, 0.24);
     const haloGeo = new THREE.SphereGeometry(0.55, 10, 8);
 
     const posts = [
@@ -416,32 +424,12 @@ export class FarmWorld {
 
     for (let i = 0; i < posts.length; i++) {
       const p = posts[i];
-      const g = new THREE.Group();
+      const built = buildHubLantern370((opts) => this._mat(opts), this.textures370);
+      const g = built.group;
       g.position.set(p.x, 0, p.z);
       g.rotation.y = p.rot;
 
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 2.85, 8), woodMat);
-      pole.position.y = 1.425;
-      pole.castShadow = true;
-      g.add(pole);
-
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.10, 0.10), woodMat);
-      arm.position.set(0.28, 2.75, 0);
-      arm.castShadow = true;
-      g.add(arm);
-
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.18, 4), darkMat);
-      cap.position.set(0.54, 2.58, 0);
-      cap.rotation.y = Math.PI / 4;
-      cap.castShadow = true;
-      g.add(cap);
-
-      const glassMat = new THREE.MeshBasicMaterial({ color: 0xffe4a0 });
-      const glass = new THREE.Mesh(glassGeo, glassMat);
-      glass.position.set(0.54, 2.34, 0);
-      glass.userData.noOutline = true;
-      g.add(glass);
-
+      const glassMat = built.glassMat;
       const haloMat = new THREE.MeshBasicMaterial({
         color: 0xffc857,
         transparent: true,
@@ -460,8 +448,9 @@ export class FarmWorld {
       g.add(lampLight);
       this.lanternLights.push(lampLight);
 
-      this._addContactShadow(g, 0.45, 0.45, 0.035, 0, 0);
-      this.outlineMgr.addOutlineToGroup(g, 0.03);
+      enableShadowsRecursive(g, true, true);
+      this._addContactShadow(g, 0.52, 0.52, 0.035, 0, 0);
+      this.outlineMgr.addOutlineToGroup(g, 0.022);
       this.root.add(g);
 
       this.lanternGlowMeshes.push({ glassMat, haloMat, halo, phase: i * 1.3 });
@@ -1130,119 +1119,25 @@ export class FarmWorld {
     const woodMat = this._mat({ map: this.textures.wood, color: 0xd49456 });
     const roofMat = this._mat({ map: this.textures.roof, color: 0xe66f42 });
     const darkWoodMat = this._mat({ color: 0x764a28 });
-    const sailMat = this._mat({ color: 0xfff6dc, side: THREE.DoubleSide });
     const breadMat = this._mat({ map: this.textures.bread, color: 0xffd27a });
     const goldMat = this._mat({ color: 0xffca3a, emissive: 0xffb703, emissiveIntensity: 0.35 });
     const lanternMat = this._mat({ color: 0xfff0a6, emissive: 0xffae2b, emissiveIntensity: 1.15 });
 
-    const tower = new THREE.Mesh(new THREE.CylinderGeometry(2.25, 2.9, 6.7, 8), stoneMat);
-    tower.position.y = 3.35;
-    g.add(tower);
+    // Детализированная оригинальная Пекарня-мельница v3.7.0 (с 3D-кренделем, шестерёнками и вынесенным валом)
+    const millBuilt = buildRemasteredWindmill370((opts) => this._mat(opts), this.textures370);
+    g.add(millBuilt.group);
 
-    const ringBeam1 = new THREE.Mesh(new THREE.TorusGeometry(2.62, 0.13, 6, 8), darkWoodMat);
-    ringBeam1.rotation.x = Math.PI / 2;
-    ringBeam1.position.y = 3.35;
-    g.add(ringBeam1);
+    this.ovenGlowMesh = millBuilt.ovenGlowMesh;
+    this.ovenMouthMarker = millBuilt.ovenMouthMarker;
+    this.hopperWheatMesh = millBuilt.hopperWheatMesh;
+    this.chuteGrainMesh = millBuilt.chuteGrainMesh;
+    this.bakeryCog1 = millBuilt.bakeryCog1;
+    this.bakeryCog2 = millBuilt.bakeryCog2;
+    this.windmillBlades = millBuilt.windmillBlades;
 
-    const ringBeam2 = new THREE.Mesh(new THREE.TorusGeometry(2.28, 0.13, 6, 8), darkWoodMat);
-    ringBeam2.rotation.x = Math.PI / 2;
-    ringBeam2.position.y = 6.5;
-    g.add(ringBeam2);
-
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(3.25, 3.2, 8), roofMat);
-    roof.position.y = 8.2;
-    g.add(roof);
-
-    const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.3, 0.95), stoneMat);
-    chimney.position.set(1.5, 7.7, -0.8);
-    g.add(chimney);
-
-    const chimneyCap = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.22, 1.15), darkWoodMat);
-    chimneyCap.position.set(1.5, 8.88, -0.8);
-    g.add(chimneyCap);
-
-    // Печь спереди башни
-    const ovenBody = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.15, 1.85), stoneMat);
-    ovenBody.position.set(0, 1.075, 2.62);
-    g.add(ovenBody);
-
-    const ovenRoof = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.22, 2.1), roofMat);
-    ovenRoof.position.set(0, 2.24, 2.62);
-    ovenRoof.rotation.x = 0.07;
-    g.add(ovenRoof);
-
-    const signTex = createSignTexture('ПЕКАРНЯ', '#f6b728');
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex });
-    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.66, 0.12), [
-      darkWoodMat, darkWoodMat, darkWoodMat, darkWoodMat, signMat, darkWoodMat
-    ]);
-    signBoard.position.set(0, 2.74, 2.76);
-    g.add(signBoard);
-
-    const ovenGlowMat = this._mat({ color: 0xffa938, emissive: 0xff6d1c, emissiveIntensity: 1.5 });
-    this.ovenGlowMesh = new THREE.Mesh(new THREE.BoxGeometry(1.26, 1.0, 0.18), ovenGlowMat);
-    this.ovenGlowMesh.position.set(0, 0.95, 3.50);
-    this.ovenGlowMesh.userData.noOutline = true;
-    this.ovenGlowMesh.userData.noShadow = true;
-    g.add(this.ovenGlowMesh);
-
-    this.ovenMouthMarker = new THREE.Object3D();
-    this.ovenMouthMarker.position.set(0, 1.05, 3.68);
-    g.add(this.ovenMouthMarker);
-
-    this.ovenLight = new THREE.PointLight(0xff8c2b, 2.0, 14, 1.5);
-    this.ovenLight.position.set(0, 1.35, 4.15);
+    this.ovenLight = new THREE.PointLight(0xff8c2b, 0.85, 11, 1.5);
+    this.ovenLight.position.set(0, 1.15, 3.85);
     g.add(this.ovenLight);
-
-    // Бункер для пшеницы (слева) + жёлоб подачи зерна + 2 живые шестерёнки на боку башни
-    const hopperBox = new THREE.Mesh(new THREE.BoxGeometry(1.85, 1.12, 1.65), woodMat);
-    hopperBox.position.set(-2.62, 0.56, 2.52);
-    g.add(hopperBox);
-
-    const hopperWheatMat = this._mat({ map: this.textures.wheat, color: 0xf7cf47 });
-    this.hopperWheatMesh = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.85, 1.4), hopperWheatMat);
-    this.hopperWheatMesh.position.set(-2.62, 0.45, 2.52);
-    this.hopperWheatMesh.scale.y = 0.05;
-    this.hopperWheatMesh.userData.noOutline = true;
-    this.hopperWheatMesh.userData.noShadow = true;
-    g.add(this.hopperWheatMesh);
-
-    // Наклонный деревянный жёлоб от башни к бункеру
-    const chute = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.24, 0.52), darkWoodMat);
-    chute.position.set(-2.22, 1.48, 2.15);
-    chute.rotation.z = 0.42;
-    g.add(chute);
-
-    this.chuteGrainMesh = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.14, 0.34), hopperWheatMat);
-    this.chuteGrainMesh.position.set(-2.22, 1.56, 2.15);
-    this.chuteGrainMesh.rotation.z = 0.42;
-    this.chuteGrainMesh.userData.noOutline = true;
-    this.chuteGrainMesh.userData.noShadow = true;
-    g.add(this.chuteGrainMesh);
-
-    // 2 зацепляющиеся деревянные шестерёнки на боковой выносной оси башни (без клиппинга)
-    const cogAxle1 = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.65, 8), darkWoodMat);
-    cogAxle1.rotation.z = Math.PI / 2;
-    cogAxle1.position.set(-2.62, 3.05, 0.55);
-    g.add(cogAxle1);
-
-    const cogAxle2 = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.65, 8), darkWoodMat);
-    cogAxle2.rotation.z = Math.PI / 2;
-    cogAxle2.position.set(-2.68, 2.34, 1.28);
-    g.add(cogAxle2);
-
-    this.bakeryCog1 = buildCogwheel(0.52, 0.15, 8, woodMat, darkWoodMat);
-    this.bakeryCog1.position.set(-2.90, 3.05, 0.55);
-    g.add(this.bakeryCog1);
-
-    this.bakeryCog2 = buildCogwheel(0.36, 0.15, 6, woodMat, darkWoodMat);
-    this.bakeryCog2.position.set(-2.94, 2.34, 1.28);
-    g.add(this.bakeryCog2);
-
-    // Прилавок для свежего хлеба (справа)
-    const counter = new THREE.Mesh(new THREE.BoxGeometry(2.25, 1.0, 1.35), woodMat);
-    counter.position.set(2.55, 0.5, 2.45);
-    g.add(counter);
 
     // Растущая вверх 3D-башня выпечки на прилавке (до 120 видимых буханок / караваев / пирогов!)
     const loafGeo = new THREE.CapsuleGeometry(0.19, 0.30, 4, 8);
@@ -1343,31 +1238,6 @@ export class FarmWorld {
       g.add(slot);
       this.breadLoafMeshes.push(slot);
     }
-
-    // Опора оси и поднятые лопасти мельницы
-    const hubMount = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.75, 0.85), darkWoodMat);
-    hubMount.position.set(0, 6.18, 2.28);
-    g.add(hubMount);
-
-    const hub = new THREE.Group();
-    hub.position.set(0, 6.18, 2.74);
-    const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.30, 0.30, 0.65, 8), darkWoodMat);
-    axle.rotation.x = Math.PI / 2;
-    hub.add(axle);
-
-    for (let i = 0; i < 4; i++) {
-      const arm = new THREE.Group();
-      arm.rotation.z = (i * Math.PI) / 2;
-      const spar = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.75, 0.14), darkWoodMat);
-      spar.position.y = 1.375;
-      arm.add(spar);
-      const sail = new THREE.Mesh(new THREE.BoxGeometry(0.86, 2.05, 0.06), sailMat);
-      sail.position.set(0.47, 1.62, 0.04);
-      arm.add(sail);
-      hub.add(arm);
-    }
-    this.windmillBlades = hub;
-    g.add(hub);
 
     // --- ВИЗУАЛЬНАЯ ЭВОЛЮЦИЯ ПЕКАРНИ ---
     const t1 = new THREE.Group();
@@ -1599,46 +1469,15 @@ export class FarmWorld {
   }
 
   _buildArtifactShowcase() {
-    // 3D-Витрина коллекционера в хабе для 8 редких находок с поля
+    // Обновлённая 3D-палатка трофеев коллекционера v3.7.0 с 3D-кубком и 2-уровневой витриной
     const g = new THREE.Group();
     g.position.copy(HUB_STATIONS.artifacts.pos);
     g.rotation.y = -Math.PI * 0.44;
 
-    const woodMat = this._mat({ map: this.textures.wood, color: 0xbc7c44 });
-    const darkWoodMat = this._mat({ map: this.textures.wood, color: 0x6f4020 });
-    const roofMat = this._mat({ map: this.textures.roof, color: 0xd9483b });
-    const velvetMat = this._mat({ color: 0x7b2236 });
-    const goldMat = this._mat({ color: 0xffcf33, emissive: 0xffa000, emissiveIntensity: 0.18 });
-    const brassMat = this._mat({ color: 0xd99b26 });
-    const amberMat = this._mat({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 0.25 });
-    const whiteMat = this._mat({ color: 0xfff8ec });
-    const redMat = this._mat({ color: 0xe63946 });
-    const greenMat = this._mat({ color: 0x2a9d5c });
-    const glassMat = this._mat({ color: 0xfff0a8, emissive: 0xffd166, emissiveIntensity: 0.55 });
-
-    // Стол-витрина + 4 стойки + мультяшная крыша
-    const base = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.92, 1.45), woodMat);
-    base.position.y = 0.46;
-    g.add(base);
-    const cloth = new THREE.Mesh(new THREE.BoxGeometry(4.15, 0.08, 1.25), velvetMat);
-    cloth.position.y = 0.95;
-    g.add(cloth);
-
-    for (const sx of [-2.05, 2.05]) {
-      for (const sz of [-0.6, 0.6]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.45, 0.16), darkWoodMat);
-        post.position.set(sx, 1.25, sz);
-        g.add(post);
-      }
-    }
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(4.85, 0.18, 1.95), roofMat);
-    roof.position.set(0, 2.55, 0);
-    roof.rotation.x = 0.12;
-    g.add(roof);
-
-    // 8 постаментов + 8 высокодетализированных статуэток коллекционера v3.0.0
-    enableShadowsRecursive(g, true, true);
-    this.outlineMgr.addOutlineToGroup(g, 0.032);
+    const boothGroup = buildTrophyBooth370((opts) => this._mat(opts), this.textures370);
+    enableShadowsRecursive(boothGroup, true, true);
+    this.outlineMgr.addOutlineToGroup(boothGroup, 0.026);
+    g.add(boothGroup);
 
     const artIds = [
       'golden_horseshoe', 'brass_bell', 'amber_ear', 'mini_mill',
@@ -1649,15 +1488,12 @@ export class FarmWorld {
       const row = Math.floor(i / 4);
       const px = -1.42 + col * 0.95;
       const pz = row === 0 ? 0.28 : -0.28;
-      const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.28, 0.04, 12), darkWoodMat);
-      ped.position.set(px, 1.01, pz);
-      enableShadowsRecursive(ped, true, true);
-      this.outlineMgr.addOutline(ped, 0.018);
-      g.add(ped);
+      // Передний ряд на y = 1.15, задний ряд на приподнятом подиуме y = 1.38 (все 8 артефактов хорошо видны!)
+      const py = row === 0 ? 1.15 : 1.38;
 
       const artMesh = buildArtifact300(artIds[i], (opts) => this._mat(opts), this.textures300);
       mergeStaticGroupByMaterial(artMesh, { castShadowMinSize: 0.80, buildOutlineGeo: true });
-      artMesh.position.set(px, 1.03, pz);
+      artMesh.position.set(px, py, pz);
       this.outlineMgr.addOutlineToGroup(artMesh, 0.011);
       freezeStaticMatrices(artMesh);
       artMesh.visible = false;
@@ -1824,13 +1660,28 @@ export class FarmWorld {
     // 3. Переработанная деревянная телега v2.9.0 с круглыми тюками, наклоном вверх и ЭЛТ-теликом «Колос-310»
     const cartBuilt = buildRemodeledCartWithTv290((opts) => this._mat(opts), this.textures290, strawMat, ropeMat);
     const cart = cartBuilt.group;
-    mergeStaticGroupByMaterial(cart, { castShadowMinSize: 0.30 });
     cart.position.set(4.6, 0, 10.2);
     cart.rotation.y = -2.45;
+    cart.updateMatrixWorld(true);
+    // Пасхалка v3.6.0: ЭЛТ-экран счётчика попаданий (00–99) поверх телика «Колос-310» (изначально выключен)
+    this.tvScoreboard = createTvScoreboard360(cartBuilt.tv.matrixWorld);
+    this.root.add(this.tvScoreboard.mesh);
+    mergeStaticGroupByMaterial(cart, { castShadowMinSize: 0.30 });
     this.outlineMgr.addOutlineToGroup(cart, 0.026);
     freezeStaticMatrices(cart);
     this.root.add(cart);
     this.obstacles.push({ x: 4.6, z: 10.2, r: 1.72 });
+
+    // 3B. Фермерское баскетбольное кольцо v3.6.0 чуть за южным краем хаба (рядом с телегой и теликом!)
+    this.basketballHoop = buildBasketballHoop360(
+      (opts) => this._mat(opts),
+      this.textures300,
+      this.outlineMgr,
+      { x: 1.6, z: 15.6 },
+      Math.PI - 0.12
+    );
+    this.root.add(this.basketballHoop.group);
+    this.obstacles.push({ x: 1.6, z: 15.6, r: 0.68 });
 
     // 4. Сельский дубовый стул со спинкой + интерактивное радио «Колос-FM» слева от Пекарни-мельницы
     const radioBuilt = buildChairWithRadio290((opts) => this._mat(opts), this.textures290);
@@ -2643,74 +2494,42 @@ export class FarmWorld {
       [-24, 18], [26, 20], [-28, -48], [30, -52],
       [-55, -34], [56, -32], [-52, 46], [32, 54]
     ];
-    const strawMat = this._mat({ map: this.textures.wheat, color: 0xf4c44e });
-    const twineMat = this._mat({ color: 0x6b3e1e });
-    const baleGeo = new THREE.CylinderGeometry(1.15, 1.15, 1.9, 12);
-    baleGeo.rotateZ(Math.PI / 2);
-    const bandGeo = new THREE.TorusGeometry(1.16, 0.055, 6, 14);
-    bandGeo.rotateY(Math.PI / 2);
-
     const lakeClearR = LAKE_ZONE.shoreRadius + 3.0;
     for (let i = 0; i < spots.length; i++) {
       const [x, z] = spots[i];
       if (Math.hypot(x - LAKE_ZONE.x, z - LAKE_ZONE.z) < lakeClearR) continue;
-      const g = new THREE.Group();
-      g.position.set(x, 1.1, z);
-      g.rotation.y = i * 0.9;
-
-      const bale = new THREE.Mesh(baleGeo, strawMat);
-      g.add(bale);
-
-      const b1 = new THREE.Mesh(bandGeo, twineMat);
-      b1.position.x = -0.45;
-      g.add(b1);
-      const b2 = new THREE.Mesh(bandGeo, twineMat);
-      b2.position.x = 0.45;
-      g.add(b2);
+      const variantIdx = i % 4;
+      const g = buildFieldHayBale370(variantIdx, (opts) => this._mat(opts), this.textures370);
+      g.position.set(x, 0, z);
+      g.rotation.y = i * 0.92;
 
       enableShadowsRecursive(g, true, true);
-      this.outlineMgr.addOutlineToGroup(g, 0.045);
+      mergeStaticGroupByMaterial(g, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+      this.outlineMgr.addOutlineToGroup(g, 0.036);
+      freezeStaticMatrices(g);
       this.root.add(g);
-      this.obstacles.push({ x, z, r: 1.45 });
+      this._distanceCulledGroups.push({ group: g, x, z, maxDist: 92 });
+      this.obstacles.push({ x, z, r: variantIdx === 3 ? 1.72 : 1.45 });
     }
   }
 
-  /**
-   * Редкие полевые находки — 5 мультяшных сундуков с монетами, спрятанных в пшенице.
-   */
   _buildFieldTreasures() {
-    const woodMat = this._mat({ map: this.textures.wood, color: 0xa6632a });
-    const goldMat = this._mat({ color: 0xffd13b, emissive: 0xffb703, emissiveIntensity: 0.45 });
-    const bandMat = this._mat({ color: 0x3b2a1e });
-
     for (let i = 0; i < 5; i++) {
-      const g = new THREE.Group();
-      const box = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.56, 0.62), woodMat);
-      box.position.y = 0.28;
-      g.add(box);
-
-      const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.92, 8, 1, false, 0, Math.PI), woodMat);
-      lid.rotation.z = Math.PI / 2;
-      lid.position.y = 0.56;
-      g.add(lid);
-
-      for (const bx of [-0.32, 0.32]) {
-        const band = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.62, 0.66), bandMat);
-        band.position.set(bx, 0.32, 0);
-        g.add(band);
-      }
-      const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.12), goldMat);
-      clasp.position.set(0, 0.50, 0.33);
-      g.add(clasp);
+      const built = buildFieldChest370((opts) => this._mat(opts), this.textures370, 0);
+      const g = built.group;
+      g.scale.setScalar(1.06);
 
       enableShadowsRecursive(g, true, true);
-      this.outlineMgr.addOutlineToGroup(g, 0.032);
+      this.outlineMgr.addOutlineToGroup(g, 0.024);
       this.root.add(g);
 
       const rec = {
         id: i,
         group: g,
+        lidPivot: built.lidPivot,
         active: true,
+        openState: 'closed', // 'closed' | 'opening' | 'open_hold' | 'closing_out' | 'hidden'
+        openTimer: 0,
         respawnTimer: 0,
         coins: 15 + i * 4,
         x: 0,
@@ -2741,9 +2560,13 @@ export class FarmWorld {
     }
     rec.x = tx;
     rec.z = tz;
-    rec.coins = 14 + Math.floor(Math.random() * 19); // 14..32 монет
+    rec.coins = 14 + Math.floor(Math.random() * 19);
     rec.active = true;
+    rec.openState = 'closed';
+    rec.openTimer = 0;
     rec.respawnTimer = 0;
+    if (rec.lidPivot) rec.lidPivot.rotation.x = 0;
+    rec.group.scale.setScalar(1.06);
     rec.group.position.set(rec.x, 0, rec.z);
     rec.group.rotation.y = Math.random() * Math.PI * 2;
     rec.group.visible = true;
@@ -2770,7 +2593,9 @@ export class FarmWorld {
     if (!treasure || !treasure.active) return null;
     const reward = { coins: treasure.coins, x: treasure.x, z: treasure.z };
     treasure.active = false;
-    treasure.group.visible = false;
+    // Плавная анимация открытия крышки с демонстрацией золота внутри перед исчезновением!
+    treasure.openState = 'opening';
+    treasure.openTimer = 0;
     treasure.respawnTimer = 75 + Math.random() * 40;
     return reward;
   }
@@ -2781,6 +2606,254 @@ export class FarmWorld {
       if (this.fieldTreasures[i].active) out.push(this.fieldTreasures[i]);
     }
     return out;
+  }
+
+  /**
+   * Интерактивный разрушаемый песочный замок на пляже v3.7.0 (рядом с ведёрком и лопаткой).
+   */
+  _buildDestructibleSandcastle() {
+    const built = buildDestructibleSandcastle370((opts) => this._mat(opts), this.textures370);
+    const sx = LAKE_ZONE.x + 9.2;
+    const sy = 0.16;
+    const sz = LAKE_ZONE.z + 6.7;
+    built.group.position.set(sx, sy, sz);
+    built.group.rotation.y = -2.25;
+    built.group.scale.setScalar(0.95);
+
+    enableShadowsRecursive(built.group, true, true);
+    this.outlineMgr.addOutlineToGroup(built.group, 0.020);
+    this.root.add(built.group);
+
+    this.sandcastle = {
+      group: built.group,
+      intactGroup: built.intactGroup,
+      ruinedGroup: built.ruinedGroup,
+      x: sx,
+      y: sy,
+      z: sz,
+      intact: true,
+      popTimer: 0,
+      autoRebuildTimer: 0,
+      smashCount: 0,
+    };
+  }
+
+  smashSandcastle(particles = null) {
+    const sc = this.sandcastle;
+    if (!sc || !sc.intact) return false;
+    sc.intact = false;
+    sc.intactGroup.visible = false;
+    sc.ruinedGroup.visible = true;
+    sc.popTimer = 0.35;
+    sc.autoRebuildTimer = 90.0;
+    sc.smashCount += 1;
+    if (particles && typeof particles.spawnSandBurst === 'function') {
+      particles.spawnSandBurst(sc.x, sc.y + 0.35, sc.z, 32);
+    }
+    return true;
+  }
+
+  rebuildSandcastle(particles = null) {
+    const sc = this.sandcastle;
+    if (!sc || sc.intact) return false;
+    sc.intact = true;
+    sc.intactGroup.visible = true;
+    sc.ruinedGroup.visible = false;
+    sc.popTimer = 0.42;
+    sc.autoRebuildTimer = 0;
+    if (particles && typeof particles.spawnSandRebuildPuff === 'function') {
+      particles.spawnSandRebuildPuff(sc.x, sc.y + 0.15, sc.z);
+    }
+    return true;
+  }
+
+  /**
+   * Живая фауна v3.7.0: 10 полевых ворон (взлетают при приближении) + 14 порхающих бабочек (3 вида).
+   */
+  _buildFauna() {
+    const crowSpots = [
+      [-18, 22], [22, 16], [-32, -16], [28, -24], [-14, -38],
+      [38, 34], [-42, 28], [16, 42], [-26, 48], [44, -8],
+    ];
+    for (let i = 0; i < crowSpots.length; i++) {
+      const [cx, cz] = crowSpots[i];
+      const built = buildFieldCrow370((opts) => this._mat(opts), this.textures370);
+      built.group.position.set(cx, 0, cz);
+      built.group.rotation.y = (i * 1.37) % (Math.PI * 2);
+      built.group.scale.setScalar(1.08);
+      this.outlineMgr.addOutlineToGroup(built.group, 0.015);
+      this.root.add(built.group);
+
+      this.fieldCrows.push({
+        ...built,
+        homeX: cx,
+        homeZ: cz,
+        x: cx,
+        y: 0,
+        z: cz,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        yaw: built.group.rotation.y,
+        state: 'perched',
+        timer: 0,
+        phase: i * 1.13,
+        peckTimer: 1.5 + (i % 4) * 0.9,
+      });
+    }
+
+    const bfAnchors = [
+      { x: -3.5, z: 3.0, r: 2.8, y: 1.35 },
+      { x: 4.2, z: 2.5, r: 2.6, y: 1.45 },
+      { x: 0.5, z: -2.0, r: 3.2, y: 1.55 },
+      { x: 9.2, z: -0.5, r: 2.4, y: 1.65 },
+      { x: -7.5, z: -3.5, r: 2.6, y: 1.50 },
+      { x: 2.0, z: 9.5, r: 3.0, y: 1.35 },
+      { x: -4.8, z: 8.2, r: 2.5, y: 1.40 },
+      { x: 6.5, z: 6.8, r: 2.8, y: 1.45 },
+      { x: FIELD_ISLANDS[0].x, z: FIELD_ISLANDS[0].z, r: 4.5, y: 1.75 },
+      { x: FIELD_ISLANDS[0].x + 1.5, z: FIELD_ISLANDS[0].z - 1.2, r: 3.8, y: 1.95 },
+      { x: FIELD_ISLANDS[1].x, z: FIELD_ISLANDS[1].z, r: 3.8, y: 1.55 },
+      { x: FIELD_ISLANDS[2].x, z: FIELD_ISLANDS[2].z, r: 3.8, y: 1.60 },
+      { x: LAKE_ZONE.x + 7.5, z: LAKE_ZONE.z + 9.0, r: 3.4, y: 1.45 },
+      { x: LAKE_ZONE.x - 6.0, z: LAKE_ZONE.z + 8.5, r: 3.6, y: 1.50 },
+    ];
+    for (let i = 0; i < bfAnchors.length; i++) {
+      const a = bfAnchors[i];
+      const built = buildButterfly370(i % 3, (opts) => this._mat(opts), this.textures370);
+      built.group.position.set(a.x, a.y, a.z);
+      built.group.scale.setScalar(1.05 + (i % 3) * 0.10);
+      this.outlineMgr.addOutlineToGroup(built.group, 0.008);
+      this.root.add(built.group);
+
+      this.butterflies.push({
+        ...built,
+        ax: a.x,
+        ay: a.y,
+        az: a.z,
+        radius: a.r,
+        speed: 0.48 + (i % 5) * 0.11,
+        phase: i * 1.47,
+        flapSpeed: 13.5 + (i % 4) * 2.1,
+      });
+    }
+  }
+
+  _updateFauna(dt, elapsed, playerPos) {
+    for (let i = 0; i < this.butterflies.length; i++) {
+      const b = this.butterflies[i];
+      const t = elapsed * b.speed + b.phase;
+      const nx = b.ax + Math.cos(t) * b.radius;
+      const nz = b.az + Math.sin(t * 2.0) * b.radius * 0.55;
+      const ny = b.ay + Math.sin(t * 2.7 + b.phase) * 0.36;
+      const dx = nx - b.group.position.x;
+      const dz = nz - b.group.position.z;
+      b.group.position.set(nx, ny, nz);
+      if (dx * dx + dz * dz > 1e-7) {
+        b.group.rotation.y = Math.atan2(dx, dz);
+      }
+      const flap = 0.25 + Math.sin(elapsed * b.flapSpeed + b.phase) * 0.62;
+      if (b.leftWing) b.leftWing.rotation.z = flap;
+      if (b.rightWing) b.rightWing.rotation.z = flap;
+    }
+
+    const spookDistSq = 7.8 * 7.8;
+    for (let i = 0; i < this.fieldCrows.length; i++) {
+      const c = this.fieldCrows[i];
+      if (c.state === 'perched') {
+        c.peckTimer -= dt;
+        if (c.peckTimer < 0.45 && c.peckTimer > 0) {
+          const p = Math.sin((c.peckTimer / 0.45) * Math.PI);
+          c.head.rotation.x = 0.22 + p * 0.68;
+          c.bodyRoot.rotation.x = -0.22 + p * 0.32;
+        } else {
+          c.head.rotation.x = 0.22 + Math.sin(elapsed * 2.1 + c.phase) * 0.08;
+          c.bodyRoot.rotation.x = -0.22;
+          if (c.peckTimer <= 0) {
+            c.peckTimer = 2.0 + ((i * 7 + Math.floor(elapsed)) % 5) * 0.7;
+          }
+        }
+        const hopPhase = (elapsed * 0.9 + c.phase) % 4.5;
+        c.group.position.y = hopPhase < 0.28 ? Math.sin((hopPhase / 0.28) * Math.PI) * 0.16 : 0;
+
+        if (playerPos) {
+          const dx = c.x - playerPos.x;
+          const dz = c.z - playerPos.z;
+          if (dx * dx + dz * dz < spookDistSq) {
+            c.state = 'flying';
+            c.timer = 0;
+            const awayAng = Math.atan2(dx, dz) + (Math.random() - 0.5) * 0.7;
+            const spd = 7.8 + Math.random() * 2.4;
+            c.vx = Math.sin(awayAng) * spd;
+            c.vz = Math.cos(awayAng) * spd;
+            c.vy = 4.6 + Math.random() * 1.8;
+            c.yaw = awayAng;
+            c.foldedWings.visible = false;
+            c.flyingWings.visible = true;
+            c.legsGroup.rotation.x = 1.15;
+            c.bodyRoot.rotation.x = 0.14;
+            c.head.rotation.x = -0.08;
+          }
+        }
+      } else if (c.state === 'flying') {
+        c.timer += dt;
+        const turnRate = (i % 2 === 0 ? 0.42 : -0.42) * dt;
+        const cosT = Math.cos(turnRate), sinT = Math.sin(turnRate);
+        const nvx = c.vx * cosT - c.vz * sinT;
+        const nvz = c.vx * sinT + c.vz * cosT;
+        c.vx = nvx;
+        c.vz = nvz;
+        const targetY = 11.5 + (i % 3) * 1.4;
+        c.vy += (targetY - c.y) * 0.45 * dt;
+        c.vy *= Math.max(0, 1 - dt * 1.2);
+        c.x += c.vx * dt;
+        c.y = Math.max(0.4, c.y + c.vy * dt);
+        c.z += c.vz * dt;
+        c.yaw = Math.atan2(c.vx, c.vz);
+        c.group.position.set(c.x, c.y, c.z);
+        c.group.rotation.y = c.yaw;
+
+        const flap = Math.sin(elapsed * 15.0 + c.phase) * 0.65;
+        if (c.leftWing) c.leftWing.rotation.z = -flap;
+        if (c.rightWing) c.rightWing.rotation.z = flap;
+
+        if (c.timer > 8.5 + (i % 4) * 1.6) {
+          c.state = 'returning';
+          c.timer = 0;
+        }
+      } else if (c.state === 'returning') {
+        const dx = c.homeX - c.x;
+        const dz = c.homeZ - c.z;
+        const dist = Math.hypot(dx, dz);
+        const spd = Math.min(8.0, Math.max(2.6, dist * 0.85));
+        if (dist > 0.35) {
+          c.x += (dx / dist) * spd * dt;
+          c.z += (dz / dist) * spd * dt;
+          c.yaw = Math.atan2(dx, dz);
+        }
+        const desiredY = Math.min(11.0, dist * 0.42);
+        c.y += (desiredY - c.y) * Math.min(1, dt * 2.4);
+        c.group.position.set(c.x, Math.max(0, c.y), c.z);
+        c.group.rotation.y = c.yaw;
+
+        const flap = Math.sin(elapsed * 11.5 + c.phase) * 0.48;
+        if (c.leftWing) c.leftWing.rotation.z = -flap;
+        if (c.rightWing) c.rightWing.rotation.z = flap;
+
+        if (dist < 0.7 && c.y < 0.25) {
+          c.state = 'perched';
+          c.x = c.homeX;
+          c.z = c.homeZ;
+          c.y = 0;
+          c.group.position.set(c.x, 0, c.z);
+          c.foldedWings.visible = true;
+          c.flyingWings.visible = false;
+          c.legsGroup.rotation.x = 0;
+          c.bodyRoot.rotation.x = -0.22;
+          c.head.rotation.x = 0.22;
+        }
+      }
+    }
   }
 
   /**
@@ -3644,6 +3717,8 @@ export class FarmWorld {
     if (this._beachLake350) {
       this._beachLake350.update(dt, elapsed, this._eveningLevel || 0);
     }
+    if (this.basketballHoop) this.basketballHoop.update(dt);
+    if (this.tvScoreboard) this.tvScoreboard.update(dt);
 
     if (this.windmillBlades) {
       const spinSpeed = isBaking ? 1.85 : 0.45;
@@ -3758,10 +3833,38 @@ export class FarmWorld {
       }
     }
 
-    // Обновление респавна редких сундуков
+    // Обновление анимации открытия и респавна полевых сундуков v3.7.0
     for (let i = 0; i < this.fieldTreasures.length; i++) {
       const tr = this.fieldTreasures[i];
-      if (!tr.active) {
+      if (tr.openState === 'opening') {
+        tr.openTimer += dt;
+        const t = Math.min(1, tr.openTimer / 0.36);
+        const ease = 1 - Math.pow(1 - t, 3);
+        if (tr.lidPivot) tr.lidPivot.rotation.x = -1.85 * ease;
+        tr.group.position.y = Math.sin(t * Math.PI) * 0.16;
+        if (t >= 1) {
+          tr.openState = 'open_hold';
+          tr.openTimer = 0;
+        }
+      } else if (tr.openState === 'open_hold') {
+        tr.openTimer += dt;
+        tr.group.position.y = Math.sin(elapsed * 5.0 + i) * 0.025;
+        if (tr.openTimer >= 1.55) {
+          tr.openState = 'closing_out';
+          tr.openTimer = 0;
+        }
+      } else if (tr.openState === 'closing_out') {
+        tr.openTimer += dt;
+        const t = Math.min(1, tr.openTimer / 0.28);
+        const s = Math.max(0.01, (1 - t) * 1.06);
+        tr.group.scale.setScalar(s);
+        if (t >= 1) {
+          tr.openState = 'hidden';
+          tr.group.visible = false;
+          tr.group.scale.setScalar(1.06);
+          if (tr.lidPivot) tr.lidPivot.rotation.x = 0;
+        }
+      } else if (!tr.active) {
         tr.respawnTimer -= dt;
         if (tr.respawnTimer <= 0) {
           this._placeTreasureRandomly(tr, i);
@@ -3770,6 +3873,27 @@ export class FarmWorld {
         tr.group.position.y = Math.sin(elapsed * 2.4 + i) * 0.04;
       }
     }
+
+    // Анимация разрушаемого песочного замка и мягкое авто-восстановление
+    if (this.sandcastle) {
+      const sc = this.sandcastle;
+      if (sc.popTimer > 0) {
+        sc.popTimer = Math.max(0, sc.popTimer - dt);
+        const p = sc.popTimer / 0.38;
+        const bounce = 1 + Math.sin(p * Math.PI) * 0.18;
+        sc.group.scale.set(0.95 * bounce, 0.95 * (sc.intact ? (1 - p * 0.35 + Math.sin(p * Math.PI) * 0.16) : (1 - p * 0.25)), 0.95 * bounce);
+        if (sc.popTimer === 0) sc.group.scale.setScalar(0.95);
+      }
+      if (!sc.intact && sc.autoRebuildTimer > 0) {
+        sc.autoRebuildTimer -= dt;
+        if (sc.autoRebuildTimer <= 0) {
+          this.rebuildSandcastle(null);
+        }
+      }
+    }
+
+    // Живая фауна (вороны и бабочки)
+    this._updateFauna(dt, elapsed, playerPos);
 
     // Физика вылетевших тюков комбайна
     for (let i = 0; i < this.combineBales.length; i++) {
@@ -3823,6 +3947,43 @@ export class FarmWorld {
           const bdz = b.z - HUB_STATIONS.bakery.interactPos.z;
           if (bdx * bdx + bdz * bdz <= BALE_PHYSICS.BAKERY_DUNK_RADIUS * BALE_PHYSICS.BAKERY_DUNK_RADIUS && b.y <= 3.2) {
             this.onBaleBakeryDunk(b);
+          }
+        }
+        // v3.6.0: Отскок от баскетбольного щита и проверка попадания тюка в кольцо!
+        if (this.basketballHoop && b.thrownBy && b.flightTime > 0.10) {
+          const hoop = this.basketballHoop;
+          const bp = hoop.boardWorldPos;
+          const bn = hoop.boardNormal;
+          const br = hoop.boardRight;
+          const relX = b.x - bp.x;
+          const relY = b.y - bp.y;
+          const relZ = b.z - bp.z;
+          const distN = relX * bn.x + relZ * bn.z;
+          const distR = relX * br.x + relZ * br.z;
+          const vDotN = b.vx * bn.x + b.vz * bn.z;
+          if (Math.abs(distN) < 0.38 && Math.abs(distR) < hoop.boardHalfW && Math.abs(relY) < hoop.boardHalfH && vDotN < -0.2) {
+            b.vx -= 1.55 * vDotN * bn.x;
+            b.vz -= 1.55 * vDotN * bn.z;
+            b.vy *= 0.72;
+            b.x += bn.x * (0.38 - distN) * 0.5;
+            b.z += bn.z * (0.38 - distN) * 0.5;
+          }
+          const prevY = b._prevHoopY !== undefined ? b._prevHoopY : b.y;
+          b._prevHoopY = b.y;
+          if (!b._hoopScored && b.vy < 0) {
+            const rim = hoop.rimWorldPos;
+            const hdx = b.x - rim.x;
+            const hdz = b.z - rim.z;
+            if (prevY >= rim.y - 0.32 && b.y <= rim.y + 0.24 && (hdx * hdx + hdz * hdz) <= 0.65 * 0.65) {
+              b._hoopScored = true;
+              b.vx *= 0.25;
+              b.vz *= 0.25;
+              hoop.triggerSwish();
+              const newScore = this.tvScoreboard ? this.tvScoreboard.incrementScore() : 1;
+              if (this.onBaleBasketballScore) {
+                this.onBaleBasketballScore(b, newScore, rim);
+              }
+            }
           }
         }
       }
