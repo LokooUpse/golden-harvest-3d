@@ -2656,7 +2656,7 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
       pilingPositions.push([sx, sz]);
     }
   }
-  mergeStaticGroupByMaterial(pierStatic, { castShadowMinSize: 0.35 });
+  mergeStaticGroupByMaterial(pierStatic, { castShadowMinSize: 0.35 , buildOutlineGeo: true });
   outlineMgr.addOutlineToGroup(pierStatic, 0.024);
   freezeStaticMatrices(pierStatic);
   pierGroup.add(pierStatic);
@@ -2719,7 +2719,7 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
     reed.position.set(rx, 0.12, rz);
     reed.rotation.y = ang + i * 0.7;
     reed.scale.setScalar(0.58 + (i % 3) * 0.08);
-    mergeStaticGroupByMaterial(reed, { castShadowMinSize: 0.45 });
+    mergeStaticGroupByMaterial(reed, { castShadowMinSize: 0.45 , buildOutlineGeo: true });
     outlineMgr.addOutlineToGroup(reed, 0.018);
     lakeGroup.add(reed);
     swayingReeds.push({ mesh: reed, ph: i * 0.9, baseRotY: reed.rotation.y });
@@ -2732,7 +2732,7 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
       shoreStatic.add(rock);
     }
   }
-  mergeStaticGroupByMaterial(shoreStatic, { castShadowMinSize: 0.4 });
+  mergeStaticGroupByMaterial(shoreStatic, { castShadowMinSize: 0.4 , buildOutlineGeo: true });
   outlineMgr.addOutlineToGroup(shoreStatic, 0.024);
   freezeStaticMatrices(shoreStatic);
   lakeGroup.add(shoreStatic);
@@ -2748,7 +2748,7 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
   boat.position.set(lx + 11.2, 0.16, lz - 3.4);
   boat.rotation.y = -2.15;
   boat.scale.setScalar(0.82);
-  mergeStaticGroupByMaterial(boat, { castShadowMinSize: 0.35 });
+  mergeStaticGroupByMaterial(boat, { castShadowMinSize: 0.35 , buildOutlineGeo: true });
   outlineMgr.addOutlineToGroup(boat, 0.022);
   freezeStaticMatrices(boat);
   beachPropsGroup.add(boat);
@@ -2759,7 +2759,7 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
   lounge.position.set(lx + 6.2, 0.16, lz + 9.6);
   lounge.rotation.y = -2.45;
   lounge.scale.setScalar(0.75);
-  mergeStaticGroupByMaterial(lounge, { castShadowMinSize: 0.35 });
+  mergeStaticGroupByMaterial(lounge, { castShadowMinSize: 0.35 , buildOutlineGeo: true });
   outlineMgr.addOutlineToGroup(lounge, 0.020);
   freezeStaticMatrices(lounge);
   beachPropsGroup.add(lounge);
@@ -2770,7 +2770,7 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
   towelSet.position.set(lx + 3.2, 0.16, lz + 11.1);
   towelSet.rotation.y = -2.75;
   towelSet.scale.setScalar(0.72);
-  mergeStaticGroupByMaterial(towelSet, { castShadowMinSize: 0.45 });
+  mergeStaticGroupByMaterial(towelSet, { castShadowMinSize: 0.45 , buildOutlineGeo: true });
   outlineMgr.addOutlineToGroup(towelSet, 0.015);
   freezeStaticMatrices(towelSet);
   beachPropsGroup.add(towelSet);
@@ -2781,7 +2781,7 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
   bucketTools.position.set(lx + 8.2, 0.16, lz + 8.2);
   bucketTools.rotation.y = -2.1;
   bucketTools.scale.setScalar(0.56);
-  mergeStaticGroupByMaterial(bucketTools, { castShadowMinSize: 0.45 });
+  mergeStaticGroupByMaterial(bucketTools, { castShadowMinSize: 0.45 , buildOutlineGeo: true });
   outlineMgr.addOutlineToGroup(bucketTools, 0.016);
   freezeStaticMatrices(bucketTools);
   beachPropsGroup.add(bucketTools);
@@ -2816,7 +2816,7 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
     mesh.scale.setScalar(fl.sc * 0.68);
     floraBatch.add(mesh);
   }
-  mergeStaticGroupByMaterial(floraBatch, { castShadowMinSize: 0.45 });
+  mergeStaticGroupByMaterial(floraBatch, { castShadowMinSize: 0.45 , buildOutlineGeo: true });
   outlineMgr.addOutlineToGroup(floraBatch, 0.018);
   freezeStaticMatrices(floraBatch);
   beachPropsGroup.add(floraBatch);
@@ -2837,7 +2837,7 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
 
     // Обновление 3D-вершин волн + дышащей пенной кромки (~30 Гц для лёгкости на мобильном Firefox!)
     waveAccum += dt;
-    if (waveAccum >= 0.032) {
+    if (waveAccum >= 0.050) {
       waveAccum = 0;
       const posAttr = waterGeo.attributes.position;
       const cPosAttr = causticGeo.attributes.position;

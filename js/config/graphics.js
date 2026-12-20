@@ -23,10 +23,10 @@ export const GRAPHICS_PRESETS = {
   medium: {
     id: 'medium',
     label: 'Средние',
-    renderScale: 0.95,
-    maxDpr: 1.25,
+    renderScale: 0.92,
+    maxDpr: 1.1,
     shadows: true,
-    shadowMapSize: 1536,
+    shadowMapSize: 1024,
     outlines: true,
     outlineThickness: 1.0,
     wheatDensity: 'medium',
@@ -36,7 +36,7 @@ export const GRAPHICS_PRESETS = {
     clouds: true,
     cloudShadows: true,
     bloom: false,
-    parallaxPbr: true,
+    parallaxPbr: false,
     viewDistance: 175
   },
   high: {

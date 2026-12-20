@@ -1538,8 +1538,15 @@ async function boot() {
   sunLight = new THREE.DirectionalLight(0xfff5d6, 1.85);
   sunLight.position.set(46, 72, 48);
   sunLight.castShadow = settings.shadows;
-  const minPresetShadow = settings.preset === 'low' ? 1024 : settings.preset === 'medium' ? 1536 : 2048;
-  const effShadowSize = Math.min(rendererCtx.maxTextureSize || 2048, Math.max(settings.shadowMapSize || minPresetShadow, minPresetShadow));
+  const _gpuStrInit = String(rendererCtx?.gpuName || '');
+  const isBudgetMobileGpu = isTouchDevice && (
+    /Mali-G5[0-9]|Mali-G3[0-9]|Mali-T|Adreno\s*\(TM\)\s*(5|60|61)|PowerVR|IMG/i.test(_gpuStrInit) ||
+    !rendererCtx?.isNodeRenderer
+  );
+  const minPresetShadow = settings.preset === 'low' ? 1024 : settings.preset === 'medium' ? 1024 : 2048;
+  const rawShadowSize = Math.max(settings.shadowMapSize || minPresetShadow, minPresetShadow);
+  const mobileShadowCap = (isBudgetMobileGpu && settings.preset !== 'high' && settings.preset !== 'ultra') ? 1024 : 2048;
+  const effShadowSize = Math.min(rendererCtx.maxTextureSize || 2048, mobileShadowCap, rawShadowSize);
   sunLight.shadow.mapSize.set(effShadowSize, effShadowSize);
   sunLight.shadow.camera.near = 10;
   sunLight.shadow.camera.far = 190;
@@ -1580,7 +1587,7 @@ async function boot() {
     thickness: settings.outlineThickness
   });
 
-  farmWorld = new FarmWorld(scene, rendererCtx, textures, outlineMgr);
+  farmWorld = new FarmWorld(scene, rendererCtx, textures, outlineMgr, { isMobile: isTouchDevice });
   farmWorld.onBaleBounce = (bale, impactSpeed) => {
     if (!playerCtrl) return;
     const vol = Math.min(0.85, 0.25 + impactSpeed * 0.06);
@@ -1764,12 +1771,7 @@ async function boot() {
     const { w, h } = getViewportSize();
     lastViewportW = w;
     lastViewportH = h;
-    const gpuStr = String(rendererCtx?.gpuName || '');
-    const isBudgetMobileGpu = isTouchDevice && (
-      /Mali-G5[0-9]|Mali-G3[0-9]|Mali-T|Adreno\s*\(TM\)\s*(5|60|61)|PowerVR|IMG/i.test(gpuStr) ||
-      !rendererCtx?.isNodeRenderer
-    );
-    const mobileDprCap = isBudgetMobileGpu ? 1.25 : 1.65;
+    const mobileDprCap = isBudgetMobileGpu ? 1.0 : 1.5;
     const cappedMaxDpr = Math.min(cfg.maxDpr || 2.0, isTouchDevice ? mobileDprCap : 2.0);
     const dpr = Math.min(window.devicePixelRatio || 1, cappedMaxDpr) * (cfg.renderScale || 1.0) * adaptiveDprMult;
     rendererCtx.renderer.setPixelRatio(Math.max(0.5, dpr));
@@ -1794,7 +1796,8 @@ async function boot() {
     wheatField.setWindQuality(cfg.windQuality);
     wheatField.setCloudShadowsEnabled(cfg.cloudShadows);
     farmWorld.setCloudShadowsEnabled(cfg.cloudShadows);
-    farmWorld.setParallaxPbrEnabled(cfg.parallaxPbr);
+    const effParallaxPbr = (isBudgetMobileGpu && cfg.preset !== 'high' && cfg.preset !== 'ultra') ? false : Boolean(cfg.parallaxPbr);
+    farmWorld.setParallaxPbrEnabled(effParallaxPbr);
     particles.setQuality(cfg.particles);
     rainSystem?.setQuality(cfg.particles);
     fireworksSystem?.setQuality(cfg.particles);
@@ -2703,15 +2706,18 @@ async function boot() {
     fpsSmooth = fpsSmooth * 0.92 + instFps * 0.08;
     // Мягкий адаптивный DPR: сбавляет только при просадке < 44 FPS на 2+ сек и возвращает при > 56 FPS
     if (screenState === 'playing') {
-      if (fpsSmooth < 44) {
+      const lowFpsThresh = isTouchDevice ? 36 : 44;
+      const dprFloor = isTouchDevice ? 0.66 : 0.76;
+      const lowFpsWait = isTouchDevice ? 1.2 : 2.0;
+      if (fpsSmooth < lowFpsThresh) {
         adaptiveLowFpsAccum += rawDt;
         adaptiveHighFpsAccum = 0;
-        if (adaptiveLowFpsAccum >= 2.0 && adaptiveDprMult > 0.76) {
-          adaptiveDprMult = Math.max(0.76, +(adaptiveDprMult - 0.12).toFixed(2));
+        if (adaptiveLowFpsAccum >= lowFpsWait && adaptiveDprMult > dprFloor) {
+          adaptiveDprMult = Math.max(dprFloor, +(adaptiveDprMult - 0.10).toFixed(2));
           adaptiveLowFpsAccum = 0;
           applyEffectivePixelRatio(settings);
         }
-      } else if (fpsSmooth > 56 && adaptiveDprMult < 1.0) {
+      } else if (fpsSmooth > 52 && adaptiveDprMult < 1.0) {
         adaptiveHighFpsAccum += rawDt;
         adaptiveLowFpsAccum = 0;
         if (adaptiveHighFpsAccum >= 3.0) {
@@ -3452,8 +3458,8 @@ async function boot() {
       const px = playerCtrl?.position?.x || 0;
       const pz = playerCtrl?.position?.z || 0;
       const movedSq = (px - _lastShadowX) ** 2 + (pz - _lastShadowZ) ** 2;
-      const shInterval = isTouchDevice ? 0.085 : 0.042;
-      const shMoveSq = isTouchDevice ? 0.45 : 0.14;
+      const shInterval = isTouchDevice ? 0.16 : 0.042;
+      const shMoveSq = isTouchDevice ? 1.44 : 0.14;
       if (_shadowUpdateAccum >= shInterval || movedSq > shMoveSq) {
         _shadowUpdateAccum = 0;
         _lastShadowX = px;

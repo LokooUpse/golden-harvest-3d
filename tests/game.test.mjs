@@ -19,7 +19,7 @@ const gameStateMod = await import(
   toDataUrl('js/state/GameState.js', (src) => src.replace('../config/balance.js', balanceDataUrl))
 );
 
-console.log('Running Golden Harvest 3D v3.9.0 unit tests...');
+console.log('Running Golden Harvest 3D v3.9.1 unit tests...');
 
 // 1. Линейка инструментов, жёсткий ребаланс экономики и медленная техника
 assert.equal(balance.GAME_VERSION, '3.9.0');
@@ -161,7 +161,7 @@ assert.equal(futureSave.reason, 'newer_schema');
 // 10. Конфигурация графики v1.6.0 (parallaxPbr + отсутствие мини-карты)
 const mobileDef = graphics.createDefaultSettings(true);
 assert.equal(mobileDef.preset, 'medium');
-assert.equal(mobileDef.parallaxPbr, true);
+assert.equal(mobileDef.parallaxPbr, false);
 assert.equal('showMinimap' in mobileDef, false, 'Мини-карта должна быть удалена');
 
 const lowApplied = graphics.applyPresetToSettings(mobileDef, 'low');
@@ -1002,7 +1002,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
     'Рыбацкие предметы не должны быть добавлены в v3.3.0 до отдельной команды');
 
   const swSrc = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swSrc.includes('golden-harvest-v3.9.0'), 'sw.js должен иметь CACHE_VERSION v3.9.0');
+  assert.ok(swSrc.includes('golden-harvest-v3.9.1'), 'sw.js должен иметь CACHE_VERSION v3.9.1');
   assert.ok(swSrc.includes('/assets/textures/'), 'sw.js должен кэшировать /assets/textures/');
 }
 
@@ -1370,7 +1370,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 }
 
 
-// --- v3.9.0: Проверка 3D-просмотрщика артефактов и описаний ---
+// --- v3.9.1: Проверка 3D-просмотрщика артефактов и описаний ---
 {
   for (const art of balance.ARTIFACTS) {
     assert.ok(typeof art.description === 'string' && art.description.length >= 30, `У артефакта ${art.id} должно быть описание`);
@@ -1385,7 +1385,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 }
 
 
-// --- v3.9.0: Этап 2 (детализированный тюк в руках, прицел только при зажатии, точная дуга, попадание в кольцо) ---
+// --- v3.9.1: Этап 2 (детализированный тюк в руках, прицел только при зажатии, точная дуга, попадание в кольцо) ---
 {
   const fpSrc = fs.readFileSync(new URL('../js/systems/FirstPersonRig.js', import.meta.url), 'utf8');
   assert.ok(fpSrc.includes('textures370 = null'), 'FirstPersonRig должен принимать textures370 для детализированного тюка');
@@ -1403,7 +1403,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 }
 
 
-// --- v3.9.0: Этап 3 (коллизии 5 фонарных столбов, компактный OBB магазина и стенда трофеев, аудит рыбалки) ---
+// --- v3.9.1: Этап 3 (коллизии 5 фонарных столбов, компактный OBB магазина и стенда трофеев, аудит рыбалки) ---
 {
   const fwSrc = fs.readFileSync(new URL('../js/world/FarmWorld.js', import.meta.url), 'utf8');
   assert.ok(fwSrc.includes("kind: 'lantern'"), 'Фонарные столбы должны иметь физическую коллизию');
@@ -1416,7 +1416,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 }
 
 
-// --- v3.9.0: Этап 4 (GPU-оптимизация под Mali-G57 / Infinix Hot 50 без потери качества) ---
+// --- v3.9.1: Этап 4 (GPU-оптимизация под Mali-G57 / Infinix Hot 50 без потери качества) ---
 {
   const rfSrc = fs.readFileSync(new URL('../js/render/RendererFactory.js', import.meta.url), 'utf8');
   assert.ok(rfSrc.includes('createLegacyWebGLRenderer(isMobile)'), 'RendererFactory должен отключать 4x MSAA на мобильном Legacy WebGL');
@@ -1424,7 +1424,13 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 
   const mainSrc = fs.readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
   assert.ok(mainSrc.includes('isBudgetMobileGpu'), 'main.js должен учитывать Mali-G57/мобильные GPU в расчёте DPR');
-  assert.ok(mainSrc.includes('const shInterval = isTouchDevice ? 0.085 : 0.042;'), 'Троттлинг shadowMap должен быть оптимизирован для мобильных');
+  assert.ok(mainSrc.includes('const shInterval = isTouchDevice ? 0.16 : 0.042;'), 'Троттлинг shadowMap должен быть оптимизирован для мобильных');
+  assert.ok(mainSrc.includes('const mobileDprCap = isBudgetMobileGpu ? 1.0 : 1.5;'), 'Бюджетные мобильные GPU должны ограничивать DPR до 1.0');
+  assert.ok(mainSrc.includes('mobileShadowCap'), 'Мобильные GPU должны ограничивать shadowMapSize до 1024');
+  assert.ok(mainSrc.includes('effParallaxPbr'), 'Бюджетные мобильные GPU должны отключать тяжёлый parallaxPbr');
+  const fwSrcOpt = fs.readFileSync(new URL('../js/world/FarmWorld.js', import.meta.url), 'utf8');
+  assert.ok(fwSrcOpt.includes('this.isMobile = Boolean(opts?.isMobile);'), 'FarmWorld должен сохранять флаг isMobile для мобильного отсечения');
+  assert.ok(fwSrcOpt.includes('mergeStaticGroupByMaterial(model, { castShadowMinSize: 0.42, buildOutlineGeo: true });'), 'Амбар должен батчиться с объединённым контуром');
 
   const blSrc = fs.readFileSync(new URL('../js/world/BeachLake350.js', import.meta.url), 'utf8');
   assert.ok(blSrc.includes('if (!root.visible) return;'), 'BeachLake350.update должен пропускать пересчёт волн, когда озеро скрыто по дистанции');
@@ -1433,4 +1439,4 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
   assert.ok(wfSrc.includes('this._lodSwitchDistSq = this.isMobile ? (32 * 32) : LOD_SWITCH_DIST_SQ;'), 'WheatField должен использовать адаптивный LOD 32м на мобильных');
 }
 
-console.log('✅ All v3.9.0 unit + 3D smoke + static audit tests passed!');
+console.log('✅ All v3.9.1 unit + 3D smoke + static audit tests passed!');

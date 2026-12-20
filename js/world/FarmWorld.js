@@ -195,7 +195,8 @@ function buildCogwheel(radius, thickness, teeth, mat, darkMat) {
 }
 
 export class FarmWorld {
-  constructor(scene, rendererCtx, textures, outlineMgr) {
+  constructor(scene, rendererCtx, textures, outlineMgr, opts = {}) {
+    this.isMobile = Boolean(opts?.isMobile);
     this.scene = scene;
     this.rendererCtx = rendererCtx;
     this.textures = textures;
@@ -504,7 +505,7 @@ export class FarmWorld {
     }
     this._addContactShadow(bakeryProps, 1.1, 0.9, 0.035, 3.1, 1.8);
     this._addContactShadow(bakeryProps, 0.8, 0.9, 0.035, 3.65, -0.85);
-    mergeStaticGroupByMaterial(bakeryProps, { castShadowMinSize: 0.30 });
+    mergeStaticGroupByMaterial(bakeryProps, { castShadowMinSize: 0.30 , buildOutlineGeo: true });
     this.outlineMgr.addOutlineToGroup(bakeryProps, 0.028);
     freezeStaticMatrices(bakeryProps);
     this.root.add(bakeryProps);
@@ -540,7 +541,7 @@ export class FarmWorld {
 
     this._addContactShadow(shopProps, 0.95, 1.15, 0.035, -2.88, 1.25);
     this._addContactShadow(shopProps, 0.65, 0.65, 0.035, 2.95, 0.95);
-    mergeStaticGroupByMaterial(shopProps, { castShadowMinSize: 0.30 });
+    mergeStaticGroupByMaterial(shopProps, { castShadowMinSize: 0.30 , buildOutlineGeo: true });
     this.outlineMgr.addOutlineToGroup(shopProps, 0.028);
     freezeStaticMatrices(shopProps);
     this.root.add(shopProps);
@@ -1393,7 +1394,7 @@ export class FarmWorld {
     // Обновлённый открытый павильон Магазина v3.0.0 с 3D-эмблемой мешка монет
     const shopBuilt = buildShop300((opts) => this._mat(opts), this.textures300);
     shopBuilt.group.scale.setScalar(0.88);
-    mergeStaticGroupByMaterial(shopBuilt.group, { castShadowMinSize: 0.35 });
+    mergeStaticGroupByMaterial(shopBuilt.group, { castShadowMinSize: 0.35 , buildOutlineGeo: true });
     g.add(shopBuilt.group);
 
     this.shopLight = new THREE.PointLight(0xffd27a, 1.6, 13, 1.5);
@@ -1672,7 +1673,7 @@ export class FarmWorld {
     // 1. Переработанный указатель хаба v2.9.0 (каменный цоколь, натуральный дуб, кованый фонарь)
     const signBuilt = buildSignpost290((opts) => this._mat(opts), this.textures290);
     const signGroup = signBuilt.group;
-    mergeStaticGroupByMaterial(signGroup, { castShadowMinSize: 0.30 });
+    mergeStaticGroupByMaterial(signGroup, { castShadowMinSize: 0.30 , buildOutlineGeo: true });
     signGroup.position.set(-2.9, 0, 10.6);
     this.outlineMgr.addOutlineToGroup(signGroup, 0.026);
     freezeStaticMatrices(signGroup);
@@ -1684,7 +1685,7 @@ export class FarmWorld {
     const wellBuilt = buildWell300((opts) => this._mat(opts), this.textures300);
     const well = wellBuilt.group;
     well.scale.setScalar(0.88);
-    mergeStaticGroupByMaterial(well, { castShadowMinSize: 0.32 });
+    mergeStaticGroupByMaterial(well, { castShadowMinSize: 0.32 , buildOutlineGeo: true });
     well.position.set(-12.2, 0, 2.2);
     well.rotation.y = 0.55;
     this.outlineMgr.addOutlineToGroup(well, 0.024);
@@ -1701,7 +1702,7 @@ export class FarmWorld {
     // Пасхалка v3.6.0: ЭЛТ-экран счётчика попаданий (00–99) поверх телика «Колос-310» (изначально выключен)
     this.tvScoreboard = createTvScoreboard360(cartBuilt.tv.matrixWorld);
     this.root.add(this.tvScoreboard.mesh);
-    mergeStaticGroupByMaterial(cart, { castShadowMinSize: 0.30 });
+    mergeStaticGroupByMaterial(cart, { castShadowMinSize: 0.30 , buildOutlineGeo: true });
     this.outlineMgr.addOutlineToGroup(cart, 0.026);
     freezeStaticMatrices(cart);
     this.root.add(cart);
@@ -1862,7 +1863,7 @@ export class FarmWorld {
     this.hubFenceStyleGroups = {};
     for (const sid of styleIds) {
       const grp = buildHubFenceRing280(sid, (opts) => this._mat(opts), this.textures280);
-      mergeStaticGroupByMaterial(grp, { castShadowMinSize: 0.35 });
+      mergeStaticGroupByMaterial(grp, { castShadowMinSize: 0.35 , buildOutlineGeo: true });
       this.outlineMgr.addOutlineToGroup(grp, 0.030);
       freezeStaticMatrices(grp);
       grp.visible = sid === 'classic_ranch';
@@ -1896,7 +1897,7 @@ export class FarmWorld {
     siloDome.position.set(10.2, 14, -1);
     barn.add(siloDome);
 
-    mergeStaticGroupByMaterial(barn, { castShadowMinSize: 999 });
+    mergeStaticGroupByMaterial(barn, { castShadowMinSize: 999 , buildOutlineGeo: true });
     this.outlineMgr.addOutlineToGroup(barn, 0.12);
     freezeStaticMatrices(barn);
     this.root.add(barn);
@@ -1915,7 +1916,7 @@ export class FarmWorld {
     const wtRoof = new THREE.Mesh(new THREE.ConeGeometry(3.9, 2.8, 10), roofMat);
     wtRoof.position.y = 17.2;
     wt.add(wtRoof);
-    mergeStaticGroupByMaterial(wt, { castShadowMinSize: 999 });
+    mergeStaticGroupByMaterial(wt, { castShadowMinSize: 999 , buildOutlineGeo: true });
     this.outlineMgr.addOutlineToGroup(wt, 0.14);
     freezeStaticMatrices(wt);
     this.root.add(wt);
@@ -2262,7 +2263,7 @@ export class FarmWorld {
       oakGroup.add(leg);
     }
     addWildflowers(oakGroup, 4.6, 12, 1001);
-    mergeStaticGroupByMaterial(oakGroup, { castShadowMinSize: 0.38 });
+    mergeStaticGroupByMaterial(oakGroup, { castShadowMinSize: 0.38 , buildOutlineGeo: true });
     this.outlineMgr.addOutlineToGroup(oakGroup, 0.036);
     freezeStaticMatrices(oakGroup);
     this.root.add(oakGroup);
@@ -2317,7 +2318,7 @@ export class FarmWorld {
     const nrgBuilt = buildNrg500_300((opts) => this._mat(opts), this.textures300);
     const nrg = nrgBuilt.group;
     nrg.scale.setScalar(1.06);
-    mergeStaticGroupByMaterial(nrg, { castShadowMinSize: 0.35 });
+    mergeStaticGroupByMaterial(nrg, { castShadowMinSize: 0.35 , buildOutlineGeo: true });
     nrg.position.set(-0.25, 0.04, 1.95);
     nrg.rotation.y = 0.42;
     this.outlineMgr.addOutlineToGroup(nrg, 0.015);
@@ -2330,9 +2331,9 @@ export class FarmWorld {
     addWildflowers(wallGroup, 4.0, 10, 2002);
     // v3.9.0: Батчинг статики каменной межи + дистанционный куллинг
     wallGroup.remove(nrg);
-    mergeStaticGroupByMaterial(wallGroup, { castShadowMinSize: 0.35 });
+    mergeStaticGroupByMaterial(wallGroup, { castShadowMinSize: 0.35 , buildOutlineGeo: true });
     wallGroup.add(nrg);
-    this._distanceCulledGroups.push({ group: wallGroup, x: wallInfo.x, z: wallInfo.z, maxDist: 82 });
+    this._distanceCulledGroups.push({ group: wallGroup, x: wallInfo.x, z: wallInfo.z, maxDist: this.isMobile ? 58 : 82 });
     this.root.add(wallGroup);
     this.obstacles.push({ x: wallInfo.x, z: wallInfo.z, r: wallInfo.collisionRadius });
 
@@ -2409,7 +2410,7 @@ export class FarmWorld {
     }
 
     addWildflowers(pumpGroup, 3.8, 10, 3003);
-    mergeStaticGroupByMaterial(pumpGroup, { castShadowMinSize: 0.35 });
+    mergeStaticGroupByMaterial(pumpGroup, { castShadowMinSize: 0.35 , buildOutlineGeo: true });
     this.outlineMgr.addOutlineToGroup(pumpGroup, 0.026);
     freezeStaticMatrices(pumpGroup);
     this.root.add(pumpGroup);
@@ -2435,7 +2436,7 @@ export class FarmWorld {
     this._fishingLakeWater = beachBuilt.waterMesh;
     this._beachLake350 = beachBuilt;
     // v3.9.0: Дистанционный куллинг пляжа/озера (в хабе экономит ~388 draw calls и ~232k треугольников)
-    this._distanceCulledGroups.push({ group: beachBuilt.group, x: LAKE_ZONE.x, z: LAKE_ZONE.z, maxDist: 68 });
+    this._distanceCulledGroups.push({ group: beachBuilt.group, x: LAKE_ZONE.x, z: LAKE_ZONE.z, maxDist: this.isMobile ? 54 : 74 });
     const pierYaw = beachBuilt.pierYaw;
 
     // 2 одобренных стульчика рыбака (соло + кооп!) + полуоткрытый ящик с банками «КОЛОС»
@@ -2448,18 +2449,18 @@ export class FarmWorld {
       const chairBuilt = buildFishermanChair310((opts) => this._mat(opts), this.textures300);
       const chair = chairBuilt.group;
       chair.scale.setScalar(0.95);
-      mergeStaticGroupByMaterial(chair, { castShadowMinSize: 0.35 });
+      mergeStaticGroupByMaterial(chair, { castShadowMinSize: 0.35 , buildOutlineGeo: true });
       chair.position.copy(st.pos);
       chair.rotation.y = st.yaw;
       this.outlineMgr.addOutlineToGroup(chair, 0.015);
       freezeStaticMatrices(chair);
-      this._distanceCulledGroups.push({ group: chair, x: st.pos.x, z: st.pos.z, maxDist: 64 });
+      this._distanceCulledGroups.push({ group: chair, x: st.pos.x, z: st.pos.z, maxDist: this.isMobile ? 52 : 64 });
       g.add(chair);
 
       const rodBuilt = buildFishingRod3States310((opts) => this._mat(opts), this.textures300);
-      mergeStaticGroupByMaterial(rodBuilt.held, { castShadowMinSize: 0.99 });
-      mergeStaticGroupByMaterial(rodBuilt.cast, { castShadowMinSize: 0.99 });
-      mergeStaticGroupByMaterial(rodBuilt.hooked, { castShadowMinSize: 0.99 });
+      mergeStaticGroupByMaterial(rodBuilt.held, { castShadowMinSize: 0.99 , buildOutlineGeo: true });
+      mergeStaticGroupByMaterial(rodBuilt.cast, { castShadowMinSize: 0.99 , buildOutlineGeo: true });
+      mergeStaticGroupByMaterial(rodBuilt.hooked, { castShadowMinSize: 0.99 , buildOutlineGeo: true });
       rodBuilt.group.scale.setScalar(1.05);
       rodBuilt.group.position.set(
         st.pos.x + Math.sin(st.yaw) * 0.65,
@@ -2484,12 +2485,12 @@ export class FarmWorld {
     const coolerBuilt = buildBeerCooler310((opts) => this._mat(opts), this.textures300);
     const cooler = coolerBuilt.group;
     cooler.scale.setScalar(0.92);
-    mergeStaticGroupByMaterial(cooler, { castShadowMinSize: 0.35 });
+    mergeStaticGroupByMaterial(cooler, { castShadowMinSize: 0.35 , buildOutlineGeo: true });
     cooler.position.set(50.15, 0.28, 42.05);
     cooler.rotation.y = pierYaw + 0.25;
     this.outlineMgr.addOutlineToGroup(cooler, 0.014);
     freezeStaticMatrices(cooler);
-    this._distanceCulledGroups.push({ group: cooler, x: 50.15, z: 42.05, maxDist: 58 });
+    this._distanceCulledGroups.push({ group: cooler, x: 50.15, z: 42.05, maxDist: this.isMobile ? 48 : 58 });
     g.add(cooler);
 
     this.root.add(g);
@@ -2531,7 +2532,7 @@ export class FarmWorld {
       const sc = buildScarecrow280(i % 3, (opts) => this._mat(opts), this.textures280);
       sc.position.set(x, 0, z);
       sc.rotation.y = i * 1.1;
-      mergeStaticGroupByMaterial(sc, { castShadowMinSize: 0.35 });
+      mergeStaticGroupByMaterial(sc, { castShadowMinSize: 0.35 , buildOutlineGeo: true });
       this.outlineMgr.addOutlineToGroup(sc, 0.036);
       freezeStaticMatrices(sc);
       this.root.add(sc);
@@ -2558,7 +2559,7 @@ export class FarmWorld {
       this.outlineMgr.addOutlineToGroup(g, 0.036);
       freezeStaticMatrices(g);
       this.root.add(g);
-      this._distanceCulledGroups.push({ group: g, x, z, maxDist: 92 });
+      this._distanceCulledGroups.push({ group: g, x, z, maxDist: this.isMobile ? 58 : 92 });
       this.obstacles.push({ x, z, r: variantIdx === 3 ? 1.72 : 1.45 });
     }
   }
@@ -2678,7 +2679,7 @@ export class FarmWorld {
     mergeStaticGroupByMaterial(built.ruinedGroup, { castShadowMinSize: 0.35, buildOutlineGeo: true });
     this.outlineMgr.addOutlineToGroup(built.group, 0.020);
     this.root.add(built.group);
-    this._distanceCulledGroups.push({ group: built.group, x: sx, z: sz, maxDist: 95 });
+    this._distanceCulledGroups.push({ group: built.group, x: sx, z: sz, maxDist: this.isMobile ? 62 : 95 });
 
     this.sandcastle = {
       group: built.group,
@@ -2819,7 +2820,8 @@ export class FarmWorld {
     for (let i = 0; i < this.butterflies.length; i++) {
       const b = this.butterflies[i];
       const bdSq = (b.ax - px) * (b.ax - px) + (b.az - pz) * (b.az - pz);
-      if (bdSq > 68 * 68) {
+      const bfMaxD = this.isMobile ? 28 : 48;
+      if (bdSq > bfMaxD * bfMaxD) {
         if (b.group.visible) b.group.visible = false;
         continue;
       }
@@ -2844,7 +2846,8 @@ export class FarmWorld {
       const c = this.fieldCrows[i];
       if (c.state === 'perched') {
         const cdSq = (c.x - px) * (c.x - px) + (c.z - pz) * (c.z - pz);
-        if (cdSq > 74 * 74) {
+        const crowMaxD = this.isMobile ? 34 : 58;
+        if (cdSq > crowMaxD * crowMaxD) {
           if (c.group.visible) c.group.visible = false;
           continue;
         }
@@ -3973,7 +3976,7 @@ export class FarmWorld {
         if (playerPos) {
           const tdx = tr.x - playerPos.x;
           const tdz = tr.z - playerPos.z;
-          const nearEnough = (tdx * tdx + tdz * tdz) <= 56 * 56;
+          const nearEnough = (tdx * tdx + tdz * tdz) <= (this.isMobile ? 36 * 36 : 56 * 56);
           if (tr.group.visible !== nearEnough) tr.group.visible = nearEnough;
           if (!nearEnough) continue;
         }
@@ -4243,7 +4246,7 @@ export class FarmWorld {
       });
     }
 
-    enableShadowsRecursive(model, true, true);
+    mergeStaticGroupByMaterial(model, { castShadowMinSize: 0.42, buildOutlineGeo: true });
     this.outlineMgr.addOutlineToGroup(model, 0.022);
     this.barnRoot.add(model);
   }

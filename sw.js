@@ -1,11 +1,11 @@
-const CACHE_VERSION = 'golden-harvest-v3.9.0';
-const VENDOR_CACHE = 'golden-harvest-vendor-v3.9.0';
+const CACHE_VERSION = 'golden-harvest-v3.9.1';
+const VENDOR_CACHE = 'golden-harvest-vendor-v3.9.1';
 
 const PRECACHE_URLS = [
   './',
   './index.html',
-  './css/style.css?v=3.9.0',
-  './js/main.js?v=3.9.0',
+  './css/style.css?v=3.9.1',
+  './js/main.js?v=3.9.1',
   './js/config/balance.js',
   './js/config/graphics.js',
   './js/state/GameState.js',
