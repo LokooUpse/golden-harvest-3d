@@ -19,10 +19,10 @@ const gameStateMod = await import(
   toDataUrl('js/state/GameState.js', (src) => src.replace('../config/balance.js', balanceDataUrl))
 );
 
-console.log('Running Golden Harvest 3D v3.8.0 unit tests...');
+console.log('Running Golden Harvest 3D v3.9.0 unit tests...');
 
 // 1. Линейка инструментов, жёсткий ребаланс экономики и медленная техника
-assert.equal(balance.GAME_VERSION, '3.8.0');
+assert.equal(balance.GAME_VERSION, '3.9.0');
 assert.equal(balance.TOOLS.length, 6);
 assert.equal(balance.TOOLS[0].id, 'rusty_scythe');
 assert.equal(balance.TOOLS[3].id, 'brushcutter');
@@ -1002,7 +1002,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
     'Рыбацкие предметы не должны быть добавлены в v3.3.0 до отдельной команды');
 
   const swSrc = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swSrc.includes('golden-harvest-v3.8.0'), 'sw.js должен иметь CACHE_VERSION v3.8.0');
+  assert.ok(swSrc.includes('golden-harvest-v3.9.0'), 'sw.js должен иметь CACHE_VERSION v3.9.0');
   assert.ok(swSrc.includes('/assets/textures/'), 'sw.js должен кэшировать /assets/textures/');
 }
 
@@ -1215,7 +1215,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 
 // === v3.3.0: Категория Г — Динамическая погода, настройки и бонус редкой рыбы в дождь ===
 {
-  assert.equal(balance.GAME_VERSION, '3.8.0', 'Версия должна быть 3.8.0');
+  assert.equal(balance.GAME_VERSION, '3.9.0', 'Версия должна быть 3.9.0');
   const defCfg = graphics.createDefaultSettings();
   assert.equal(defCfg.weatherMode, 'auto', 'По умолчанию погода в режиме auto');
 
@@ -1369,4 +1369,68 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
   assert.ok(fwSrc.includes('mergeStaticGroupByMaterial(built.intactGroup,'), 'Песочный замок должен быть сбатчен');
 }
 
-console.log('✅ All v3.8.0 unit + 3D smoke + static audit tests passed!');
+
+// --- v3.9.0: Проверка 3D-просмотрщика артефактов и описаний ---
+{
+  for (const art of balance.ARTIFACTS) {
+    assert.ok(typeof art.description === 'string' && art.description.length >= 30, `У артефакта ${art.id} должно быть описание`);
+  }
+  const avSrc = fs.readFileSync(new URL('../js/ui/ArtifactViewer3D.js', import.meta.url), 'utf8');
+  assert.ok(avSrc.includes('export class ArtifactViewer3D'), 'ArtifactViewer3D должен экспортироваться');
+  assert.ok(avSrc.includes('buildArtifact300'), 'ArtifactViewer3D должен строить 3D-модель через buildArtifact300');
+  assert.ok(avSrc.includes('art-viewer-close'), 'ArtifactViewer3D должен иметь кнопку закрытия справа сверху');
+
+  const uiSrc = fs.readFileSync(new URL('../js/ui/UIManager.js', import.meta.url), 'utf8');
+  assert.ok(uiSrc.includes('onInspectArtifact'), 'UIManager должен вызывать onInspectArtifact при клике на найденный артефакт');
+}
+
+
+// --- v3.9.0: Этап 2 (детализированный тюк в руках, прицел только при зажатии, точная дуга, попадание в кольцо) ---
+{
+  const fpSrc = fs.readFileSync(new URL('../js/systems/FirstPersonRig.js', import.meta.url), 'utf8');
+  assert.ok(fpSrc.includes('textures370 = null'), 'FirstPersonRig должен принимать textures370 для детализированного тюка');
+  assert.ok(fpSrc.includes("createMatFactory((opts) => this._mat(opts), 'bale370')"), 'Тюк в руках должен использовать текстуры bale370');
+  assert.ok(fpSrc.includes('new THREE.LatheGeometry(profile, 22)'), 'Тюк в руках должен строиться скульптурной LatheGeometry');
+
+  const mainSrc = fs.readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  assert.ok(mainSrc.includes('if (isChargingThrow) {') && mainSrc.includes('farmWorld.clearThrowArcPreview();'), 'Прицел броска должен рисоваться только при удержании кнопки броска');
+  assert.ok(mainSrc.includes('farmWorld.textures370'), 'main.js должен передавать farmWorld.textures370 в FirstPersonRig');
+
+  const fwSrc = fs.readFileSync(new URL('../js/world/FarmWorld.js', import.meta.url), 'utf8');
+  assert.ok(fwSrc.includes("isl.id === 'basketball_hoop'"), 'FIELD_ISLANDS не должен блокировать летящий тюк вокруг баскетбольного кольца');
+  assert.ok(fwSrc.includes('baleR: 0.18'), 'Препятствие столба кольца должно иметь уменьшенный радиус baleR для тюков');
+  assert.ok(fwSrc.includes('slot._hoopScored = false;'), 'launchThrownBale должен сбрасывать флаг _hoopScored');
+}
+
+
+// --- v3.9.0: Этап 3 (коллизии 5 фонарных столбов, компактный OBB магазина и стенда трофеев, аудит рыбалки) ---
+{
+  const fwSrc = fs.readFileSync(new URL('../js/world/FarmWorld.js', import.meta.url), 'utf8');
+  assert.ok(fwSrc.includes("kind: 'lantern'"), 'Фонарные столбы должны иметь физическую коллизию');
+  assert.ok(fwSrc.includes("kind: 'shop'") && fwSrc.includes('hx: 2.05'), 'Магазин должен иметь компактную OBB-коллизию');
+  assert.ok(fwSrc.includes("kind: 'artifacts'") && fwSrc.includes('hz: 0.72'), 'Лавка со статуэтками должна иметь компактную OBB-коллизию');
+  assert.ok(fwSrc.includes('pushOutObb'), 'resolvePlayerCollision должен поддерживать OBB-коллизии');
+
+  const mainSrc = fs.readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  assert.ok(mainSrc.includes("kind === 'fish_catch'"), 'Кооператив должен синхронизировать выловленную рыбу');
+}
+
+
+// --- v3.9.0: Этап 4 (GPU-оптимизация под Mali-G57 / Infinix Hot 50 без потери качества) ---
+{
+  const rfSrc = fs.readFileSync(new URL('../js/render/RendererFactory.js', import.meta.url), 'utf8');
+  assert.ok(rfSrc.includes('createLegacyWebGLRenderer(isMobile)'), 'RendererFactory должен отключать 4x MSAA на мобильном Legacy WebGL');
+  assert.ok(rfSrc.includes('(isNodeRenderer || isMobile) ? THREE.PCFShadowMap'), 'Мобильный Legacy WebGL должен использовать быстрый PCFShadowMap');
+
+  const mainSrc = fs.readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  assert.ok(mainSrc.includes('isBudgetMobileGpu'), 'main.js должен учитывать Mali-G57/мобильные GPU в расчёте DPR');
+  assert.ok(mainSrc.includes('const shInterval = isTouchDevice ? 0.085 : 0.042;'), 'Троттлинг shadowMap должен быть оптимизирован для мобильных');
+
+  const blSrc = fs.readFileSync(new URL('../js/world/BeachLake350.js', import.meta.url), 'utf8');
+  assert.ok(blSrc.includes('if (!root.visible) return;'), 'BeachLake350.update должен пропускать пересчёт волн, когда озеро скрыто по дистанции');
+
+  const wfSrc = fs.readFileSync(new URL('../js/world/WheatField.js', import.meta.url), 'utf8');
+  assert.ok(wfSrc.includes('this._lodSwitchDistSq = this.isMobile ? (32 * 32) : LOD_SWITCH_DIST_SQ;'), 'WheatField должен использовать адаптивный LOD 32м на мобильных');
+}
+
+console.log('✅ All v3.9.0 unit + 3D smoke + static audit tests passed!');

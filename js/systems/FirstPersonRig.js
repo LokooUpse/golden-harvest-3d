@@ -70,12 +70,13 @@ function createSlashRibbonGeometry(radius = 1.15, width = 0.36, arcRad = Math.PI
 }
 
 export class FirstPersonRig {
-  constructor(camera, scene, rendererCtx, textures, outlineMgr) {
+  constructor(camera, scene, rendererCtx, textures, outlineMgr, textures370 = null) {
     this.camera = camera;
     this.scene = scene;
     this.rendererCtx = rendererCtx;
     this.textures = textures;
     this.outlineMgr = outlineMgr;
+    this.textures370 = textures370;
 
     this.root = new THREE.Group();
     this.camera.add(this.root);
@@ -668,19 +669,141 @@ export class FirstPersonRig {
 
   _createHeldBaleGroup() {
     const g = new THREE.Group();
-    const strawMat = new THREE.MeshToonMaterial({ color: 0xe8bc52 });
-    const twineMat = new THREE.MeshToonMaterial({ color: 0x8b5a2b });
-    const cyl = new THREE.CylinderGeometry(0.20, 0.20, 0.42, 12);
-    cyl.rotateZ(Math.PI / 2);
-    g.add(new THREE.Mesh(cyl, strawMat));
-    const bandGeo = new THREE.TorusGeometry(0.206, 0.015, 6, 14);
-    bandGeo.rotateY(Math.PI / 2);
-    for (const bx of [-0.10, 0.10]) {
-      const b = new THREE.Mesh(bandGeo, twineMat);
-      b.position.x = bx;
-      g.add(b);
+    const core = new THREE.Group();
+    g.add(core);
+
+    let strawWrapMat;
+    let strawSpiralMat;
+    let strawTuftMat;
+    let twineMat;
+    let twineKnotMat;
+    if (this.textures370 && typeof this.textures370.createMatFactory === 'function') {
+      const mat = this.textures370.createMatFactory((opts) => this._mat(opts), 'bale370');
+      strawWrapMat = mat(0xffffff, 1, { rep: [2, 2] });
+      strawSpiralMat = mat(0xffffff, 2);
+      strawTuftMat = mat(0xfce6a4, 1, { rep: [1, 1] });
+      twineMat = mat(0xffffff, 3, { rep: [5, 1] });
+      twineKnotMat = mat(0xf0dfc2, 3, { rep: [2, 1] });
+    } else {
+      strawWrapMat = this._mat({ color: 0xe8bc52 });
+      strawSpiralMat = this._mat({ color: 0xdfad44 });
+      strawTuftMat = this._mat({ color: 0xf4cf6b });
+      twineMat = this._mat({ color: 0x8b5a2b });
+      twineKnotMat = this._mat({ color: 0xa26f3c });
     }
-    g.position.set(0, -0.34, -0.72);
+
+    const radius = 0.205;
+    const halfLen = 0.22;
+    const twineOffsets = [-0.125, 0.0, 0.125];
+
+    // Скульптурный рулон сена с мягкой фаской и перетяжками от бечёвки (как в FieldModels370)
+    const profile = [];
+    const steps = 20;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const y = -halfLen + t * (2 * halfLen);
+      const edgeDist = Math.min(t, 1 - t);
+      let r = radius;
+      if (edgeDist < 0.09) {
+        const k = edgeDist / 0.09;
+        r = radius * 0.87 + radius * 0.13 * Math.sin(k * Math.PI * 0.5);
+      }
+      for (const bx of twineOffsets) {
+        const d = Math.abs(y - bx);
+        if (d < 0.028) {
+          r -= 0.0085 * Math.cos((d / 0.028) * Math.PI * 0.5);
+        }
+      }
+      r += 0.003 * Math.cos(t * Math.PI * 4.0);
+      profile.push(new THREE.Vector2(r, y));
+    }
+    const barrelGeo = new THREE.LatheGeometry(profile, 22);
+    barrelGeo.rotateZ(Math.PI / 2);
+    core.add(new THREE.Mesh(barrelGeo, strawWrapMat));
+
+    // Спиральные торцы рулона
+    const capGeo = new THREE.CircleGeometry(radius * 0.90, 22);
+    const leftCap = new THREE.Mesh(capGeo, strawSpiralMat);
+    leftCap.position.x = -halfLen + 0.002;
+    leftCap.rotation.y = -Math.PI / 2;
+    core.add(leftCap);
+
+    const rightCap = new THREE.Mesh(capGeo, strawSpiralMat);
+    rightCap.position.x = halfLen - 0.002;
+    rightCap.rotation.y = Math.PI / 2;
+    core.add(rightCap);
+
+    // Пышные кромки по краям торцов
+    const rimGeo = new THREE.TorusGeometry(radius * 0.885, 0.014, 7, 20);
+    rimGeo.rotateY(Math.PI / 2);
+    for (const sx of [-1, 1]) {
+      const rim = new THREE.Mesh(rimGeo, strawWrapMat);
+      rim.position.x = sx * (halfLen - 0.01);
+      core.add(rim);
+    }
+
+    // 3 пеньковые бечёвки с центральным узлом и хвостиками (смотрят к игроку)
+    const ropeGeo = new THREE.TorusGeometry(radius - 0.002, 0.0095, 7, 22);
+    ropeGeo.rotateY(Math.PI / 2);
+    for (const bx of twineOffsets) {
+      const rope = new THREE.Mesh(ropeGeo, twineMat);
+      rope.position.x = bx;
+      core.add(rope);
+    }
+
+    const knotAngle = 0.72;
+    const ky = Math.sin(knotAngle) * (radius + 0.005);
+    const kz = Math.cos(knotAngle) * (radius + 0.005);
+    const knot = new THREE.Mesh(new THREE.DodecahedronGeometry(0.016, 1), twineKnotMat);
+    knot.scale.set(1.2, 0.9, 0.95);
+    knot.position.set(0, ky, kz);
+    core.add(knot);
+
+    const tail1 = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.005, ky - 0.004, kz + 0.003),
+      new THREE.Vector3(-0.022, ky - 0.028, kz + 0.018),
+      new THREE.Vector3(-0.036, ky - 0.052, kz + 0.012),
+    ]);
+    const tail2 = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.005, ky - 0.004, kz + 0.003),
+      new THREE.Vector3(0.024, ky - 0.024, kz + 0.020),
+      new THREE.Vector3(0.038, ky - 0.048, kz + 0.014),
+    ]);
+    core.add(new THREE.Mesh(new THREE.TubeGeometry(tail1, 6, 0.0045, 5, false), twineKnotMat));
+    core.add(new THREE.Mesh(new THREE.TubeGeometry(tail2, 6, 0.0042, 5, false), twineKnotMat));
+
+    // Выбивающиеся золотистые пучки соломы для живого силуэта (без толстой обводки)
+    const tuftSpecs = [
+      [-0.17, 0.145, 0.095, -0.5, 0.7, 0.5],
+      [0.16, 0.155, 0.085, 0.5, 0.75, 0.4],
+      [-0.08, 0.185, -0.06, -0.2, 0.9, -0.35],
+      [0.11, 0.18, -0.05, 0.25, 0.9, -0.3],
+      [-0.215, 0.04, 0.08, -0.9, 0.3, 0.3],
+      [0.215, 0.05, 0.06, 0.9, 0.35, 0.25],
+    ];
+    const bladeGeo = new THREE.ConeGeometry(0.0085, 0.068, 4);
+    bladeGeo.translate(0, 0.034, 0);
+    const upVec = new THREE.Vector3(0, 1, 0);
+    for (const [px, py, pz, nx, ny, nz] of tuftSpecs) {
+      const tuft = new THREE.Group();
+      tuft.position.set(px, py, pz);
+      tuft.quaternion.setFromUnitVectors(upVec, new THREE.Vector3(nx, ny, nz).normalize());
+      for (let k = 0; k < 3; k++) {
+        const ang = (k / 3) * Math.PI * 2 + 0.35;
+        const blade = new THREE.Mesh(bladeGeo, strawTuftMat);
+        blade.rotation.set(0.32, ang, 0.18);
+        blade.scale.setScalar(0.85 + k * 0.12);
+        blade.userData.noOutline = true;
+        tuft.add(blade);
+      }
+      g.add(tuft);
+    }
+
+    if (this.outlineMgr) {
+      this.outlineMgr.addOutlineToGroup(core, 0.009);
+    }
+
+    g.position.set(0, -0.35, -0.74);
     g.rotation.set(0.14, 0.08, 0);
     g.visible = false;
     return g;

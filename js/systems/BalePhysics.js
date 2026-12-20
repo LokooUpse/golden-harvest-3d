@@ -24,7 +24,7 @@ export const BALE_PHYSICS = {
   MAX_SPEED: 16.4,           // м/с при полном заряде (стандартный тюк)
   HEAVY_MASS: 1.42,          // тяжёлый тюк комбайна массивнее и летит чуть ниже/тяжелее
   STD_MASS: 1.0,
-  UP_PITCH_BIAS: 0.36,       // естественный угол возвышения броска вверх
+  UP_PITCH_BIAS: 0.24,       // естественный угол возвышения броска вверх (v3.8.2: плавно снижается при взгляде вверх)
   CATCH_RADIUS: 1.85,        // радиус ловли летящего тюка напарником
   BAKERY_DUNK_RADIUS: 4.9,   // радиус автосдачи заброшенного тюка в пекарню
   STOP_SPEED_SQ: 0.032,      // порог полной остановки без микродрожания
@@ -56,12 +56,15 @@ export function computeBaleLaunch({
   // Тяжёлый тюк при том же усилии получает импульс p/sqrt(m)
   const speed = (BALE_PHYSICS.MIN_SPEED + (BALE_PHYSICS.MAX_SPEED - BALE_PHYSICS.MIN_SPEED) * power) / Math.sqrt(mass);
 
-  // Нормализуем направление взгляда и добавляем естественный угол возвышения вверх
+  // Нормализуем направление взгляда и добавляем естественный угол возвышения вверх,
+  // который мягко убывает, когда игрок уже целится вверх (например, в баскетбольное кольцо)
   let dx = aimDir.x || 0;
-  let dy = (aimDir.y || 0) + BALE_PHYSICS.UP_PITCH_BIAS * (0.75 + 0.35 * power);
+  const aimY = aimDir.y || 0;
+  const pitchTaper = Math.max(0.18, 1.0 - Math.max(0, aimY) * 1.15);
+  let dy = aimY + BALE_PHYSICS.UP_PITCH_BIAS * (0.72 + 0.28 * power) * pitchTaper;
   let dz = aimDir.z || -1;
   // Ограничиваем вертикальный угол, чтобы тюк не летел строго в пол или строго в зенит
-  dy = Math.max(0.14, Math.min(0.88, dy));
+  dy = Math.max(0.10, Math.min(0.86, dy));
   const len = Math.hypot(dx, dy, dz) || 1;
   dx /= len;
   dy /= len;
@@ -198,9 +201,57 @@ export function stepBalePhysics(state, dt = BALE_PHYSICS.FIXED_DT, obstacles = n
   if (obstacles && obstacles.length > 0 && state.y < 3.4) {
     for (let i = 0; i < obstacles.length; i++) {
       const ob = obstacles[i];
+      if (ob.baleMaxY !== undefined && state.y > ob.baleMaxY) continue;
+      if (ob.hx > 0 && ob.hz > 0) {
+        const cosR = Math.cos(ob.rotY || 0);
+        const sinR = Math.sin(ob.rotY || 0);
+        const dx = state.x - ob.x;
+        const dz = state.z - ob.z;
+        const lx = dx * cosR - dz * sinR;
+        const lz = dx * sinR + dz * cosR;
+        const cx = Math.max(-ob.hx, Math.min(ob.hx, lx));
+        const cz = Math.max(-ob.hz, Math.min(ob.hz, lz));
+        const rx = lx - cx;
+        const rz = lz - cz;
+        const bRad = radius * 0.85;
+        const dSq = rx * rx + rz * rz;
+        if (dSq < bRad * bRad) {
+          let lnx = 0;
+          let lnz = 1;
+          let nlx = lx;
+          let nlz = lz;
+          if (dSq > 1e-6) {
+            const d = Math.sqrt(dSq);
+            lnx = rx / d;
+            lnz = rz / d;
+            nlx = cx + lnx * bRad;
+            nlz = cz + lnz * bRad;
+          } else {
+            const penX = ob.hx - Math.abs(lx);
+            const penZ = ob.hz - Math.abs(lz);
+            if (penX < penZ) { lnx = lx >= 0 ? 1 : -1; lnz = 0; nlx = lnx * (ob.hx + bRad); }
+            else { lnx = 0; lnz = lz >= 0 ? 1 : -1; nlz = lnz * (ob.hz + bRad); }
+          }
+          state.x = ob.x + nlx * cosR + nlz * sinR;
+          state.z = ob.z - nlx * sinR + nlz * cosR;
+          const nx = lnx * cosR + lnz * sinR;
+          const nz = -lnx * sinR + lnz * cosR;
+          const vn = state.vx * nx + state.vz * nz;
+          if (vn < 0) {
+            state.vx -= (1 + BALE_PHYSICS.RESTITUTION) * vn * nx;
+            state.vz -= (1 + BALE_PHYSICS.RESTITUTION) * vn * nz;
+            state.vx *= 0.72;
+            state.vz *= 0.72;
+            res.obstacleHit = true;
+          }
+        }
+        continue;
+      }
+      const obR = ob.baleR !== undefined ? ob.baleR : (ob.r || 1.0);
+      if (obR <= 0) continue;
       const dx = state.x - ob.x;
       const dz = state.z - ob.z;
-      const minD = (ob.r || 1.0) + radius * 0.85;
+      const minD = obR + radius * 0.85;
       const dSq = dx * dx + dz * dz;
       if (dSq < minD * minD && dSq > 1e-6) {
         const d = Math.sqrt(dSq);
@@ -237,7 +288,96 @@ export function stepBalePhysics(state, dt = BALE_PHYSICS.FIXED_DT, obstacles = n
  * Рассчитывает точки траектории полёта и точную точку первого приземления,
  * используя ТОТ ЖЕ stepBalePhysics и фиксированный шаг dt = 1/60.
  */
-export function predictBaleTrajectory(launch, { maxSteps = 160, sampleEvery = 4, obstacles = null } = {}) {
+/**
+ * Единый шаг взаимодействия летящего тюка с баскетбольным щитом и кольцом (v3.8.2).
+ * Используется И в реальной физике (FarmWorld), И в предпросмотре дуги (predictBaleTrajectory),
+ * чтобы броски от щита и попадания в кольцо совпадали 1-в-1.
+ */
+export function stepBaleHoopInteraction(state, hoop, dt = BALE_PHYSICS.FIXED_DT) {
+  const out = { backboardHit: false, scored: false };
+  if (!hoop || !hoop.rimWorldPos || !hoop.boardWorldPos) return out;
+
+  const bp = hoop.boardWorldPos;
+  const bn = hoop.boardNormal;
+  const br = hoop.boardRight;
+  const relX = state.x - bp.x;
+  const relY = state.y - bp.y;
+  const relZ = state.z - bp.z;
+  const distN = relX * bn.x + relZ * bn.z;
+  const distR = relX * br.x + relZ * br.z;
+  const vDotN = state.vx * bn.x + state.vz * bn.z;
+
+  // 1. Упругий отскок от лицевой стороны щита (удобные броски «от щита» прямо в кольцо)
+  const hitThick = 0.44;
+  if (distN > -0.14 && distN < hitThick && Math.abs(distR) < hoop.boardHalfW && Math.abs(relY) < hoop.boardHalfH && vDotN < -0.15) {
+    state.vx -= 1.46 * vDotN * bn.x;
+    state.vz -= 1.46 * vDotN * bn.z;
+    // Лёгкое гашение горизонтальной скорости, чтобы мяч/тюк мягко падал в корзину
+    state.vx *= 0.82;
+    state.vz *= 0.82;
+    state.vy *= 0.78;
+    const push = hitThick - distN;
+    state.x += bn.x * push;
+    state.z += bn.z * push;
+    out.backboardHit = true;
+  }
+
+  const prevX = state._prevHoopX !== undefined ? state._prevHoopX : state.x;
+  const prevY = state._prevHoopY !== undefined ? state._prevHoopY : state.y;
+  const prevZ = state._prevHoopZ !== undefined ? state._prevHoopZ : state.z;
+  state._prevHoopX = state.x;
+  state._prevHoopY = state.y;
+  state._prevHoopZ = state.z;
+
+  const rim = hoop.rimWorldPos;
+  const scoreRadius = Math.max(0.76, (hoop.rimRadius || 0.42) + 0.36);
+
+  // 2. Мягкая воронка кольца: когда падающий тюк проходит прямо над ободом, слегка центрируем его в сетку
+  if (!state._hoopScored && state.vy < 1.0 && state.y >= rim.y - 0.12 && state.y <= rim.y + 0.78) {
+    const fdx = rim.x - state.x;
+    const fdz = rim.z - state.z;
+    const fDist = Math.hypot(fdx, fdz);
+    if (fDist > 0.02 && fDist <= scoreRadius + 0.18) {
+      const pull = Math.min(1, dt * 6.5) * (1 - fDist / (scoreRadius + 0.25));
+      state.vx += fdx * pull * 3.8;
+      state.vz += fdz * pull * 3.8;
+    }
+  }
+
+  // 3. Точная проверка пересечения плоскости кольца y = rim.y сверху вниз (не туннелирует даже при низком FPS)
+  if (!state._hoopScored && state.vy < 0) {
+    let hit = false;
+    if (prevY >= rim.y - 0.08 && state.y <= rim.y + 0.18) {
+      let cx = state.x;
+      let cz = state.z;
+      const dySeg = prevY - state.y;
+      if (dySeg > 1e-4 && prevY >= rim.y && state.y <= rim.y) {
+        const t = (prevY - rim.y) / dySeg;
+        cx = prevX + (state.x - prevX) * t;
+        cz = prevZ + (state.z - prevZ) * t;
+      }
+      const hdx = cx - rim.x;
+      const hdz = cz - rim.z;
+      if (hdx * hdx + hdz * hdz <= scoreRadius * scoreRadius) {
+        hit = true;
+      }
+    }
+    if (hit) {
+      state._hoopScored = true;
+      // Смягчаем горизонтальный импульс при проходе сквозь сетку — красивый «свиш» вниз!
+      state.x = state.x * 0.65 + rim.x * 0.35;
+      state.z = state.z * 0.65 + rim.z * 0.35;
+      state.vx *= 0.22;
+      state.vz *= 0.22;
+      state.vy = Math.min(state.vy, -2.6);
+      out.scored = true;
+    }
+  }
+
+  return out;
+}
+
+export function predictBaleTrajectory(launch, { maxSteps = 160, sampleEvery = 4, obstacles = null, hoop = null } = {}) {
   const sim = {
     x: launch.x,
     y: launch.y,
@@ -249,13 +389,22 @@ export function predictBaleTrajectory(launch, { maxSteps = 160, sampleEvery = 4,
     mass: launch.mass || BALE_PHYSICS.STD_MASS,
     landed: false,
     bounces: 0,
+    _hoopScored: false,
+    _prevHoopX: launch.x,
+    _prevHoopY: launch.y,
+    _prevHoopZ: launch.z,
   };
 
   const points = [{ x: sim.x, y: sim.y, z: sim.z }];
   let landing = { x: sim.x, y: sim.radius, z: sim.z };
+  let hoopHit = false;
 
   for (let step = 1; step <= maxSteps; step++) {
     const out = stepBalePhysics(sim, BALE_PHYSICS.FIXED_DT, obstacles);
+    if (hoop && step >= 4) {
+      const hOut = stepBaleHoopInteraction(sim, hoop, BALE_PHYSICS.FIXED_DT);
+      if (hOut.scored) hoopHit = true;
+    }
     if (step % sampleEvery === 0) {
       points.push({ x: sim.x, y: sim.y, z: sim.z });
     }
@@ -266,5 +415,5 @@ export function predictBaleTrajectory(launch, { maxSteps = 160, sampleEvery = 4,
     }
   }
 
-  return { points, landing };
+  return { points, landing, hoopHit };
 }

@@ -2828,6 +2828,7 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
   // =========================================================================
   let waveAccum = 0;
   function update(dt, elapsed, eveningLevel = 0) {
+    if (!root.visible) return;
     // Плавный скролл каустик Вороного
     if (causticTex) {
       causticTex.offset.x = (elapsed * 0.042) % 1.0;

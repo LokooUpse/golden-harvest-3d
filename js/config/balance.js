@@ -4,7 +4,7 @@
 // - Апгрейд переноски тюков (2 -> 6 шт.) и престиж «Новый сезон» (+15% урожая за 100% зачистку)
 // Не зависит от Three.js — используется и в игре, и в автотестах Node.
 
-export const GAME_VERSION = '3.8.0';
+export const GAME_VERSION = '3.9.0';
 export const CURRENT_SCHEMA_VERSION = 3;
 
 export const WHEAT_PER_LOAF = 5;
@@ -483,14 +483,46 @@ export function rollFishSpecies(rng = Math.random, baitLevel = 0, rainBonus = 0)
 }
 
 export const ARTIFACTS = [
-  { id: 'golden_horseshoe', name: 'Золотая подкова', bonusText: '+2% к цене выпечки', bonusType: 'breadValue', bonusVal: 0.02 },
-  { id: 'brass_bell', name: 'Медный колокольчик', bonusText: '+2% к скорости бега', bonusType: 'speed', bonusVal: 0.02 },
-  { id: 'amber_ear', name: 'Янтарный колос', bonusText: '+3% к урожаю пшеницы', bonusType: 'yield', bonusVal: 0.03 },
-  { id: 'mini_mill', name: 'Шкатулка-мельница', bonusText: '+3% к скорости печи', bonusType: 'bakeSpeed', bonusVal: 0.03 },
-  { id: 'porcelain_rooster', name: 'Золотой петушок', bonusText: '+2% к цене выпечки', bonusType: 'breadValue', bonusVal: 0.02 },
-  { id: 'grandpa_lantern', name: 'Дедушкин фонарь', bonusText: '+2% к скорости бега', bonusType: 'speed', bonusVal: 0.02 },
-  { id: 'toy_tractor', name: 'Моделька трактора', bonusText: '+3% к урожаю пшеницы', bonusType: 'yield', bonusVal: 0.03 },
-  { id: 'harvest_crown', name: 'Корона Жатвы', bonusText: '+4% к цене выпечки', bonusType: 'breadValue', bonusVal: 0.04 }
+  {
+    id: 'golden_horseshoe', name: 'Золотая подкова',
+    bonusText: '+2% к цене выпечки', bonusType: 'breadValue', bonusVal: 0.02,
+    description: 'Кованая подкова с гравировкой «УДАЧА» и алым бантом на ореховом постаменте. Говорят, приносит небывалую выручку в пекарне.'
+  },
+  {
+    id: 'brass_bell', name: 'Медный колокольчик',
+    bonusText: '+2% к скорости бега', bonusType: 'speed', bonusVal: 0.02,
+    description: 'Звонкий ярмарочный колокольчик старого мастера с резной рукояткой. Его чистый звон подгоняет шаг на утреннем поле.'
+  },
+  {
+    id: 'amber_ear', name: 'Янтарный колос',
+    bonusText: '+3% к урожаю пшеницы', bonusType: 'yield', bonusVal: 0.03,
+    description: 'Редкий спелый колос, навеки застывший в тёплом солнечном янтаре. Главный талисман самого щедрого урожая.'
+  },
+  {
+    id: 'mini_mill', name: 'Шкатулка-мельница',
+    bonusText: '+3% к скорости печи', bonusType: 'bakeSpeed', bonusVal: 0.03,
+    description: 'Изящная миниатюра старинной ветряной мельницы с резными лопастями. Вдохновляет пекаря работать ещё быстрее.'
+  },
+  {
+    id: 'porcelain_rooster', name: 'Золотой петушок',
+    bonusText: '+2% к цене выпечки', bonusType: 'breadValue', bonusVal: 0.02,
+    description: 'Расписная фарфоровая статуэтка петушка с позолоченным гребнем — хранитель утренней зари над золотой нивой.'
+  },
+  {
+    id: 'grandpa_lantern', name: 'Дедушкин фонарь',
+    bonusText: '+2% к скорости бега', bonusType: 'speed', bonusVal: 0.02,
+    description: 'Старинный латунный путевой фонарь со стеклянным колпаком. Освещал тропинки фермы ещё во времена деда.'
+  },
+  {
+    id: 'toy_tractor', name: 'Моделька трактора',
+    bonusText: '+3% к урожаю пшеницы', bonusType: 'yield', bonusVal: 0.03,
+    description: 'Коллекционная металлическая моделька первого красного трактора деревни с проработанным мотором и рельефными колёсами.'
+  },
+  {
+    id: 'harvest_crown', name: 'Корона Жатвы',
+    bonusText: '+4% к цене выпечки', bonusType: 'breadValue', bonusVal: 0.04,
+    description: 'Парадный золотой венец из плетёных колосьев и самоцветов — высшая награда легендарного мастера Золотой Жатвы.'
+  }
 ];
 
 export const VEHICLE_PAINTS = [

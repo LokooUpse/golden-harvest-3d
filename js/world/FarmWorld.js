@@ -24,7 +24,7 @@ import {
   buildChairWithRadio290,
   buildRemodeledCartWithTv290
 } from './Models290.js';
-import { BALE_PHYSICS, stepBalePhysics, predictBaleTrajectory } from '../systems/BalePhysics.js';
+import { BALE_PHYSICS, stepBalePhysics, stepBaleHoopInteraction, predictBaleTrajectory } from '../systems/BalePhysics.js';
 import {
   buildScarecrow280,
   buildHubFenceRing280,
@@ -453,6 +453,8 @@ export class FarmWorld {
 
       this._addContactShadow(g, 0.52, 0.52, 0.035, 0, 0);
       this.outlineMgr.addOutlineToGroup(g, 0.022);
+      // v3.8.3: Физическая коллизия каждого фонарного столба в хабе
+      this.obstacles.push({ x: p.x, z: p.z, r: 0.34, baleR: 0.22, kind: 'lantern' });
       freezeStaticMatrices(g);
       this.root.add(g);
 
@@ -1434,7 +1436,8 @@ export class FarmWorld {
     this.shopRing.position.set(HUB_STATIONS.shop.interactPos.x, 0.04, HUB_STATIONS.shop.interactPos.z);
     this.root.add(this.shopRing);
 
-    this.obstacles.push({ x: HUB_STATIONS.shop.pos.x, z: HUB_STATIONS.shop.pos.z, r: 2.85 });
+    // v3.8.3: Компактная OBB-коллизия по реальному контуру магазина (можно подойти вплотную к прилавку)
+    this.obstacles.push({ x: HUB_STATIONS.shop.pos.x, z: HUB_STATIONS.shop.pos.z, hx: 2.05, hz: 1.05, rotY: -Math.PI * 0.18, r: 1.65, kind: 'shop' });
   }
 
   /**
@@ -1532,7 +1535,8 @@ export class FarmWorld {
     }
 
     this.root.add(g);
-    this.obstacles.push({ x: HUB_STATIONS.artifacts.pos.x, z: HUB_STATIONS.artifacts.pos.z, r: 2.35 });
+    // v3.8.3: Компактная OBB-коллизия по реальному контуру лавки трофеев (статуэтки видно в упор)
+    this.obstacles.push({ x: HUB_STATIONS.artifacts.pos.x, z: HUB_STATIONS.artifacts.pos.z, hx: 2.25, hz: 0.72, rotY: -Math.PI * 0.44, r: 1.35, kind: 'artifacts' });
   }
 
   _buildHubDecor() {
@@ -1712,7 +1716,7 @@ export class FarmWorld {
       Math.PI - 0.12
     );
     this.root.add(this.basketballHoop.group);
-    this.obstacles.push({ x: 1.6, z: 15.6, r: 0.68 });
+    this.obstacles.push({ x: 1.6, z: 15.6, r: 0.68, baleR: 0.18 });
 
     // 4. Сельский дубовый стул со спинкой + интерактивное радио «Колос-FM» слева от Пекарни-мельницы
     const radioBuilt = buildChairWithRadio290((opts) => this._mat(opts), this.textures290);
@@ -2324,6 +2328,11 @@ export class FarmWorld {
     this._parkedNrg500 = nrg;
 
     addWildflowers(wallGroup, 4.0, 10, 2002);
+    // v3.9.0: Батчинг статики каменной межи + дистанционный куллинг
+    wallGroup.remove(nrg);
+    mergeStaticGroupByMaterial(wallGroup, { castShadowMinSize: 0.35 });
+    wallGroup.add(nrg);
+    this._distanceCulledGroups.push({ group: wallGroup, x: wallInfo.x, z: wallInfo.z, maxDist: 82 });
     this.root.add(wallGroup);
     this.obstacles.push({ x: wallInfo.x, z: wallInfo.z, r: wallInfo.collisionRadius });
 
@@ -2425,6 +2434,8 @@ export class FarmWorld {
     g.add(beachBuilt.group);
     this._fishingLakeWater = beachBuilt.waterMesh;
     this._beachLake350 = beachBuilt;
+    // v3.9.0: Дистанционный куллинг пляжа/озера (в хабе экономит ~388 draw calls и ~232k треугольников)
+    this._distanceCulledGroups.push({ group: beachBuilt.group, x: LAKE_ZONE.x, z: LAKE_ZONE.z, maxDist: 68 });
     const pierYaw = beachBuilt.pierYaw;
 
     // 2 одобренных стульчика рыбака (соло + кооп!) + полуоткрытый ящик с банками «КОЛОС»
@@ -3025,8 +3036,8 @@ export class FarmWorld {
     if (this._throwArcGroup) return;
     const g = new THREE.Group();
     g.visible = false;
-    const dotGeo = new THREE.SphereGeometry(0.11, 8, 8);
-    const dotMat = new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.88 });
+    const dotGeo = new THREE.SphereGeometry(0.078, 8, 8);
+    const dotMat = new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.9 });
     this._throwArcDots = [];
     for (let i = 0; i < 24; i++) {
       const m = new THREE.Mesh(dotGeo, dotMat);
@@ -3055,27 +3066,32 @@ export class FarmWorld {
     this.root.add(g);
   }
 
-  updateThrowArcPreview(launch, { peerLocked = false, bakeryLocked = false } = {}) {
+  updateThrowArcPreview(launch, { peerLocked = false, bakeryLocked = false, hoopLocked = false } = {}) {
     if (!this._throwArcGroup) this._initThrowArcPreview();
     if (!launch) {
       this._throwArcGroup.visible = false;
       return null;
     }
-    const { points, landing } = predictBaleTrajectory(launch, {
+    const { points, landing, hoopHit } = predictBaleTrajectory(launch, {
       maxSteps: 160,
       sampleEvery: 5,
-      obstacles: this.obstacles
+      obstacles: this.obstacles,
+      hoop: this.basketballHoop
     });
-    const colHex = peerLocked ? 0x5ce882 : bakeryLocked ? 0xff9f1c : 0xffe066;
+    const isHoop = Boolean(hoopLocked || hoopHit);
+    const colHex = peerLocked ? 0x5ce882 : isHoop ? 0xff6b2b : bakeryLocked ? 0xff9f1c : 0xffe066;
     this._throwArcDotMat.color.setHex(colHex);
     this._throwLandingRingMat.color.setHex(colHex);
     this._throwArcGroup.visible = true;
+    // Пропускаем самую первую точку (points[0]) прямо перед камерой, чтобы дуга начиналась от тюка и не перекрывала прицел
+    const startIdx = points.length > 2 ? 1 : 0;
+    const visCount = Math.max(0, points.length - startIdx);
     for (let i = 0; i < this._throwArcDots.length; i++) {
       const dot = this._throwArcDots[i];
-      if (i < points.length) {
-        const pt = points[i];
+      if (i < visCount) {
+        const pt = points[startIdx + i];
         dot.position.set(pt.x, pt.y, pt.z);
-        const sc = Math.max(0.55, 1.05 - (i / Math.max(1, points.length)) * 0.45);
+        const sc = Math.max(0.52, 1.02 - (i / Math.max(1, visCount)) * 0.45);
         dot.scale.setScalar(sc);
         dot.visible = true;
       } else {
@@ -3086,6 +3102,7 @@ export class FarmWorld {
       this._throwLandingRing.position.set(landing.x, 0.055, landing.z);
       this._throwLandingRing.visible = true;
     }
+    if (landing) landing.hoopHit = isHoop;
     return landing;
   }
 
@@ -3121,6 +3138,10 @@ export class FarmWorld {
     slot.thrownBy = throwerId || 'local';
     slot.throwSeq = seq | 0;
     slot.flightTime = 0;
+    slot._hoopScored = false;
+    slot._prevHoopX = x;
+    slot._prevHoopY = Math.max(slot.radius, y);
+    slot._prevHoopZ = z;
 
     const sc = isHeavy ? 1.12 : 0.88;
     slot.group.scale.setScalar(sc);
@@ -3949,6 +3970,13 @@ export class FarmWorld {
           this._placeTreasureRandomly(tr, i);
         }
       } else {
+        if (playerPos) {
+          const tdx = tr.x - playerPos.x;
+          const tdz = tr.z - playerPos.z;
+          const nearEnough = (tdx * tdx + tdz * tdz) <= 56 * 56;
+          if (tr.group.visible !== nearEnough) tr.group.visible = nearEnough;
+          if (!nearEnough) continue;
+        }
         tr.group.position.y = Math.sin(elapsed * 2.4 + i) * 0.04;
       }
     }
@@ -3987,15 +4015,21 @@ export class FarmWorld {
         const subDt = dt / subSteps;
         let bouncedNow = false;
         let maxImpact = 0;
+        let hoopScoredNow = false;
         for (let st = 0; st < subSteps && !b.landed; st++) {
           const stepOut = stepBalePhysics(b, subDt, this.obstacles, WORLD_RADIUS - 3.2);
           if (stepOut.bounced) {
             bouncedNow = true;
             if (stepOut.impactSpeed > maxImpact) maxImpact = stepOut.impactSpeed;
           }
+          if (this.basketballHoop && b.thrownBy && b.flightTime > 0.06) {
+            const hOut = stepBaleHoopInteraction(b, this.basketballHoop, subDt);
+            if (hOut.scored) hoopScoredNow = true;
+          }
         }
         for (let k = 0; k < FIELD_ISLANDS.length; k++) {
           const isl = FIELD_ISLANDS[k];
+          if (!isl.collisionRadius || isl.id === 'basketball_hoop') continue;
           const dx = b.x - isl.x;
           const dz = b.z - isl.z;
           const minR = isl.collisionRadius + 1.1;
@@ -4028,41 +4062,13 @@ export class FarmWorld {
             this.onBaleBakeryDunk(b);
           }
         }
-        // v3.6.0: Отскок от баскетбольного щита и проверка попадания тюка в кольцо!
-        if (this.basketballHoop && b.thrownBy && b.flightTime > 0.10) {
+        // v3.8.2: Эффект и счёт при попадании тюка в баскетбольное кольцо (проверено на каждом подшаге 60 Гц)
+        if (hoopScoredNow && this.basketballHoop) {
           const hoop = this.basketballHoop;
-          const bp = hoop.boardWorldPos;
-          const bn = hoop.boardNormal;
-          const br = hoop.boardRight;
-          const relX = b.x - bp.x;
-          const relY = b.y - bp.y;
-          const relZ = b.z - bp.z;
-          const distN = relX * bn.x + relZ * bn.z;
-          const distR = relX * br.x + relZ * br.z;
-          const vDotN = b.vx * bn.x + b.vz * bn.z;
-          if (Math.abs(distN) < 0.38 && Math.abs(distR) < hoop.boardHalfW && Math.abs(relY) < hoop.boardHalfH && vDotN < -0.2) {
-            b.vx -= 1.55 * vDotN * bn.x;
-            b.vz -= 1.55 * vDotN * bn.z;
-            b.vy *= 0.72;
-            b.x += bn.x * (0.38 - distN) * 0.5;
-            b.z += bn.z * (0.38 - distN) * 0.5;
-          }
-          const prevY = b._prevHoopY !== undefined ? b._prevHoopY : b.y;
-          b._prevHoopY = b.y;
-          if (!b._hoopScored && b.vy < 0) {
-            const rim = hoop.rimWorldPos;
-            const hdx = b.x - rim.x;
-            const hdz = b.z - rim.z;
-            if (prevY >= rim.y - 0.32 && b.y <= rim.y + 0.24 && (hdx * hdx + hdz * hdz) <= 0.65 * 0.65) {
-              b._hoopScored = true;
-              b.vx *= 0.25;
-              b.vz *= 0.25;
-              hoop.triggerSwish();
-              const newScore = this.tvScoreboard ? this.tvScoreboard.incrementScore() : 1;
-              if (this.onBaleBasketballScore) {
-                this.onBaleBasketballScore(b, newScore, rim);
-              }
-            }
+          hoop.triggerSwish();
+          const newScore = this.tvScoreboard ? this.tvScoreboard.incrementScore() : 1;
+          if (this.onBaleBasketballScore) {
+            this.onBaleBasketballScore(b, newScore, hoop.rimWorldPos);
           }
         }
       }
@@ -4358,6 +4364,7 @@ export class FarmWorld {
   }
 
   resolvePlayerCollision(pos, playerRadius = 0.75) {
+    if (!pos || typeof pos !== 'object') return;
     const maxR = WORLD_RADIUS - 2;
     const distSq = pos.x * pos.x + pos.z * pos.z;
     if (distSq > maxR * maxR) {
@@ -4378,9 +4385,41 @@ export class FarmWorld {
       }
     };
 
+    const pushOutObb = (ob) => {
+      const cosR = Math.cos(ob.rotY || 0);
+      const sinR = Math.sin(ob.rotY || 0);
+      const dx = pos.x - ob.x;
+      const dz = pos.z - ob.z;
+      // Перевод в локальные координаты повёрнутого прямоугольника (Three.js rotation.y)
+      const lx = dx * cosR - dz * sinR;
+      const lz = dx * sinR + dz * cosR;
+      const cx = Math.max(-ob.hx, Math.min(ob.hx, lx));
+      const cz = Math.max(-ob.hz, Math.min(ob.hz, lz));
+      const rx = lx - cx;
+      const rz = lz - cz;
+      const dSq = rx * rx + rz * rz;
+      if (dSq >= playerRadius * playerRadius) return;
+      let nlx = lx;
+      let nlz = lz;
+      if (dSq > 1e-6) {
+        const d = Math.sqrt(dSq);
+        nlx = cx + (rx / d) * playerRadius;
+        nlz = cz + (rz / d) * playerRadius;
+      } else {
+        // Центр игрока внутри OBB — выталкиваем по ближайшей грани
+        const penX = ob.hx - Math.abs(lx);
+        const penZ = ob.hz - Math.abs(lz);
+        if (penX < penZ) nlx = (lx >= 0 ? 1 : -1) * (ob.hx + playerRadius);
+        else nlz = (lz >= 0 ? 1 : -1) * (ob.hz + playerRadius);
+      }
+      pos.x = ob.x + nlx * cosR + nlz * sinR;
+      pos.z = ob.z - nlx * sinR + nlz * cosR;
+    };
+
     for (let i = 0; i < this.obstacles.length; i++) {
       const ob = this.obstacles[i];
-      pushOut(ob.x, ob.z, ob.r);
+      if (ob.hx > 0 && ob.hz > 0) pushOutObb(ob);
+      else pushOut(ob.x, ob.z, ob.r);
     }
     if (this.parkedTractorGroup?.visible) {
       pushOut(this.parkedTractorGroup.position.x, this.parkedTractorGroup.position.z, 1.55);

@@ -924,18 +924,30 @@ export class UIManager {
       ARTIFACTS.forEach((art, idx) => {
         const found = foundSet.has(art.id);
         const card = document.createElement('div');
-        card.className = `artifact-card${found ? ' found' : ''}`;
+        card.className = `artifact-card${found ? ' found clickable' : ''}`;
         card.style.animationDelay = `${idx * 30}ms`;
+        if (found) {
+          card.style.cursor = 'pointer';
+          card.setAttribute('role', 'button');
+          card.setAttribute('tabindex', '0');
+        }
         card.innerHTML = `
           <div>
             <div class="ach-head">
               <span class="ach-title">${found ? art.name : 'Неизвестная находка'}</span>
-              <span class="ach-badge">${found ? `${iconSlot('check')}На витрине` : 'В пшенице'}</span>
+              <span class="ach-badge">${found ? `${iconSlot('check')}3D осмотр` : 'В пшенице'}</span>
             </div>
-            <div class="ach-desc">${found ? 'Выставлено на почётной витрине в хабе фермы.' : 'Редко попадается при кошении спелых колосьев.'}</div>
+            <div class="ach-desc">${found ? (art.description || 'Выставлено на почётной витрине в хабе фермы.') : 'Редко попадается при кошении спелых колосьев.'}</div>
           </div>
-          <div class="artifact-bonus">${found ? art.bonusText : 'Пассивный бонус откроется после находки'}</div>
+          <div class="artifact-bonus">${found ? `${art.bonusText} · Нажми, чтобы рассмотреть в 3D` : 'Пассивный бонус откроется после находки'}</div>
         `;
+        if (found) {
+          const openInspect = () => this.cb.onInspectArtifact?.(art);
+          card.addEventListener('click', openInspect);
+          card.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openInspect(); }
+          });
+        }
         this.el.achContent.appendChild(card);
       });
       return;
@@ -2022,11 +2034,12 @@ export class UIManager {
     this.el.baleThrowHud.classList.toggle('hidden', !visible);
     if (!visible) return;
     this.el.baleThrowHud.classList.toggle('target-peer', targetHint === 'peer');
-    this.el.baleThrowHud.classList.toggle('target-bakery', targetHint === 'bakery');
+    this.el.baleThrowHud.classList.toggle('target-bakery', targetHint === 'bakery' || targetHint === 'hoop');
     const pct = Math.round(Math.max(0, Math.min(1, chargeNorm)) * 100);
     if (this.el.baleThrowFill) this.el.baleThrowFill.style.width = `${pct}%`;
     if (this.el.baleThrowLabel) {
       if (targetHint === 'peer') this.el.baleThrowLabel.textContent = `ПАС НАПАРНИКУ · ${pct}%`;
+      else if (targetHint === 'hoop') this.el.baleThrowLabel.textContent = `В КОЛЬЦО! · ${pct}%`;
       else if (targetHint === 'bakery') this.el.baleThrowLabel.textContent = `В ПЕКАРНЮ · ${pct}%`;
       else this.el.baleThrowLabel.textContent = `СИЛА БРОСКА · ${pct}%`;
     }

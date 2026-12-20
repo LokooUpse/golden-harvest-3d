@@ -51,6 +51,7 @@ import { PlayerController } from './systems/PlayerController.js';
 import { SoundManager } from './systems/SoundManager.js';
 import { BALE_PHYSICS, computeBaleLaunch } from './systems/BalePhysics.js';
 import { UIManager } from './ui/UIManager.js';
+import { ArtifactViewer3D } from './ui/ArtifactViewer3D.js';
 import { RemotePlayerManager } from './world/RemotePlayerManager.js';
 import {
   SupabaseRealtimeTransport,
@@ -87,7 +88,7 @@ if ('serviceWorker' in navigator) {
   if (isLocal) {
     navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
   } else {
-    navigator.serviceWorker.register('./sw.js?v=3.8.0').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.8.1').catch(() => {});
   }
 }
 
@@ -796,6 +797,10 @@ async function boot() {
             if (!store.state.cosmetics.ownedDecor.includes(id)) store.state.cosmetics.ownedDecor.push(id);
             syncWorldProgressionVisuals();
             ui.showToast('Друг украсил хаб фермы!', 'gold');
+          } else if (kind === 'fish_catch' && id) {
+            const qty = Math.max(1, Math.floor(Number(value) || 1));
+            store.addCaughtFish(id, 1.0, qty);
+            ui.showToast(`Друг поймал рыбу (+${qty} в общий запас)!`, 'gold');
           }
         },
         onRemoteTreasureRequest: (idx) => {
@@ -911,6 +916,7 @@ async function boot() {
     }
   }
 
+  const artifactViewer = new ArtifactViewer3D();
   const ui = new UIManager({
     getSettings: () => settings,
     onPlaySound: (key, opts) => sound.play(key, opts),
@@ -990,6 +996,10 @@ async function boot() {
       playerCtrl?.setEnabled(false);
       ui.renderShop(store.state);
       ui.setScreen('shop');
+    },
+    onInspectArtifact: (art) => {
+      sound.play('ui_click');
+      artifactViewer.open(art);
     },
     onOpenAchievements: (tab = 'summary') => {
       if (finaleCin.active || screenState === 'finale') return;
@@ -1619,7 +1629,8 @@ async function boot() {
     scene,
     rendererCtx,
     textures,
-    WHEAT_DENSITY_COUNTS[settings.wheatDensity] || 11000
+    WHEAT_DENSITY_COUNTS[settings.wheatDensity] || 11000,
+    isTouchDevice
   );
   if (store.state.fieldBitmask && store.state.fieldCount === wheatField.count) {
     wheatField.applyBitmask(store.state.fieldBitmask, store.state.fieldCount);
@@ -1629,7 +1640,7 @@ async function boot() {
   rainSystem = new RainSystem(scene, settings.particles);
   fireworksSystem = new FireworksSystem(scene, settings.particles);
   remotePlayers = new RemotePlayerManager(scene, rendererCtx, textures, outlineMgr);
-  fpRig = new FirstPersonRig(camera, scene, rendererCtx, textures, outlineMgr);
+  fpRig = new FirstPersonRig(camera, scene, rendererCtx, textures, outlineMgr, farmWorld.textures370);
   fpRig.equip(store.state.equippedToolId);
   syncWorldProgressionVisuals();
 
@@ -1753,7 +1764,13 @@ async function boot() {
     const { w, h } = getViewportSize();
     lastViewportW = w;
     lastViewportH = h;
-    const cappedMaxDpr = Math.min(cfg.maxDpr || 2.0, isTouchDevice ? 1.75 : 2.0);
+    const gpuStr = String(rendererCtx?.gpuName || '');
+    const isBudgetMobileGpu = isTouchDevice && (
+      /Mali-G5[0-9]|Mali-G3[0-9]|Mali-T|Adreno\s*\(TM\)\s*(5|60|61)|PowerVR|IMG/i.test(gpuStr) ||
+      !rendererCtx?.isNodeRenderer
+    );
+    const mobileDprCap = isBudgetMobileGpu ? 1.25 : 1.65;
+    const cappedMaxDpr = Math.min(cfg.maxDpr || 2.0, isTouchDevice ? mobileDprCap : 2.0);
     const dpr = Math.min(window.devicePixelRatio || 1, cappedMaxDpr) * (cfg.renderScale || 1.0) * adaptiveDprMult;
     rendererCtx.renderer.setPixelRatio(Math.max(0.5, dpr));
     rendererCtx.renderer.setSize(w, h, false);
@@ -2057,9 +2074,9 @@ async function boot() {
     if (!playerCtrl || !heldBale) return null;
     camera.getWorldDirection(_throwAimDir);
     _throwOrigin.set(
-      playerCtrl.position.x + _throwAimDir.x * 0.75,
-      playerCtrl.position.y + 1.38 + _throwAimDir.y * 0.28,
-      playerCtrl.position.z + _throwAimDir.z * 0.75
+      playerCtrl.position.x + _throwAimDir.x * 0.85,
+      playerCtrl.position.y + 1.24 + _throwAimDir.y * 0.16,
+      playerCtrl.position.z + _throwAimDir.z * 0.85
     );
     // Ищем ближайшего напарника в конусе броска для мягкого паса
     let bestPeer = null;
@@ -2727,6 +2744,9 @@ async function boot() {
 
       const bakeRes = store.stepBakery(rawDt);
       if (bakeRes.loavesBaked > 0) {
+        if (store.state.activeRecipeId === 'fish_pie' && fishing?.isSeated?.()) {
+          ui.showToast(`Пекарня испекла «Рыбный пирог» (×${bakeRes.loavesBaked}) из улова!`, 'gold', 'bread');
+        }
         farmWorld.triggerBakedLoafFlights(bakeRes.loavesBaked, store.state.bakeryReadyLoaves, particles);
         runAchievementCheck();
         if (screenState === 'playing' && playerCtrl) {
@@ -2870,6 +2890,9 @@ async function boot() {
           sound.play('oven_ready');
         } else if (ev.type === 'caught') {
           store.addCaughtFish(ev.species.id, ev.weightKg, ev.fishValue);
+          if (coopSession?.connected) {
+            coopSession.sendSharedUnlock('fish_catch', ev.species.id, ev.fishValue);
+          }
           runAchievementCheck();
           persistFullSave();
           sound.play('order_complete');
@@ -3311,25 +3334,31 @@ async function boot() {
     if (screenState === 'playing' && heldBale && playerCtrl) {
       if (isChargingThrow) {
         throwChargeTime = Math.min(BALE_PHYSICS.CHARGE_TIME, throwChargeTime + dt);
-      }
-      const chNorm = isChargingThrow ? (throwChargeTime / BALE_PHYSICS.CHARGE_TIME) : 0.35;
-      fpRig?.setThrowCharge(isChargingThrow ? chNorm : 0);
-      const previewLaunch = computeCurrentThrowLaunch(chNorm);
-      if (previewLaunch) {
-        const peerLocked = Boolean(previewLaunch.assistTargetId);
-        const landing = farmWorld.updateThrowArcPreview(previewLaunch, { peerLocked, bakeryLocked: false });
-        let bakeryLocked = false;
-        if (!peerLocked && landing) {
-          const bdx = landing.x - HUB_STATIONS.bakery.interactPos.x;
-          const bdz = landing.z - HUB_STATIONS.bakery.interactPos.z;
-          if (bdx * bdx + bdz * bdz <= BALE_PHYSICS.BAKERY_DUNK_RADIUS * BALE_PHYSICS.BAKERY_DUNK_RADIUS) {
-            bakeryLocked = true;
-            farmWorld.updateThrowArcPreview(previewLaunch, { peerLocked: false, bakeryLocked: true });
+        const chNorm = throwChargeTime / BALE_PHYSICS.CHARGE_TIME;
+        fpRig?.setThrowCharge(chNorm);
+        const previewLaunch = computeCurrentThrowLaunch(chNorm);
+        if (previewLaunch) {
+          const peerLocked = Boolean(previewLaunch.assistTargetId);
+          const landing = farmWorld.updateThrowArcPreview(previewLaunch, { peerLocked, bakeryLocked: false });
+          const hoopLocked = Boolean(!peerLocked && landing && landing.hoopHit);
+          let bakeryLocked = false;
+          if (!peerLocked && !hoopLocked && landing) {
+            const bdx = landing.x - HUB_STATIONS.bakery.interactPos.x;
+            const bdz = landing.z - HUB_STATIONS.bakery.interactPos.z;
+            if (bdx * bdx + bdz * bdz <= BALE_PHYSICS.BAKERY_DUNK_RADIUS * BALE_PHYSICS.BAKERY_DUNK_RADIUS) {
+              bakeryLocked = true;
+              farmWorld.updateThrowArcPreview(previewLaunch, { peerLocked: false, bakeryLocked: true });
+            }
           }
+          throwTargetHint = peerLocked ? 'peer' : hoopLocked ? 'hoop' : bakeryLocked ? 'bakery' : '';
         }
-        throwTargetHint = peerLocked ? 'peer' : bakeryLocked ? 'bakery' : '';
+        ui.updateThrowHud({ visible: true, chargeNorm: chNorm, targetHint: throwTargetHint });
+      } else {
+        fpRig?.setThrowCharge(0);
+        throwTargetHint = '';
+        farmWorld.clearThrowArcPreview();
+        ui.updateThrowHud({ visible: false });
       }
-      ui.updateThrowHud({ visible: isChargingThrow, chargeNorm: chNorm, targetHint: throwTargetHint });
     } else {
       throwTargetHint = '';
       farmWorld.clearThrowArcPreview();
@@ -3423,7 +3452,9 @@ async function boot() {
       const px = playerCtrl?.position?.x || 0;
       const pz = playerCtrl?.position?.z || 0;
       const movedSq = (px - _lastShadowX) ** 2 + (pz - _lastShadowZ) ** 2;
-      if (_shadowUpdateAccum >= 0.042 || movedSq > 0.14) {
+      const shInterval = isTouchDevice ? 0.085 : 0.042;
+      const shMoveSq = isTouchDevice ? 0.45 : 0.14;
+      if (_shadowUpdateAccum >= shInterval || movedSq > shMoveSq) {
         _shadowUpdateAccum = 0;
         _lastShadowX = px;
         _lastShadowZ = pz;

@@ -25,12 +25,20 @@ export function isPerfOverlayEnabled(searchStr = (typeof window !== 'undefined' 
   }
 }
 
-function createLegacyWebGLRenderer() {
-  const attempts = [
-    { antialias: true, powerPreference: 'high-performance' },
-    { antialias: false, powerPreference: 'default', failIfMajorPerformanceCaveat: false },
-    { antialias: false }
-  ];
+function createLegacyWebGLRenderer(isMobile = false) {
+  // v3.9.0: На мобильных tile-based GPU (Mali-G57 MC2 и др.) 4x MSAA сжирает 30-45% fill-rate;
+  // при мультяшных обводках и DPR >= 1.2 отключение MSAA даёт мощный прирост FPS без потери чёткости.
+  const attempts = isMobile
+    ? [
+        { antialias: false, powerPreference: 'high-performance' },
+        { antialias: false, powerPreference: 'default', failIfMajorPerformanceCaveat: false },
+        { antialias: false }
+      ]
+    : [
+        { antialias: true, powerPreference: 'high-performance' },
+        { antialias: false, powerPreference: 'default', failIfMajorPerformanceCaveat: false },
+        { antialias: false }
+      ];
   let lastErr = null;
   for (const opts of attempts) {
     try {
@@ -126,6 +134,7 @@ export async function createRendererContext({
   const errors = [];
 
   const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || '') : '';
+  const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
   const isFirefoxMobile = /Firefox/i.test(ua) && /Android|Mobile/i.test(ua);
   const isAndroidWebView = /Android/i.test(ua) && /; wv\)/i.test(ua);
 
@@ -161,7 +170,7 @@ export async function createRendererContext({
         backendId = 'webgl2';
         break;
       } else {
-        renderer = createLegacyWebGLRenderer();
+        renderer = createLegacyWebGLRenderer(isMobile);
         backendId = 'legacy';
         break;
       }
@@ -192,7 +201,7 @@ export async function createRendererContext({
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.06;
   renderer.shadowMap.enabled = !!shadowsEnabled;
-  renderer.shadowMap.type = isNodeRenderer ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = (isNodeRenderer || isMobile) ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
   if (container && renderer.domElement) {
     container.innerHTML = '';

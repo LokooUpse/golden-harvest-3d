@@ -167,9 +167,9 @@ export function buildBasketballHoop360(makeMat, textures300, outlineMgr, worldPo
     }
   }
 
-  // 5. Пружинное оранжевое кольцо + 12 крючков (статичные)
+  // 5. Пружинное оранжевое кольцо + 12 крючков (статичные, увеличенный фермерский диаметр под тюк сена)
   const rimY = boardCenterY - 0.34;
-  const rimRadius = 0.33;
+  const rimRadius = 0.42;
   const rimCenterZ = boardZ + bd * 0.5 + 0.11 + rimRadius;
 
   const mountPlate = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.18, 0.028), rimOrangeMat);
@@ -200,10 +200,10 @@ export function buildBasketballHoop360(makeMat, textures300, outlineMgr, worldPo
   staticGroup.add(rimTorus);
 
   const numHooks = 12;
-  const netH = 0.46;
+  const netH = 0.52;
   const rTop = rimRadius - 0.015;
-  const rMid = 0.195;
-  const rBot = 0.225;
+  const rMid = 0.265;
+  const rBot = 0.295;
 
   for (let i = 0; i < numHooks; i++) {
     const a0 = (i / numHooks) * Math.PI * 2.0;

@@ -1032,7 +1032,13 @@ export class GameStateStore {
     const s = this.state;
     const val = Math.max(1, Math.floor(fishValue || 1));
     s.fishInventory = (s.fishInventory || 0) + val;
+    if (!Array.isArray(s.unlockedRecipes)) s.unlockedRecipes = ['country_loaf', 'fish_pie'];
+    if (!s.unlockedRecipes.includes('fish_pie')) s.unlockedRecipes.push('fish_pie');
     const f = this._ensureFishingState();
+    f.rodOwned = true;
+    if (!f.fishOrder && (f.fishOrderCooldown || 0) <= 0) {
+      f.fishOrder = generateFishOrder(s.season || 1, s.upgrades);
+    }
     f.totalCaught = (f.totalCaught || 0) + 1;
     const w = Math.max(0, Number(weightKg) || 0);
     if (w > (f.bestWeightKg || 0)) {

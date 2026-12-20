@@ -268,11 +268,13 @@ function createWildflowerGeometry(petalHex, centerHex) {
 }
 
 export class WheatField {
-  constructor(scene, rendererCtx, textures, targetCount = 11000) {
+  constructor(scene, rendererCtx, textures, targetCount = 11000, isMobile = false) {
     this.scene = scene;
     this.rendererCtx = rendererCtx;
     this.textures = textures;
     this.targetCount = targetCount;
+    this.isMobile = Boolean(isMobile);
+    this._lodSwitchDistSq = this.isMobile ? (32 * 32) : LOD_SWITCH_DIST_SQ;
 
     this.variantGeometries = createWheatVariantGeometries();
     this.lodGeometry = createDistantLodGeometry();
@@ -1171,7 +1173,7 @@ export class WheatField {
       const ch = this.chunks[c];
       const dx = ch.cx - playerPos.x;
       const dz = ch.cz - playerPos.z;
-      const shouldBeFar = (dx * dx + dz * dz) > LOD_SWITCH_DIST_SQ;
+      const shouldBeFar = (dx * dx + dz * dz) > this._lodSwitchDistSq;
       if (shouldBeFar !== ch.isFar) {
         ch.isFar = shouldBeFar;
         for (let j = 0; j < ch.lodMeshes.length; j++) {
