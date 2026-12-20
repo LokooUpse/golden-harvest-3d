@@ -15,6 +15,13 @@ import { buildFieldChest370, buildFieldHayBale370, buildDestructibleSandcastle37
 import { buildBeachAndLake350 } from './BeachLake350.js';
 import { buildBasketballHoop360, createTvScoreboard360 } from './BasketballHoop360.js';
 import { mergeStaticGroupByMaterial, freezeStaticMatrices } from '../render/StaticBatcher.js';
+import {
+  createHubDecorTextures395,
+  buildFlowerBedPlanter395,
+  buildFestivalPole395,
+  buildFairFlagsGroup395,
+  buildEveningGarlandsGroup395
+} from '../render/HubDecorModels395.js';
 import { buildNrg500_300, buildShop300, buildWell300 } from './Models300.js';
 import { buildArtifact300 } from './Artifacts300.js';
 import { buildFishermanChair310, buildBeerCooler310, buildFishingRod3States310, buildFishPie310 } from './Models310.js';
@@ -423,44 +430,51 @@ export class FarmWorld {
       { x: 0.0, z: 12.2, rot: 0.0 }
     ];
 
+    const allLanternBodies = new THREE.Group();
+    const sharedHaloMat = new THREE.MeshBasicMaterial({
+      color: 0xffc857,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
     for (let i = 0; i < posts.length; i++) {
       const p = posts[i];
       const built = buildHubLantern370((opts) => this._mat(opts), this.textures370);
       const g = built.group;
       g.position.set(p.x, 0, p.z);
       g.rotation.y = p.rot;
+      if (built.glassMat) built.glassMat.userData.noColorBatch = true;
+      allLanternBodies.add(g);
 
-      // Батчинг статики фонаря по материалам + единая обводка (64 меша -> ~6!)
-      mergeStaticGroupByMaterial(g, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+      const cosR = Math.cos(p.rot), sinR = Math.sin(p.rot);
+      const hx = p.x + 0.54 * cosR;
+      const hz = p.z - 0.54 * sinR;
 
-      const glassMat = built.glassMat;
-      const haloMat = new THREE.MeshBasicMaterial({
-        color: 0xffc857,
-        transparent: true,
-        opacity: 0.0,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending
-      });
-      const halo = new THREE.Mesh(haloGeo, haloMat);
-      halo.position.set(0.54, 2.34, 0);
+      const halo = new THREE.Mesh(haloGeo, sharedHaloMat);
+      halo.position.set(hx, 2.34, hz);
       halo.userData.noOutline = true;
       halo.userData.noShadow = true;
-      g.add(halo);
+      halo.matrixAutoUpdate = false;
+      halo.updateMatrix();
+      this.root.add(halo);
 
       const lampLight = new THREE.PointLight(0xffb347, 0, 14.5, 1.55);
-      lampLight.position.set(0.54, 2.15, 0);
-      g.add(lampLight);
+      lampLight.position.set(hx, 2.15, hz);
+      this.root.add(lampLight);
       this.lanternLights.push(lampLight);
 
-      this._addContactShadow(g, 0.52, 0.52, 0.035, 0, 0);
-      this.outlineMgr.addOutlineToGroup(g, 0.022);
+      this._addContactShadow(this.root, 0.52, 0.52, 0.035, p.x, p.z);
       // v3.8.3: Физическая коллизия каждого фонарного столба в хабе
       this.obstacles.push({ x: p.x, z: p.z, r: 0.34, baleR: 0.22, kind: 'lantern' });
-      freezeStaticMatrices(g);
-      this.root.add(g);
 
-      this.lanternGlowMeshes.push({ glassMat, haloMat, halo, phase: i * 1.3 });
+      this.lanternGlowMeshes.push({ glassMat: built.glassMat, haloMat: sharedHaloMat, halo, phase: i * 1.3 });
     }
+    // v3.9.3: Объединяем все 5 фонарей хаба в 1 статический батч + 1 общую обводку (60 мешей -> ~8!)
+    mergeStaticGroupByMaterial(allLanternBodies, { castShadowMinSize: 0.40, buildOutlineGeo: true });
+    this.outlineMgr.addOutlineToGroup(allLanternBodies, 0.022);
+    freezeStaticMatrices(allLanternBodies);
+    this.root.add(allLanternBodies);
   }
 
   _buildHubProps() {
@@ -553,7 +567,7 @@ export class FarmWorld {
     const headGeo = new THREE.SphereGeometry(0.11, 7, 5);
 
     const spots = [
-      [11.8, 5.2], [10.4, -7.8], [-9.2, 9.5], [-12.6, -2.1], [4.2, 12.6], [-4.5, -12.4]
+      [13.4, 6.2], [11.8, -8.8], [-10.5, 10.6], [-14.2, -2.4], [4.8, 14.0], [-5.2, -13.8]
     ];
     for (let i = 0; i < spots.length; i++) {
       const [dx, dz] = spots[i];
@@ -635,7 +649,7 @@ export class FarmWorld {
     // Только аккуратные камушки у основания зданий и травинки у колодца — не торчат из брусчатки!
     addRing(HUB_STATIONS.bakery.pos.x, HUB_STATIONS.bakery.pos.z, 3.85, 8, true);
     addRing(HUB_STATIONS.shop.pos.x, HUB_STATIONS.shop.pos.z, 3.15, 6, true);
-    addRing(-12.2, 2.2, 1.38, 6, false);
+    // v3.9.5: убраны пучки травы сквозь брусчатку у колодца — оставляем только аккуратные камушки
     addRing(-12.2, 2.2, 1.44, 7, true);
 
     for (let i = 0; i < 44; i++) {
@@ -1509,6 +1523,9 @@ export class FarmWorld {
     for (const [id, grp] of Object.entries(this.hubDecorGroups)) {
       grp.visible = set.has(id);
     }
+    if (this._hubFestivalPolesGrp) {
+      this._hubFestivalPolesGrp.visible = set.has('fair_flags') || set.has('evening_garlands');
+    }
   }
 
   _buildArtifactShowcase() {
@@ -1551,103 +1568,70 @@ export class FarmWorld {
   }
 
   _buildHubDecor() {
-    const poleMat = this._mat({ map: this.textures.wood, color: 0x7c4a24 });
-    const flagColors = [0xe63946, 0xffbe0b, 0x2a9d8f, 0x3a86ff, 0xff6b35];
-    const flagMats = flagColors.map((c) => this._mat({ color: c, side: THREE.DoubleSide }));
-    const ropeMat = this._mat({ color: 0x3a2414 });
+    // v3.9.5: Детализированные 3D-модели и текстуры декора хаба (общие столбы + флажки с канатом + дубовые клумбы + ретро-гирлянды)
+    if (!this.textures.hubDecor395) {
+      this.textures.hubDecor395 = createHubDecorTextures395();
+    }
+    const dTex = this.textures.hubDecor395;
+    const makeMat = (opts) => this._mat(opts);
 
-    // 1. Ярмарочные флажки над площадью
-    const flagsGrp = new THREE.Group();
     const poles = [
       [-9.5, -2.5], [9.5, -2.5], [-9.5, 9.2], [9.5, 9.2]
     ];
-    for (const [px, pz] of poles) {
-      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 5.2, 7), poleMat);
-      p.position.set(px, 2.6, pz);
-      flagsGrp.add(p);
-    }
     const spans = [[poles[0], poles[1]], [poles[2], poles[3]], [poles[0], poles[2]], [poles[1], poles[3]]];
-    const triGeo = new THREE.ConeGeometry(0.32, 0.56, 3);
-    triGeo.rotateX(Math.PI);
-    for (const [a, b] of spans) {
-      const steps = 11;
-      for (let i = 1; i < steps; i++) {
-        const t = i / steps;
-        const x = a[0] + (b[0] - a[0]) * t;
-        const z = a[1] + (b[1] - a[1]) * t;
-        const sag = Math.sin(t * Math.PI) * 0.85;
-        const flag = new THREE.Mesh(triGeo, flagMats[(i + Math.abs(Math.round(a[0]))) % flagMats.length]);
-        flag.position.set(x, 4.95 - sag, z);
-        flagsGrp.add(flag);
-      }
+
+    // Общие 4 резных столба (появляются при покупке флажков ИЛИ гирлянд, без дублирования)
+    const polesGrp = new THREE.Group();
+    const poleMats = {
+      poleWood: makeMat({ map: dTex.poleWood || this.textures.wood || null, color: 0xffffff }),
+      stone: makeMat({ color: 0x8c877c }),
+      iron: makeMat({ map: dTex.iron || null, color: dTex.iron ? 0xffffff : 0x333942 }),
+      brass: makeMat({ color: 0xebb938 })
+    };
+    for (const [px, pz] of poles) {
+      const pole = buildFestivalPole395(poleMats, 5.2);
+      pole.position.set(px, 0, pz);
+      polesGrp.add(pole);
     }
-    enableShadowsRecursive(flagsGrp, true, true);
-    this.outlineMgr.addOutlineToGroup(flagsGrp, 0.03);
+    mergeStaticGroupByMaterial(polesGrp, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
+    this.outlineMgr.addOutlineToGroup(polesGrp, 0.026);
+    freezeStaticMatrices(polesGrp);
+    polesGrp.visible = false;
+    this.root.add(polesGrp);
+    this._hubFestivalPolesGrp = polesGrp;
+
+    // 1. Ярмарочные флажки на плетёном провисшем канате
+    const flagsGrp = buildFairFlagsGroup395(makeMat, this.textures, [], spans);
+    mergeStaticGroupByMaterial(flagsGrp, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
+    this.outlineMgr.addOutlineToGroup(flagsGrp, 0.022);
+    freezeStaticMatrices(flagsGrp);
     flagsGrp.visible = false;
     this.root.add(flagsGrp);
     this.hubDecorGroups.fair_flags = flagsGrp;
 
-    // 2. Цветущие клумбы с подсолнухами вокруг колодца и пекарни
+    // 2. Цветущие дубовые клумбы с подсолнухами, тюльпанами и ромашками (сдвинуты с прохода к пекарне)
     const bedsGrp = new THREE.Group();
-    const boxWood = this._mat({ map: this.textures.wood, color: 0xa46634 });
-    const soilMat = this._mat({ color: 0x5c3a1e });
-    const stemMat = this._mat({ color: 0x3a8d3c });
-    const petalMat = this._mat({ color: 0xffca28 });
-    const centerMat = this._mat({ color: 0x4e2a0e });
-    const pinkMat = this._mat({ color: 0xff6b8b });
-
-    const bedCoords = [[-4.8, 3.6], [4.8, 3.6], [-7.5, -1.8], [7.2, 6.2]];
-    for (const [bx, bz] of bedCoords) {
-      const planter = new THREE.Group();
+    const bedCoords = [[-6.0, 2.0], [5.8, 2.2], [-8.2, -1.6], [7.8, 5.8]];
+    bedCoords.forEach(([bx, bz], idx) => {
+      const planter = buildFlowerBedPlanter395(makeMat, this.textures, idx);
       planter.position.set(bx, 0, bz);
-      const tub = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.68, 0.52, 9), boxWood);
-      tub.position.y = 0.26;
-      planter.add(tub);
-      const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.76, 0.08, 9), soilMat);
-      soil.position.y = 0.50;
-      planter.add(soil);
-      for (let f = 0; f < 5; f++) {
-        const ang = (f / 5) * Math.PI * 2;
-        const r = f === 0 ? 0.0 : 0.38;
-        const h = f === 0 ? 0.72 : 0.45 + (f % 2) * 0.14;
-        const st = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, h, 5), stemMat);
-        st.position.set(Math.cos(ang) * r, 0.52 + h * 0.5, Math.sin(ang) * r);
-        planter.add(st);
-        const head = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.05, 8), f % 2 === 0 ? petalMat : pinkMat);
-        head.rotation.x = Math.PI * 0.35;
-        head.position.set(Math.cos(ang) * r, 0.54 + h, Math.sin(ang) * r);
-        planter.add(head);
-        const ctr = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 6), centerMat);
-        ctr.position.set(Math.cos(ang) * r, 0.54 + h, Math.sin(ang) * r + 0.03);
-        planter.add(ctr);
-      }
       bedsGrp.add(planter);
-    }
-    enableShadowsRecursive(bedsGrp, true, true);
-    this.outlineMgr.addOutlineToGroup(bedsGrp, 0.028);
+    });
+    mergeStaticGroupByMaterial(bedsGrp, { castShadowMinSize: 0.45, buildOutlineGeo: true });
+    this.outlineMgr.addOutlineToGroup(bedsGrp, 0.020);
+    freezeStaticMatrices(bedsGrp);
     bedsGrp.visible = false;
     this.root.add(bedsGrp);
     this.hubDecorGroups.flower_beds = bedsGrp;
 
-    // 3. Вечерние гирлянды (тёплые лампочки на проводах над хабом)
-    const garGrp = new THREE.Group();
-    const bulbGeo = new THREE.SphereGeometry(0.14, 7, 7);
-    const bulbMat = this._mat({ color: 0xffe082, emissive: 0xffa726, emissiveIntensity: 0.95 });
-    for (const [a, b] of spans) {
-      const steps = 9;
-      for (let i = 1; i < steps; i++) {
-        const t = i / steps;
-        const x = a[0] + (b[0] - a[0]) * t;
-        const z = a[1] + (b[1] - a[1]) * t;
-        const sag = Math.sin(t * Math.PI) * 0.95;
-        const bulb = new THREE.Mesh(bulbGeo, bulbMat);
-        bulb.position.set(x, 4.65 - sag, z);
-        bulb.userData.noOutline = true;
-        bulb.userData.noShadow = true;
-        garGrp.add(bulb);
-        this.garlandBulbs.push(bulb);
-      }
-    }
+    // 3. Вечерние ретро-гирлянды на тёмном кабеле с лампами Эдисона
+    const garBuilt = buildEveningGarlandsGroup395(makeMat, this.textures, spans, { includePoles: false });
+    const garGrp = garBuilt.group;
+    this.garlandBulbs.push(...garBuilt.bulbMeshes);
+    this._garlandBulbMat = garBuilt.bulbMat;
+    mergeStaticGroupByMaterial(garGrp, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
+    this.outlineMgr.addOutlineToGroup(garGrp, 0.018);
+    freezeStaticMatrices(garGrp);
     garGrp.visible = false;
     this.root.add(garGrp);
     this.hubDecorGroups.evening_garlands = garGrp;
@@ -1768,12 +1752,13 @@ export class FarmWorld {
   }
 
   _buildParkedVehicles() {
-    // v2.8.0: Мини-трактор «Колосок»
+    // v2.8.0 + v3.9.3: Мини-трактор «Колосок» (полный статический батчинг с сохранением paintMat для скинов)
     const trBuilt = buildTractor280((opts) => this._mat(opts), this.textures280, 'classic_red');
     const tr = trBuilt.group;
+    if (trBuilt.paintMat) trBuilt.paintMat.userData.noColorBatch = true;
+    mergeStaticGroupByMaterial(tr, { castShadowMinSize: 0.45, buildOutlineGeo: true });
     tr.position.copy(HUB_STATIONS.parkedTractor.pos);
     tr.rotation.y = Math.PI * 0.35;
-    enableShadowsRecursive(tr, true, true);
     this.outlineMgr.addOutlineToGroup(tr, 0.036);
     tr.visible = false;
     this.root.add(tr);
@@ -1781,12 +1766,13 @@ export class FarmWorld {
     this._parkedTractorPaintMat = trBuilt.paintMat;
     this.parkedTractorGroup = tr;
 
-    // v2.8.0: Комбайн «Колос-3000»
+    // v2.8.0 + v3.9.3: Комбайн «Колос-3000» (полный статический батчинг с сохранением paintMat для скинов)
     const cbBuilt = buildCombine280((opts) => this._mat(opts), this.textures280, 'classic_red');
     const cb = cbBuilt.group;
+    if (cbBuilt.paintMat) cbBuilt.paintMat.userData.noColorBatch = true;
+    mergeStaticGroupByMaterial(cb, { castShadowMinSize: 0.45, buildOutlineGeo: true });
     cb.position.copy(HUB_STATIONS.parkedCombine.pos);
     cb.rotation.y = -Math.PI * 0.35;
-    enableShadowsRecursive(cb, true, true);
     this.outlineMgr.addOutlineToGroup(cb, 0.042);
     cb.visible = false;
     this.root.add(cb);
@@ -1931,12 +1917,16 @@ export class FarmWorld {
     freezeStaticMatrices(wt);
     this.root.add(wt);
 
+    const millPlasterMat = this._mat({ color: 0xd9c5a3 });
     const dm = new THREE.Group();
-    dm.position.set(-100, 0, -24);
+    dm.position.set(-100, -0.5, -24);
     dm.rotation.y = Math.PI * 0.42;
-    const dmTower = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 4.2, 13, 8), whiteMat);
+    const dmTower = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 4.4, 14, 8), millPlasterMat);
     dmTower.position.y = 6.5;
     dm.add(dmTower);
+    const dmBand = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.8, 1.1, 8), woodMat);
+    dmBand.position.y = 4.2;
+    dm.add(dmBand);
     const dmRoof = new THREE.Mesh(new THREE.ConeGeometry(3.8, 4.2, 8), roofMat);
     dmRoof.position.y = 15.0;
     dm.add(dmRoof);
@@ -1961,12 +1951,16 @@ export class FarmWorld {
     ];
     for (const ms of hillMillSpots) {
       const hm = new THREE.Group();
-      hm.position.set(ms.x, 2.2, ms.z);
+      // v3.9.5: приземляем дальние мельницы на склон (было y=2.2 в воздухе!) и красим башню в тёплую штукатурку
+      hm.position.set(ms.x, -0.6, ms.z);
       hm.rotation.y = ms.rot;
       hm.scale.setScalar(ms.sc);
-      const tw = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 3.4, 11, 7), whiteMat);
-      tw.position.y = 5.5;
+      const tw = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 3.7, 13.5, 7), millPlasterMat);
+      tw.position.y = 5.8;
       hm.add(tw);
+      const hBand = new THREE.Mesh(new THREE.CylinderGeometry(2.9, 3.1, 0.9, 7), woodMat);
+      hBand.position.y = 4.0;
+      hm.add(hBand);
       const rf = new THREE.Mesh(new THREE.ConeGeometry(3.1, 3.5, 7), roofMat);
       rf.position.y = 12.6;
       hm.add(rf);
@@ -1978,6 +1972,8 @@ export class FarmWorld {
         arm.position.set(Math.sin((i * Math.PI) / 2) * 3.0, Math.cos((i * Math.PI) / 2) * 3.0, 0);
         hb.add(arm);
       }
+      mergeStaticGroupByMaterial(hm, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
+      mergeStaticGroupByMaterial(hb, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
       hm.add(hb);
       this.extraDistantBlades.push(hb);
       this.outlineMgr.addOutlineToGroup(hm, 0.18);
@@ -2345,7 +2341,7 @@ export class FarmWorld {
     wallGroup.remove(nrg);
     mergeStaticGroupByMaterial(wallGroup, { castShadowMinSize: 0.35 , buildOutlineGeo: true });
     wallGroup.add(nrg);
-    this._distanceCulledGroups.push({ group: wallGroup, x: wallInfo.x, z: wallInfo.z, maxDist: this.isMobile ? 58 : 82 });
+    this._distanceCulledGroups.push({ group: wallGroup, x: wallInfo.x, z: wallInfo.z, maxDist: this.isMobile ? 46 : 82 });
     this.root.add(wallGroup);
     this.obstacles.push({ x: wallInfo.x, z: wallInfo.z, r: wallInfo.collisionRadius });
 
@@ -3452,11 +3448,14 @@ export class FarmWorld {
     ];
     for (const s of specs) {
       const canvas = document.createElement('canvas');
-      canvas.width = 512;
-      canvas.height = 200;
+      canvas.width = 768;
+      canvas.height = 300;
       const ctx = canvas.getContext('2d');
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.anisotropy = Math.min(8, this.rendererCtx?.maxAnisotropy || 4);
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
         transparent: true,
@@ -3487,9 +3486,14 @@ export class FarmWorld {
 
   _redrawDiegeticSign(sign, { title, line1, line2 = '', accent = '#f6b728', progress = null }) {
     const { ctx, canvas, tex } = sign;
-    const W = canvas.width;
-    const H = canvas.height;
-    ctx.clearRect(0, 0, W, H);
+    const scaleX = canvas.width / 512;
+    const scaleY = canvas.height / 200;
+    const W = 512;
+    const H = 200;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.scale(scaleX, scaleY);
 
     // Мультяшная табличка с тёмной обводкой и тёплым фоном
     const r = 24;
@@ -3556,6 +3560,7 @@ export class FarmWorld {
       ctx.strokeStyle = '#1c120b';
       ctx.strokeRect(bx, by, bw, bh);
     }
+    ctx.restore();
     ctx.restore();
     tex.needsUpdate = true;
   }

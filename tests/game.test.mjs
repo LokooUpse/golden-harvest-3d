@@ -19,7 +19,7 @@ const gameStateMod = await import(
   toDataUrl('js/state/GameState.js', (src) => src.replace('../config/balance.js', balanceDataUrl))
 );
 
-console.log('Running Golden Harvest 3D v3.9.2 unit tests...');
+console.log('Running Golden Harvest 3D v3.9.5 unit tests...');
 
 // 1. Линейка инструментов, жёсткий ребаланс экономики и медленная техника
 assert.equal(balance.GAME_VERSION, '3.9.0');
@@ -692,13 +692,25 @@ assert.ok(mainSrc.includes("screenState === 'barn'"), 'Escape должен за�
   assert.equal(rain.root.visible, false, 'При нулевой интенсивности RainSystem скрывается');
   farmWorld.setWeather(0.0);
 
-  const wheatField = new WheatField(scene, rendererCtx, textures, 1200);
+  const wheatField = new WheatField(scene, rendererCtx, textures, 1200, true);
+  assert.equal(wheatField.stubbleCount, 0, 'Сначала 3D-стерня пуста');
+  assert.equal(wheatField.stubbleMesh.visible, false, 'Стерня скрыта до первого покоса');
+  assert.equal(wheatField.lodGeometry.index.count / 3, 18, 'Скульптурный LOD пшеницы должен быть 18 треуг.');
+  assert.equal(wheatField.stubbleGeometry.index.count / 3, 21, '3D-стерня должна быть 21 треуг.');
+  wheatField.update(0.016, new THREE.Vector3(0, 0, 0));
+  const hubDetailChunks = wheatField.chunks.filter((c) => !c.isFar).length;
+  assert.ok(hubDetailChunks >= 4 && hubDetailChunks <= 8, `Ожидалось 4..8 ближних чанков в хабе, получено ${hubDetailChunks}`);
   const mRes = wheatField.mowArea(20, 20, 1, 0, 4.0, 2.5, 50, { forceGolden: false });
-  assert.ok(mRes && typeof mRes.cutTufts === 'number');
+  assert.ok(mRes && typeof mRes.cutTufts === 'number' && mRes.cutTufts > 0);
+  assert.equal(wheatField.stubbleCount, wheatField.cutCount, 'stubbleCount должен совпадать с cutCount после покоса');
+  assert.equal(wheatField.stubbleMesh.visible, true, 'stubbleMesh должен стать видимым после покоса');
   const cRes = wheatField.cultivateArea(20, 20, 4.0);
   assert.ok(cRes && typeof cRes.cultivatedCount === 'number', 'cultivateArea должен работать без ReferenceError');
-  wheatField.update(15.0, 16.0, 20, 20, { x: 20, z: 20 });
+  for (let step = 0; step < 25; step++) wheatField.update(1.0, new THREE.Vector3(20, 0, 20));
+  assert.equal(wheatField.stubbleCount, wheatField.cutCount, 'swap-remove стерни при отрастании должен держать счётчики синхронными');
   wheatField.replantAll();
+  assert.equal(wheatField.stubbleCount, 0, 'replantAll должен очищать 3D-стерню');
+  assert.equal(wheatField.stubbleMesh.visible, false, 'replantAll должен скрывать stubbleMesh');
 
   // v2.8.3 Кооп-синхронизация поля пшеницы при разных пресетах плотности (Хост 6000 vs Гость 3800)
   const hostField = new WheatField(scene, rendererCtx, textures, 6000);
@@ -1002,7 +1014,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
     'Рыбацкие предметы не должны быть добавлены в v3.3.0 до отдельной команды');
 
   const swSrc = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swSrc.includes('golden-harvest-v3.9.2'), 'sw.js должен иметь CACHE_VERSION v3.9.2');
+  assert.ok(swSrc.includes('golden-harvest-v3.9.5'), 'sw.js должен иметь CACHE_VERSION v3.9.5');
   assert.ok(swSrc.includes('/assets/textures/'), 'sw.js должен кэшировать /assets/textures/');
 }
 
@@ -1370,7 +1382,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 }
 
 
-// --- v3.9.2: Проверка 3D-просмотрщика артефактов и описаний ---
+// --- v3.9.5: Проверка 3D-просмотрщика артефактов и описаний ---
 {
   for (const art of balance.ARTIFACTS) {
     assert.ok(typeof art.description === 'string' && art.description.length >= 30, `У артефакта ${art.id} должно быть описание`);
@@ -1385,7 +1397,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 }
 
 
-// --- v3.9.2: Этап 2 (детализированный тюк в руках, прицел только при зажатии, точная дуга, попадание в кольцо) ---
+// --- v3.9.5: Этап 2 (детализированный тюк в руках, прицел только при зажатии, точная дуга, попадание в кольцо) ---
 {
   const fpSrc = fs.readFileSync(new URL('../js/systems/FirstPersonRig.js', import.meta.url), 'utf8');
   assert.ok(fpSrc.includes('textures370 = null'), 'FirstPersonRig должен принимать textures370 для детализированного тюка');
@@ -1403,7 +1415,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 }
 
 
-// --- v3.9.2: Этап 3 (коллизии 5 фонарных столбов, компактный OBB магазина и стенда трофеев, аудит рыбалки) ---
+// --- v3.9.5: Этап 3 (коллизии 5 фонарных столбов, компактный OBB магазина и стенда трофеев, аудит рыбалки) ---
 {
   const fwSrc = fs.readFileSync(new URL('../js/world/FarmWorld.js', import.meta.url), 'utf8');
   assert.ok(fwSrc.includes("kind: 'lantern'"), 'Фонарные столбы должны иметь физическую коллизию');
@@ -1416,16 +1428,17 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 }
 
 
-// --- v3.9.2: Этап 4 (GPU-оптимизация под Mali-G57 / Infinix Hot 50 без потери качества) ---
+// --- v3.9.5: Этап 4 (GPU-оптимизация под Mali-G57 / Infinix Hot 50 без потери качества) ---
 {
   const rfSrc = fs.readFileSync(new URL('../js/render/RendererFactory.js', import.meta.url), 'utf8');
-  assert.ok(rfSrc.includes('createLegacyWebGLRenderer(isMobile)'), 'RendererFactory должен отключать 4x MSAA на мобильном Legacy WebGL');
+  assert.ok(rfSrc.includes('createLegacyWebGLRenderer(Boolean(antialias))'), 'RendererFactory должен передавать настройку antialias пользователя');
   assert.ok(rfSrc.includes('(isNodeRenderer || isMobile) ? THREE.PCFShadowMap'), 'Мобильный Legacy WebGL должен использовать быстрый PCFShadowMap');
 
   const mainSrc = fs.readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
   assert.ok(mainSrc.includes('isBudgetMobileGpu'), 'main.js должен учитывать Mali-G57/мобильные GPU в расчёте DPR');
   assert.ok(mainSrc.includes('const shInterval = isTouchDevice ? 0.16 : 0.042;'), 'Троттлинг shadowMap должен быть оптимизирован для мобильных');
-  assert.ok(mainSrc.includes('const mobileDprCap = isBudgetMobileGpu ? 1.25 : 1.5;'), 'Мобильные GPU сохраняют чёткий DPR 1.25 без пикселизации');
+  assert.ok(mainSrc.includes('const userMaxDpr = Math.max(0.75, Math.min(2.5, Number(cfg.maxDpr) || 1.5));'), 'main.js должен честно применять пользовательский ползунок чёткости (DPR)');
+  assert.ok(mainSrc.includes('settings.adaptiveDpr'), 'Адаптивное снижение чёткости должно быть опциональным');
   assert.ok(mainSrc.includes('mobileShadowCap'), 'Мобильные GPU должны ограничивать shadowMapSize до 1024');
   assert.ok(mainSrc.includes('effParallaxPbr'), 'Бюджетные мобильные GPU должны отключать тяжёлый parallaxPbr');
   const fwSrcOpt = fs.readFileSync(new URL('../js/world/FarmWorld.js', import.meta.url), 'utf8');
@@ -1436,7 +1449,19 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
   assert.ok(blSrc.includes('if (!root.visible) return;'), 'BeachLake350.update должен пропускать пересчёт волн, когда озеро скрыто по дистанции');
 
   const wfSrc = fs.readFileSync(new URL('../js/world/WheatField.js', import.meta.url), 'utf8');
-  assert.ok(wfSrc.includes('this._lodSwitchDistSq = this.isMobile ? (32 * 32) : LOD_SWITCH_DIST_SQ;'), 'WheatField должен использовать адаптивный LOD 32м на мобильных');
+  assert.ok(wfSrc.includes('LOD_EDGE_FAR_MOBILE = 27') && wfSrc.includes('edgeDistSq > thresholdSq'), 'WheatField должен использовать краевую дистанцию LOD с гистерезисом');
+  assert.ok(wfSrc.includes('createStubbleGeometry') && wfSrc.includes('this._addStubble(i)'), 'WheatField должен рендерить 3D-стерню вместо сплющенных колосьев');
+  assert.ok(wfSrc.includes('addSimpleEar') && wfSrc.includes('geo.computeVertexNormals()'), 'WheatField LOD должен использовать скульптурные колосья с вычисленными нормалями');
+
+  // v3.9.5: Детализированный декор хаба + исправление визуальных и HUD-багов
+  const hdSrc = fs.readFileSync(new URL('../js/render/HubDecorModels395.js', import.meta.url), 'utf8');
+  assert.ok(hdSrc.includes('buildFlowerBedPlanter395') && hdSrc.includes('buildFairFlagsGroup395') && hdSrc.includes('buildEveningGarlandsGroup395'), 'HubDecorModels395 должен экспортировать все 3 модели декора');
+  assert.ok(hdSrc.includes('createHubDecorTextures395'), 'HubDecorModels395 должен создавать детализированные текстуры');
+  assert.ok(fwSrcOpt.includes('this._hubFestivalPolesGrp') && fwSrcOpt.includes('millPlasterMat'), 'FarmWorld должен использовать общие столбы и приземлённые дальние мельницы');
+  assert.ok(!fwSrcOpt.includes('addRing(-12.2, 2.2, 1.38, 6, false)'), 'У колодца не должно быть травы сквозь брусчатку');
+  const uiSrc = fs.readFileSync(new URL('../js/ui/UIManager.js', import.meta.url), 'utf8');
+  assert.ok(uiSrc.includes("replace(/^Срочно:\\s*/i, '')"), 'UIManager не должен дублировать слово Срочно в бейдже');
+  assert.ok(mainSrc.includes('/^рынок\\b/i.test(mLbl)'), 'main.js не должен дублировать слово Рынок в тосте');
 }
 
-console.log('✅ All v3.9.2 unit + 3D smoke + static audit tests passed!');
+console.log('✅ All v3.9.5 unit + 3D smoke + static audit tests passed!');

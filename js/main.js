@@ -88,7 +88,7 @@ if ('serviceWorker' in navigator) {
   if (isLocal) {
     navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
   } else {
-    navigator.serviceWorker.register('./sw.js?v=3.9.2').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.9.5').catch(() => {});
   }
 }
 
@@ -962,7 +962,7 @@ async function boot() {
     },
     onOpenPause: () => {
       if (finaleCin.active || screenState === 'finale') return;
-      if (screenState === 'playing') {
+      if (screenState === 'playing' && settings.adaptiveDpr) {
         cancelBaleCharge();
         sound.play('ui_pause');
         screenState = 'pause';
@@ -1520,6 +1520,7 @@ async function boot() {
     mode: settings.rendererMode,
     container,
     shadowsEnabled: settings.shadows,
+    antialias: settings.antialias !== false,
     onDeviceLost: () => {
       persistFullSave();
       ui.showToast('Перезагрузка GPU — прогресс сохранён', 'warn');
@@ -1771,9 +1772,10 @@ async function boot() {
     const { w, h } = getViewportSize();
     lastViewportW = w;
     lastViewportH = h;
-    const mobileDprCap = isBudgetMobileGpu ? 1.25 : 1.5;
-    const cappedMaxDpr = Math.min(cfg.maxDpr || 2.0, isTouchDevice ? mobileDprCap : 2.0);
-    const dpr = Math.min(window.devicePixelRatio || 1, cappedMaxDpr) * (cfg.renderScale || 1.0) * adaptiveDprMult;
+    // v3.9.5: Честно применяем выбранную игроком «Чёткость картинки (DPR)» без скрытого урезания
+    const userMaxDpr = Math.max(0.75, Math.min(2.5, Number(cfg.maxDpr) || 1.5));
+    const effAdaptiveMult = cfg.adaptiveDpr ? adaptiveDprMult : 1.0;
+    const dpr = Math.min(window.devicePixelRatio || 1, userMaxDpr) * (cfg.renderScale || 1.0) * effAdaptiveMult;
     rendererCtx.renderer.setPixelRatio(Math.max(0.5, dpr));
     rendererCtx.renderer.setSize(w, h, false);
   }
@@ -2745,7 +2747,7 @@ async function boot() {
       if (marketStep.changed && screenState === 'playing') {
         const pct = Math.round((marketStep.market.multiplier - 1) * 100);
         const sign = pct > 0 ? `+${pct}%` : pct < 0 ? `${pct}%` : 'обычная';
-        ui.showToast(`Рынок: ${marketStep.market.label} (${sign})`, pct > 0 ? 'gold' : '');
+        const mLbl = marketStep.market.label || ''; ui.showToast((/^рынок\b/i.test(mLbl) ? `${mLbl} (${sign})` : `Рынок: ${mLbl} (${sign})`), pct > 0 ? 'gold' : '');
       }
 
       const bakeRes = store.stepBakery(rawDt);

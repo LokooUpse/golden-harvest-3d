@@ -25,17 +25,17 @@ export function isPerfOverlayEnabled(searchStr = (typeof window !== 'undefined' 
   }
 }
 
-function createLegacyWebGLRenderer(isMobile = false) {
-  // v3.9.0: На мобильных tile-based GPU (Mali-G57 MC2 и др.) 4x MSAA сжирает 30-45% fill-rate;
-  // при мультяшных обводках и DPR >= 1.2 отключение MSAA даёт мощный прирост FPS без потери чёткости.
-  const attempts = isMobile
+function createLegacyWebGLRenderer(wantAntialias = true) {
+  // v3.9.3: Пользователь сам управляет сглаживанием (MSAA) в Настройках графики.
+  const attempts = wantAntialias
     ? [
-        { antialias: false, powerPreference: 'high-performance' },
+        { antialias: true, powerPreference: 'high-performance' },
+        { antialias: true, powerPreference: 'default', failIfMajorPerformanceCaveat: false },
         { antialias: false, powerPreference: 'default', failIfMajorPerformanceCaveat: false },
         { antialias: false }
       ]
     : [
-        { antialias: true, powerPreference: 'high-performance' },
+        { antialias: false, powerPreference: 'high-performance' },
         { antialias: false, powerPreference: 'default', failIfMajorPerformanceCaveat: false },
         { antialias: false }
       ];
@@ -97,7 +97,7 @@ function getCapabilitiesInfo(renderer, isNodeRenderer) {
   return { maxAnisotropy, maxTextureSize };
 }
 
-async function tryInitWebGPURenderer(forceWebGL) {
+async function tryInitWebGPURenderer(forceWebGL, antialias = true) {
   const webgpuMod = await import('three/webgpu');
   const WebGPURendererCtor = webgpuMod.WebGPURenderer;
   if (!WebGPURendererCtor) throw new Error('WebGPURenderer не найден в three/webgpu');
@@ -111,7 +111,7 @@ async function tryInitWebGPURenderer(forceWebGL) {
   }
 
   const renderer = new WebGPURendererCtor({
-    antialias: true,
+    antialias: Boolean(antialias),
     powerPreference: 'high-performance',
     forceWebGL: !!forceWebGL
   });
@@ -125,6 +125,7 @@ export async function createRendererContext({
   mode = 'auto',
   container = null,
   shadowsEnabled = true,
+  antialias = true,
   onDeviceLost = null,
   onDeviceRestored = null
 } = {}) {
@@ -158,19 +159,19 @@ export async function createRendererContext({
   for (const step of attempts) {
     try {
       if (step === 'webgpu') {
-        const res = await tryInitWebGPURenderer(false);
+        const res = await tryInitWebGPURenderer(false, antialias);
         renderer = res.renderer;
         webgpuMod = res.webgpuMod;
         backendId = res.actuallyWebGPU ? 'webgpu' : 'webgl2';
         break;
       } else if (step === 'webgl2') {
-        const res = await tryInitWebGPURenderer(true);
+        const res = await tryInitWebGPURenderer(true, antialias);
         renderer = res.renderer;
         webgpuMod = res.webgpuMod;
         backendId = 'webgl2';
         break;
       } else {
-        renderer = createLegacyWebGLRenderer(isMobile);
+        renderer = createLegacyWebGLRenderer(Boolean(antialias));
         backendId = 'legacy';
         break;
       }

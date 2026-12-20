@@ -253,7 +253,10 @@ export class UIManager {
     bindSetting('set-timeOfDay', 'timeOfDay', (e) => e.value);
     bindSetting('set-weatherMode', 'weatherMode', (e) => e.value);
     bindSetting('set-renderer', 'rendererMode', (e) => e.value, true);
+    bindSetting('set-maxDpr', 'maxDpr', (e) => parseFloat(e.value));
     bindSetting('set-renderScale', 'renderScale', (e) => parseFloat(e.value));
+    bindSetting('set-antialias', 'antialias', (e) => e.checked, true);
+    bindSetting('set-adaptiveDpr', 'adaptiveDpr', (e) => e.checked);
     bindSetting('set-wheatDensity', 'wheatDensity', (e) => e.value);
     bindSetting('set-windQuality', 'windQuality', (e) => e.value);
     bindSetting('set-particles', 'particles', (e) => e.value);
@@ -450,7 +453,10 @@ export class UIManager {
     setVal('set-timeOfDay', settings.timeOfDay);
     setVal('set-weatherMode', settings.weatherMode || 'auto');
     setVal('set-renderer', settings.rendererMode);
+    setVal('set-maxDpr', settings.maxDpr ?? 1.5);
     setVal('set-renderScale', settings.renderScale);
+    setVal('set-antialias', settings.antialias !== false);
+    setVal('set-adaptiveDpr', Boolean(settings.adaptiveDpr));
     setVal('set-wheatDensity', settings.wheatDensity);
     setVal('set-windQuality', settings.windQuality);
     setVal('set-particles', settings.particles);
@@ -486,6 +492,7 @@ export class UIManager {
       const el = document.getElementById(id);
       if (el) el.textContent = txt;
     };
+    setText('val-maxDpr', `${Number(settings.maxDpr ?? 1.5).toFixed(2)}x`);
     setText('val-renderScale', `${Math.round(settings.renderScale * 100)}%`);
     setText('val-outlineThickness', `${settings.outlineThickness.toFixed(1)}x`);
     setText('val-fov', `${settings.fov}°`);
@@ -656,7 +663,7 @@ export class UIManager {
       const mm = Math.floor(tSec / 60);
       const ss = String(tSec % 60).padStart(2, '0');
       const streakPart = (state.orderStreak || 0) > 0 ? ` · Серия ${state.orderStreak}` : '';
-      urgentTxt = `Срочно ${mm}:${ss} · ${Math.floor(urg.progress)}/${urg.target} (${urg.title}, +${urg.reward}${streakPart})`;
+      const cleanTitle = String(urg.title || '').replace(/^Срочно:\s*/i, ''); urgentTxt = `Срочно ${mm}:${ss} · ${Math.floor(urg.progress)}/${urg.target} (${cleanTitle}, +${urg.reward}${streakPart})`;
     }
     if (this._cache.urgentTxt !== urgentTxt) {
       this._cache.urgentTxt = urgentTxt;

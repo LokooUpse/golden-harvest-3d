@@ -23,14 +23,18 @@ function isInsideFieldIsland(x, z) {
 export const FIELD_HALF_SIZE = 86;
 const CHUNK_DIM = 6;
 const CHUNK_SIZE = (FIELD_HALF_SIZE * 2) / CHUNK_DIM;
-const LOD_SWITCH_DIST_SQ = 48 * 48;
+const CHUNK_HALF_SIZE = CHUNK_SIZE * 0.5;
+const LOD_EDGE_FAR_DESKTOP = 38;
+const LOD_EDGE_DETAIL_DESKTOP = 36;
+const LOD_EDGE_FAR_MOBILE = 27;
+const LOD_EDGE_DETAIL_MOBILE = 25;
 const CELL_SIZE = 3.0;
 const GRID_DIM = Math.ceil((FIELD_HALF_SIZE * 2) / CELL_SIZE);
-const STUBBLE_SCALE_Y = 0.14;
 // Авто-восстановление отключено в v1.5.0: скошенная пшеница остаётся стернёй до ручного пересева / Нового сезона.
 
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
+const _swapMat = new THREE.Matrix4();
 
 function buildStylizedWheatVariant(stalkSpecs) {
   const positions = [];
@@ -133,28 +137,144 @@ function buildStylizedWheatVariant(stalkSpecs) {
 }
 
 function createDistantLodGeometry() {
-  const hw = 0.22;
-  const h = 1.32;
-  const positions = [
-    -hw, 0, 0,  hw, 0, 0,  -hw * 0.85, h, 0,  hw * 0.85, h, 0,
-    0, 0, -hw,  0, 0, hw,  0, h, -hw * 0.85,  0, h, hw * 0.85
-  ];
-  const normals = [
-    0, 0.95, 0.3,  0, 0.95, 0.3,  0, 0.95, 0.3,  0, 0.95, 0.3,
-    0.3, 0.95, 0,  0.3, 0.95, 0,  0.3, 0.95, 0,  0.3, 0.95, 0
-  ];
-  const uvs = [
-    0, 0,  1, 0,  0, 1,  1, 1,
-    0, 0,  1, 0,  0, 1,  1, 1
-  ];
-  const indices = [0, 1, 2, 1, 3, 2, 4, 5, 6, 5, 7, 6];
+  // Скульптурный облегчённый LOD (18 треуг.): те же изогнутые сужающиеся колосья и computeVertexNormals(),
+  // что у ближней пшеницы — без плоских жёлтых «заборов» и резкого перепада яркости на стыке чанков.
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  let vOff = 0;
+
+  const addSimpleEar = ({ ox, oz, rotY, h, lean, earBulge, planes }) => {
+    const cosR = Math.cos(rotY);
+    const sinR = Math.sin(rotY);
+    const rings = [
+      { y: 0.00, w: 0.044, bend: 0.00, v: 0.00 },
+      { y: 0.46, w: 0.036, bend: 0.06, v: 0.45 },
+      { y: 0.76, w: 0.112 * earBulge, bend: 0.24, v: 0.76 },
+      { y: 1.04, w: 0.014, bend: 0.44, v: 1.00 }
+    ];
+
+    for (let plane = 0; plane < planes; plane++) {
+      const pAngle = rotY + plane * (Math.PI * 0.5);
+      const px = Math.cos(pAngle);
+      const pz = Math.sin(pAngle);
+      const baseIdx = vOff;
+
+      for (let r = 0; r < rings.length; r++) {
+        const rg = rings[r];
+        const cy = rg.y * h;
+        const bx = ox + cosR * rg.bend * lean;
+        const bz = oz + sinR * rg.bend * lean;
+        const hw = rg.w;
+        positions.push(bx - px * hw, cy, bz - pz * hw);
+        uvs.push(0.0, rg.v);
+        positions.push(bx + px * hw, cy, bz + pz * hw);
+        uvs.push(1.0, rg.v);
+        vOff += 2;
+      }
+
+      for (let r = 0; r < rings.length - 1; r++) {
+        const a = baseIdx + r * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+  };
+
+  addSimpleEar({ ox: -0.09, oz: -0.04, rotY: 0.5, h: 1.32, lean: 0.72, earBulge: 1.08, planes: 2 });
+  addSimpleEar({ ox: 0.11, oz: 0.06, rotY: 2.8, h: 1.22, lean: 0.68, earBulge: 1.04, planes: 1 });
+
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
+  geo.computeVertexNormals();
   geo.computeBoundingSphere();
   return geo;
+}
+
+/**
+ * Аккуратная 3D-стерня (3 коротких срезанных соломенных стебля с ровным срезом сверху) —
+ * заменяет сплющенные в блины колосья на скошенной пашне.
+ */
+function createStubbleGeometry() {
+  const positions = [];
+  const colors = [];
+  const indices = [];
+  let vOff = 0;
+
+  const rootCol = new THREE.Color('#745727');
+  const midCol = new THREE.Color('#c5973a');
+  const cutCapCol = new THREE.Color('#e3c162');
+
+  const stubs = [
+    { ox: -0.075, oz: -0.045, h: 0.22, tx: -0.04, tz: -0.025, rB: 0.028, rT: 0.019, rot: 0.2 },
+    { ox: 0.082, oz: -0.032, h: 0.18, tx: 0.045, tz: -0.018, rB: 0.026, rT: 0.018, rot: 1.3 },
+    { ox: 0.008, oz: 0.074, h: 0.20, tx: 0.012, tz: 0.044, rB: 0.027, rT: 0.018, rot: 2.4 }
+  ];
+
+  const sides = 3;
+  for (const st of stubs) {
+    const baseIdx = vOff;
+    for (let k = 0; k < sides; k++) {
+      const a = st.rot + (k / sides) * Math.PI * 2;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      // Нижнее кольцо (у корня)
+      positions.push(st.ox + ca * st.rB, 0, st.oz + sa * st.rB);
+      colors.push(rootCol.r, rootCol.g, rootCol.b);
+      // Верхнее кольцо (у среза)
+      positions.push(st.ox + st.tx + ca * st.rT, st.h, st.oz + st.tz + sa * st.rT);
+      colors.push(midCol.r, midCol.g, midCol.b);
+      vOff += 2;
+    }
+    for (let k = 0; k < sides; k++) {
+      const kn = (k + 1) % sides;
+      const b0 = baseIdx + k * 2;
+      const t0 = b0 + 1;
+      const b1 = baseIdx + kn * 2;
+      const t1 = b1 + 1;
+      indices.push(b0, b1, t0, b1, t1, t0);
+    }
+    // Ровный срез сверху
+    const capIdx = vOff;
+    for (let k = 0; k < sides; k++) {
+      const a = st.rot + (k / sides) * Math.PI * 2;
+      positions.push(st.ox + st.tx + Math.cos(a) * st.rT, st.h, st.oz + st.tz + Math.sin(a) * st.rT);
+      colors.push(cutCapCol.r, cutCapCol.g, cutCapCol.b);
+      vOff += 1;
+    }
+    indices.push(capIdx, capIdx + 1, capIdx + 2);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function createStubbleMaterial(rendererCtx, textures) {
+  if (rendererCtx?.isNodeRenderer && rendererCtx.webgpuMod?.MeshToonNodeMaterial) {
+    try {
+      return new rendererCtx.webgpuMod.MeshToonNodeMaterial({
+        gradientMap: textures.gradientMap,
+        vertexColors: true,
+        side: THREE.FrontSide
+      });
+    } catch (_) {
+      // fallback below
+    }
+  }
+  return new THREE.MeshToonMaterial({
+    gradientMap: textures.gradientMap,
+    vertexColors: true,
+    side: THREE.FrontSide
+  });
 }
 
 function createWheatVariantGeometries() {
@@ -274,16 +394,26 @@ export class WheatField {
     this.textures = textures;
     this.targetCount = targetCount;
     this.isMobile = Boolean(isMobile);
-    this._lodSwitchDistSq = this.isMobile ? (32 * 32) : LOD_SWITCH_DIST_SQ;
+    const farDist = this.isMobile ? LOD_EDGE_FAR_MOBILE : LOD_EDGE_FAR_DESKTOP;
+    const detailDist = this.isMobile ? LOD_EDGE_DETAIL_MOBILE : LOD_EDGE_DETAIL_DESKTOP;
+    this._lodEnterFarSq = farDist * farDist;
+    this._lodEnterDetailSq = detailDist * detailDist;
 
     this.variantGeometries = createWheatVariantGeometries();
     this.lodGeometry = createDistantLodGeometry();
+    this.stubbleGeometry = createStubbleGeometry();
+    this.stubbleMaterial = createStubbleMaterial(rendererCtx, textures);
     this.poppyGeometry = createWildflowerGeometry('#e63946', '#1f1410');
     this.cornflowerGeometry = createWildflowerGeometry('#3b82f6', '#fde047');
 
     this.shaderBundle = createWheatFieldMaterial(rendererCtx, textures, { isGolden: false });
     this.goldenShaderBundle = createWheatFieldMaterial(rendererCtx, textures, { isGolden: true });
     this.wildflowerBundle = createWildflowerMaterial(rendererCtx, textures);
+
+    this.stubbleMesh = null;
+    this.stubbleSlot = null;
+    this.stubbleOwners = null;
+    this.stubbleCount = 0;
 
     this.chunkGroup = new THREE.Group();
     this.scene.add(this.chunkGroup);
@@ -354,6 +484,12 @@ export class WheatField {
     }
     this.flowerMeshes.length = 0;
     this.flowerData.length = 0;
+
+    if (this.stubbleMesh) {
+      this.chunkGroup.remove(this.stubbleMesh);
+      this.stubbleMesh.dispose?.();
+      this.stubbleMesh = null;
+    }
 
     const area = (FIELD_HALF_SIZE * 2) * (FIELD_HALF_SIZE * 2) - Math.PI * HUB_CLEAR_RADIUS * HUB_CLEAR_RADIUS;
     const step = Math.max(0.92, Math.sqrt(area / Math.max(3500, targetCount)));
@@ -576,6 +712,19 @@ export class WheatField {
       this.chunkGroup.add(instMesh);
     }
 
+    // Компактный InstancedMesh для 3D-стерни (0 вызовов, пока ничего не скошено; 1 вызов на всё поле)
+    this.stubbleSlot = new Int32Array(this.count);
+    this.stubbleSlot.fill(-1);
+    this.stubbleOwners = new Int32Array(this.count);
+    this.stubbleCount = 0;
+    this.stubbleMesh = new THREE.InstancedMesh(this.stubbleGeometry, this.stubbleMaterial, Math.max(1, this.count));
+    this.stubbleMesh.count = 0;
+    this.stubbleMesh.visible = false;
+    this.stubbleMesh.castShadow = false;
+    this.stubbleMesh.receiveShadow = true;
+    this.stubbleMesh.frustumCulled = false;
+    this.chunkGroup.add(this.stubbleMesh);
+
     // Строим разноцветные полевые цветы (красные маки и синие васильки)
     this._buildWildflowers(rand);
   }
@@ -673,12 +822,51 @@ export class WheatField {
     return out;
   }
 
+  _addStubble(i) {
+    if (!this.stubbleMesh || !this.stubbleSlot) return;
+    if (this.stubbleSlot[i] >= 0) return;
+    const slot = this.stubbleCount++;
+    this.stubbleSlot[i] = slot;
+    this.stubbleOwners[slot] = i;
+    const s = this.baseScale[i];
+    _dummy.position.set(this.posX[i], 0, this.posZ[i]);
+    _dummy.rotation.set(0, this.rotY[i], 0);
+    _dummy.scale.set(s, s, s);
+    _dummy.updateMatrix();
+    this.stubbleMesh.setMatrixAt(slot, _dummy.matrix);
+    this.stubbleMesh.count = this.stubbleCount;
+    this.stubbleMesh.visible = true;
+    this._dirtyMeshes.add(this.stubbleMesh);
+  }
+
+  _removeStubble(i) {
+    if (!this.stubbleMesh || !this.stubbleSlot) return;
+    const slot = this.stubbleSlot[i];
+    if (slot < 0) return;
+    const lastSlot = --this.stubbleCount;
+    if (slot !== lastSlot) {
+      const movedIdx = this.stubbleOwners[lastSlot];
+      this.stubbleMesh.getMatrixAt(lastSlot, _swapMat);
+      this.stubbleMesh.setMatrixAt(slot, _swapMat);
+      this.stubbleOwners[slot] = movedIdx;
+      this.stubbleSlot[movedIdx] = slot;
+    }
+    this.stubbleSlot[i] = -1;
+    this.stubbleMesh.count = this.stubbleCount;
+    this.stubbleMesh.visible = this.stubbleCount > 0;
+    this._dirtyMeshes.add(this.stubbleMesh);
+  }
+
   _setTuftMatrix(i, standing) {
     const s = this.baseScale[i];
     _dummy.position.set(this.posX[i], 0, this.posZ[i]);
     _dummy.rotation.set(0, this.rotY[i], 0);
-    if (standing) _dummy.scale.set(s, s, s);
-    else { _dummy.position.y = -0.02; _dummy.scale.set(s * 1.08, STUBBLE_SCALE_Y * 1.15, s * 1.08); }
+    if (standing) {
+      _dummy.scale.set(s, s, s);
+    } else {
+      // Прячем стоячий колос в 0-масштаб и показываем аккуратную 3D-стерню
+      _dummy.scale.set(0, 0, 0);
+    }
     _dummy.updateMatrix();
 
     const m = this.chunkMeshes[this.meshRefIdx[i]];
@@ -688,6 +876,9 @@ export class WheatField {
     const lm = this.chunkMeshes[this.lodMeshRefIdx[i]];
     lm.setMatrixAt(this.lodLocalInstIdx[i], _dummy.matrix);
     this._dirtyMeshes.add(lm);
+
+    if (standing) this._removeStubble(i);
+    else this._addStubble(i);
   }
 
   _cellIndex(x, z) {
@@ -1171,9 +1362,11 @@ export class WheatField {
 
     for (let c = 0; c < this.chunks.length; c++) {
       const ch = this.chunks[c];
-      const dx = ch.cx - playerPos.x;
-      const dz = ch.cz - playerPos.z;
-      const shouldBeFar = (dx * dx + dz * dz) > this._lodSwitchDistSq;
+      const ex = Math.max(0, Math.abs(ch.cx - playerPos.x) - CHUNK_HALF_SIZE);
+      const ez = Math.max(0, Math.abs(ch.cz - playerPos.z) - CHUNK_HALF_SIZE);
+      const edgeDistSq = ex * ex + ez * ez;
+      const thresholdSq = ch.isFar ? this._lodEnterDetailSq : this._lodEnterFarSq;
+      const shouldBeFar = edgeDistSq > thresholdSq;
       if (shouldBeFar !== ch.isFar) {
         ch.isFar = shouldBeFar;
         for (let j = 0; j < ch.lodMeshes.length; j++) {
@@ -1226,8 +1419,15 @@ export class WheatField {
     this.chunkMeshes.length = 0;
     this.chunks.length = 0;
     this.flowerMeshes.length = 0;
+    if (this.stubbleMesh) {
+      this.chunkGroup.remove(this.stubbleMesh);
+      this.stubbleMesh.dispose?.();
+      this.stubbleMesh = null;
+    }
     this.variantGeometries.forEach((g) => g.dispose());
     this.lodGeometry?.dispose();
+    this.stubbleGeometry?.dispose();
+    this.stubbleMaterial?.dispose?.();
     this.poppyGeometry?.dispose();
     this.cornflowerGeometry?.dispose();
     this.shaderBundle?.material?.dispose?.();
