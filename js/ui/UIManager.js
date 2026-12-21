@@ -2370,6 +2370,7 @@ export class UIManager {
       smokeTrack: document.getElementById('apiary-smoke-track'),
       smokeFill: document.getElementById('apiary-smoke-fill'),
       frameTrack: document.getElementById('apiary-frame-track'),
+      greenZone: document.getElementById('apiary-green-zone'),
       needle: document.getElementById('apiary-needle'),
       hint: document.getElementById('apiary-mg-hint'),
       actionBtn: document.getElementById('btn-apiary-action'),
@@ -2407,19 +2408,33 @@ export class UIManager {
       active: true,
       hiveIdx,
       phase: 'smoke',
-      smoke: 0,
+      smokeLevel: 18,
+      smokeVel: 0,
+      calmProgress: 0,
+      smokeZoneMin: 42,
+      smokeZoneMax: 74,
       smoking: false,
+      frameStage: 1,
+      frameZoneMin: 38,
+      frameZoneMax: 54,
       needle: 8,
       dir: 1,
+      speed: 148,
+      elapsed: 0,
       onResult
     };
     ae.title.textContent = `Улей №${hiveIdx + 1} — Сбор мёда`;
-    ae.step.textContent = 'Шаг 1/2: Успокой пчёл дымарем';
-    ae.hint.textContent = 'Удерживай кнопку (или Пробел), чтобы наполнить улей дымом.';
-    ae.actionBtn.textContent = 'Пустить дым';
+    ae.step.textContent = 'Шаг 1/3: Удержи дым в зелёной зоне (0%)';
+    ae.hint.textContent = 'Нажимай и отпускай кнопку (или Пробел), чтобы удерживать дым в зелёной зоне, пока пчёлы не успокоятся.';
+    ae.actionBtn.textContent = 'Пустить дым (удерж.)';
     ae.smokeTrack.classList.remove('hidden');
-    ae.frameTrack.classList.add('hidden');
+    ae.frameTrack.classList.remove('hidden');
     ae.smokeFill.style.width = '0%';
+    if (ae.greenZone) {
+      ae.greenZone.style.left = '42%';
+      ae.greenZone.style.width = '32%';
+    }
+    ae.needle.style.left = '18%';
     ae.overlay.classList.remove('hidden');
   }
 
@@ -2429,6 +2444,34 @@ export class UIManager {
       this._apiaryMg.smoking = false;
     }
     this._apiaryEl?.overlay?.classList.add('hidden');
+  }
+
+  _setupApiaryFrameStage(stageNum) {
+    const mg = this._apiaryMg;
+    const ae = this._apiaryEl;
+    if (!mg || !ae) return;
+    mg.phase = 'frame';
+    mg.smoking = false;
+    mg.frameStage = stageNum;
+    const width = stageNum === 1 ? 16 : 12;
+    const minPos = Math.round(18 + Math.random() * (64 - width));
+    mg.frameZoneMin = minPos;
+    mg.frameZoneMax = minPos + width;
+    mg.needle = stageNum === 1 ? 8 : 92;
+    mg.dir = stageNum === 1 ? 1 : -1;
+    mg.speed = stageNum === 1 ? 148 : 184;
+    ae.step.textContent = stageNum === 1
+      ? 'Шаг 2/3: Вынь медовую рамку №1!'
+      : 'Шаг 3/3: Вынь медовую рамку №2 (быстрее)!';
+    ae.hint.textContent = 'Поймай бегунок в зелёной зоне. Промах разбудит пчёл и закроет улей на 90 сек!';
+    ae.actionBtn.textContent = stageNum === 1 ? 'Вынуть рамку №1!' : 'Вынуть рамку №2!';
+    ae.smokeTrack.classList.add('hidden');
+    ae.frameTrack.classList.remove('hidden');
+    if (ae.greenZone) {
+      ae.greenZone.style.left = `${mg.frameZoneMin}%`;
+      ae.greenZone.style.width = `${width}%`;
+    }
+    ae.needle.style.left = `${mg.needle}%`;
   }
 
   handleApiaryKeyDown(isDown) {
@@ -2446,39 +2489,57 @@ export class UIManager {
 
   _finishApiaryFrameAttempt() {
     if (!this._apiaryMg?.active || this._apiaryMg.phase !== 'frame') return;
-    const pos = this._apiaryMg.needle;
-    const success = pos >= 38 && pos <= 62;
-    const hiveIdx = this._apiaryMg.hiveIdx;
-    const cb = this._apiaryMg.onResult;
+    const mg = this._apiaryMg;
+    const pos = mg.needle;
+    const hit = pos >= mg.frameZoneMin && pos <= mg.frameZoneMax;
+    if (hit && mg.frameStage === 1) {
+      this._setupApiaryFrameStage(2);
+      return;
+    }
+    const hiveIdx = mg.hiveIdx;
+    const cb = mg.onResult;
     this.closeApiaryMinigame();
-    if (typeof cb === 'function') cb(hiveIdx, success);
+    if (typeof cb === 'function') cb(hiveIdx, hit);
   }
 
   updateApiaryMinigame(dt) {
     const mg = this._apiaryMg;
     const ae = this._apiaryEl;
     if (!mg?.active || !ae?.overlay) return;
+    mg.elapsed += dt;
     if (mg.phase === 'smoke') {
-      if (mg.smoking) {
-        mg.smoke = Math.min(100, mg.smoke + dt * 92);
-      } else {
-        mg.smoke = Math.max(0, mg.smoke - dt * 22);
+      // Физика дымаря с инерцией + плавно дрейфующая зелёная зона
+      const accel = mg.smoking ? 210 : -185;
+      mg.smokeVel = Math.max(-85, Math.min(90, mg.smokeVel + accel * dt));
+      mg.smokeLevel += mg.smokeVel * dt;
+      if (mg.smokeLevel <= 2) { mg.smokeLevel = 2; mg.smokeVel = Math.max(0, mg.smokeVel * -0.2); }
+      if (mg.smokeLevel >= 98) { mg.smokeLevel = 98; mg.smokeVel = Math.min(0, mg.smokeVel * -0.2); }
+
+      const drift = Math.sin(mg.elapsed * 1.45) * 14;
+      const zMin = 42 + drift;
+      const zMax = zMin + 28;
+      mg.smokeZoneMin = zMin;
+      mg.smokeZoneMax = zMax;
+      if (ae.greenZone) {
+        ae.greenZone.style.left = `${zMin.toFixed(1)}%`;
+        ae.greenZone.style.width = '28%';
       }
-      ae.smokeFill.style.width = `${mg.smoke.toFixed(1)}%`;
-      if (mg.smoke >= 100) {
-        mg.phase = 'frame';
-        mg.smoking = false;
-        mg.needle = 10;
-        mg.dir = 1;
-        ae.step.textContent = 'Шаг 2/2: Вынь медовую рамку!';
-        ae.hint.textContent = 'Нажми кнопку (или Пробел), когда бегунок в зелёной зоне. Промах закроет улей на 90 сек!';
-        ae.actionBtn.textContent = 'Вынуть рамку!';
-        ae.smokeTrack.classList.add('hidden');
-        ae.frameTrack.classList.remove('hidden');
-        ae.needle.style.left = `${mg.needle}%`;
+      ae.needle.style.left = `${mg.smokeLevel.toFixed(1)}%`;
+
+      const inZone = mg.smokeLevel >= zMin && mg.smokeLevel <= zMax;
+      if (inZone) {
+        mg.calmProgress = Math.min(100, mg.calmProgress + dt * 44);
+      } else {
+        mg.calmProgress = Math.max(0, mg.calmProgress - dt * 24);
+      }
+      ae.smokeFill.style.width = `${mg.calmProgress.toFixed(1)}%`;
+      ae.step.textContent = `Шаг 1/3: Удержи дым в зелёной зоне (${Math.round(mg.calmProgress)}%)`;
+      if (mg.calmProgress >= 100) {
+        this._setupApiaryFrameStage(1);
       }
     } else if (mg.phase === 'frame') {
-      mg.needle += mg.dir * dt * 112;
+      const pulse = mg.frameStage === 2 ? (1 + 0.18 * Math.sin(mg.elapsed * 5.2)) : 1.0;
+      mg.needle += mg.dir * dt * mg.speed * pulse;
       if (mg.needle >= 96) {
         mg.needle = 96;
         mg.dir = -1;

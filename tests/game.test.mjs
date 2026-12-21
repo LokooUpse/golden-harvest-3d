@@ -22,7 +22,7 @@ const gameStateMod = await import(
 console.log('Running Golden Harvest 3D v4.0.0 unit tests...');
 
 // 1. Линейка инструментов, жёсткий ребаланс экономики и медленная техника
-assert.equal(balance.GAME_VERSION, '4.1.1');
+assert.equal(balance.GAME_VERSION, '4.1.2');
 assert.equal(balance.TOOLS.length, 6);
 assert.equal(balance.TOOLS[0].id, 'rusty_scythe');
 assert.equal(balance.TOOLS[3].id, 'brushcutter');
@@ -1229,7 +1229,7 @@ assert.equal(fenceStore.state.cosmetics.fenceStyle, 'wattle_log');
 
 // === v3.3.0: Категория Г — Динамическая погода, настройки и бонус редкой рыбы в дождь ===
 {
-  assert.equal(balance.GAME_VERSION, '4.1.1', 'Версия должна быть 4.0.0');
+  assert.equal(balance.GAME_VERSION, '4.1.2', 'Версия должна быть 4.0.0');
   const defCfg = graphics.createDefaultSettings();
   assert.equal(defCfg.weatherMode, 'auto', 'По умолчанию погода в режиме auto');
 

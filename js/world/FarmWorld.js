@@ -3889,39 +3889,37 @@ export class FarmWorld {
         }
       }
     }
-    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.56, 0.65), this._mat({ color: 0xb88246 }));
-    crate.position.set(-2.9, 0.28, 2.4);
-    crate.rotation.y = 0.3;
-    staticProps.add(crate);
-
     staticProps.updateMatrixWorld(true);
     mergeStaticGroupByMaterial(staticProps, { castShadowMinSize: 0.45, buildOutlineGeo: true });
     g.add(staticProps);
 
     const hiveSlots = [
-      { x: -2.2, z: -1.4, ry: 0.35 },
-      { x: 0.0, z: -2.0, ry: 0.12 },
-      { x: 2.2, z: -1.4, ry: -0.22 },
-      { x: 3.1, z: 0.8, ry: -0.65 }
+      { x: -3.1, z: -1.5, ry: 0.38 },
+      { x: -0.2, z: -2.4, ry: 0.10 },
+      { x: 2.6, z: -1.5, ry: -0.26 },
+      { x: 3.5, z: 1.2, ry: -0.72 }
     ];
     this._apiaryHives = [];
     for (let i = 0; i < hiveSlots.length; i++) {
       const slot = hiveSlots[i];
       const hive = buildBeehivePavilion400((opts) => this._mat(opts), this.textures, {
-        fillRatio: 0.02,
+        fillRatio: 1.0,
         includeBees: true
       });
       hive.updateMatrixWorld(true);
-      const { honeyFillMesh, honeyDropsGroup, beesGroup } = hive.userData;
-      const fillParent = honeyFillMesh?.parent;
-      if (honeyFillMesh && fillParent) {
-        hive.attach(honeyFillMesh);
-      }
-      const dyn = [honeyFillMesh, honeyDropsGroup, beesGroup].filter(Boolean);
+      const { honeyFillMesh, jarGlass, honeyDropsGroup, beesGroup } = hive.userData;
+      if (honeyFillMesh && honeyFillMesh.parent) hive.attach(honeyFillMesh);
+      if (jarGlass && jarGlass.parent) hive.attach(jarGlass);
+      const dyn = [honeyFillMesh, jarGlass, honeyDropsGroup, beesGroup].filter(Boolean);
       for (const d of dyn) hive.remove(d);
       mergeStaticGroupByMaterial(hive, { castShadowMinSize: 0.35, buildOutlineGeo: true });
       for (const d of dyn) hive.add(d);
+      if (honeyFillMesh) {
+        honeyFillMesh.scale.y = 0.02;
+        honeyFillMesh.visible = false;
+      }
 
+      hive.scale.setScalar(1.52);
       hive.position.set(slot.x, 0, slot.z);
       hive.rotation.y = slot.ry;
       hive.visible = false;
@@ -3963,9 +3961,35 @@ export class FarmWorld {
         hObj.honeyDropsGroup.visible = ratio >= 0.75;
       }
       if (hObj.beesGroup && this._apiaryGroup?.visible) {
-        const phase = elapsed * 2.4 + i * 1.7;
-        hObj.beesGroup.position.y = Math.sin(phase) * 0.06;
-        hObj.beesGroup.rotation.y = Math.sin(phase * 0.7) * 0.22;
+        const kids = hObj.beesGroup.children;
+        for (let b = 0; b < kids.length; b++) {
+          const bee = kids[b];
+          const u = bee.userData;
+          if (!u || typeof u.speed !== 'number') continue;
+          const t = elapsed * u.speed + u.phase + i * 1.9;
+          let x, y, z, vx, vy, vz;
+          if (u.fig8) {
+            x = u.cx + Math.sin(t) * u.rx;
+            z = u.cz + Math.sin(t * 2) * 0.5 * u.rz;
+            y = u.cy + Math.sin(t * 1.7 + 0.6) * u.ry;
+            vx = Math.cos(t) * u.rx * u.speed;
+            vz = Math.cos(t * 2) * u.rz * u.speed;
+            vy = Math.cos(t * 1.7 + 0.6) * 1.7 * u.ry * u.speed;
+          } else {
+            x = u.cx + Math.cos(t) * u.rx;
+            z = u.cz + Math.sin(t) * u.rz;
+            y = u.cy + Math.sin(t * 2.1) * u.ry;
+            vx = -Math.sin(t) * u.rx * u.speed;
+            vz = Math.cos(t) * u.rz * u.speed;
+            vy = Math.cos(t * 2.1) * 2.1 * u.ry * u.speed;
+          }
+          bee.position.set(x, y, z);
+          bee.rotation.y = Math.atan2(vx, vz);
+          bee.rotation.x = Math.max(-0.45, Math.min(0.45, -vy * 0.55));
+          const flap = Math.sin(elapsed * 42 + b * 2.3) * 0.42;
+          if (u.wL) u.wL.rotation.z = 0.45 + flap;
+          if (u.wR) u.wR.rotation.z = -0.45 - flap;
+        }
       }
     }
   }

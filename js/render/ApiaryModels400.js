@@ -274,22 +274,25 @@ export function buildBeehivePavilion400(makeMat, textures, options = {}) {
 
   const matDarkSlot = makeMat({ color: 0x241710 });
 
-  const matGlass = makeMat({
-    color: 0xe6f7ff,
+  const matGlass = new THREE.MeshStandardMaterial({
+    color: 0xdff6ff,
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.26,
+    roughness: 0.14,
+    metalness: 0.05,
     depthWrite: false
   });
-  matGlass.userData = { ...(matGlass.userData || {}), isGlass: true };
+  matGlass.userData = { isGlass: true };
 
   const matBeeBody = makeMat({ color: 0xffffff, map: tex.beeStripes || null });
   if (!tex.beeStripes) matBeeBody.color.setHex(0xf7c52d);
 
-  const matWing = makeMat({
+  const matWing = new THREE.MeshBasicMaterial({
     color: 0xf4fbff,
     transparent: true,
-    opacity: 0.78,
-    side: THREE.DoubleSide
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+    depthWrite: false
   });
 
   const addBox = (w, h, d, mat, x, y, z, rx = 0, ry = 0, rz = 0, parent = g) => {
@@ -519,11 +522,15 @@ export function buildBeehivePavilion400(makeMat, textures, options = {}) {
   honeyFillMesh.position.set(0, -0.132, 0);
   honeyFillMesh.scale.y = Math.max(0.02, fillRatio);
   honeyFillMesh.visible = fillRatio > 0.01;
+  honeyFillMesh.renderOrder = 2;
+  honeyFillMesh.userData.noOutline = true;
   gaugeGroup.add(honeyFillMesh);
 
-  // Внешний стеклянный корпус баночки
+  // Внешний стеклянный корпус баночки (прозрачный, без контура, чтобы мёд внутри был отлично виден)
   const jarGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.090, 0.092, 0.255, 18), matGlass);
   jarGlass.position.set(0, -0.012, 0);
+  jarGlass.renderOrder = 3;
+  jarGlass.userData.noOutline = true;
   gaugeGroup.add(jarGlass);
 
   // Деления шкалы на банке (3 маленькие латунные метки спереди)
@@ -533,13 +540,14 @@ export function buildBeehivePavilion400(makeMat, textures, options = {}) {
 
   g.add(gaugeGroup);
 
-  // === 8. КРУЖАЩИЕ ПЧЁЛКИ ВОКРУГ ЛЕТКА ===
+  // === 8. КРУЖАЩИЕ ПЧЁЛКИ ВОКРУГ ЛЕТКА И КРЫШИ ===
   const beesGroup = new THREE.Group();
   if (includeBees) {
     const beeSpecs = [
-      { pos: [-0.26, 0.72, 0.62], rot: [0.1, 0.5, -0.1], s: 1.0 },
-      { pos: [0.24, 0.62, 0.66], rot: [-0.08, -0.65, 0.12], s: 0.92 },
-      { pos: [0.34, 1.08, 0.44], rot: [0.12, -0.9, -0.05], s: 0.85 }
+      { cx: 0.0, cy: 0.74, cz: 0.62, rx: 0.34, ry: 0.11, rz: 0.24, speed: 1.45, phase: 0.2, fig8: true, s: 1.0 },
+      { cx: 0.08, cy: 0.92, cz: 0.56, rx: 0.42, ry: 0.14, rz: 0.28, speed: 1.18, phase: 2.1, fig8: false, s: 0.92 },
+      { cx: 0.48, cy: 0.88, cz: 0.26, rx: 0.26, ry: 0.13, rz: 0.32, speed: 1.62, phase: 4.0, fig8: true, s: 0.88 },
+      { cx: -0.22, cy: 1.14, cz: 0.44, rx: 0.38, ry: 0.10, rz: 0.30, speed: 1.05, phase: 5.2, fig8: false, s: 0.86 }
     ];
     for (const sp of beeSpecs) {
       const bee = new THREE.Group();
@@ -557,9 +565,9 @@ export function buildBeehivePavilion400(makeMat, textures, options = {}) {
       wR.position.set(0.028, 0.024, 0.004);
       wR.rotation.z = -0.45;
       bee.add(wR);
-      bee.position.set(...sp.pos);
-      bee.rotation.set(...sp.rot);
+      bee.position.set(sp.cx, sp.cy, sp.cz);
       bee.scale.setScalar(sp.s);
+      bee.userData = { ...sp, wL, wR };
       beesGroup.add(bee);
     }
   }
@@ -567,6 +575,7 @@ export function buildBeehivePavilion400(makeMat, textures, options = {}) {
 
   g.userData = {
     honeyFillMesh,
+    jarGlass,
     honeyDropsGroup,
     beesGroup
   };
