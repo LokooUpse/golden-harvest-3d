@@ -5,6 +5,7 @@
 // 4. Румяный «Рыбный пирог» в керамической форме с рыбкой из теста, лимоном и зеленью
 
 import * as THREE from 'three';
+import { createToolTextures420, buildFishingRod420 } from '../render/ToolModels420.js';
 
 function markTranslucentNoOutline(root) {
   root.traverse((child) => {
@@ -523,6 +524,7 @@ function buildHalfOpenBeerCooler() {
 
 export function buildFishingRod3States310(makeMat, tex300) {
   const mat = tex300.createMatFactory(makeMat, 'rod');
+  const tools420 = createToolTextures420();
 /**
  * Создаёт плавно гнущийся конический бланк удилища вдоль 3D-кривой (с правильными внешними нормалями!).
  */
@@ -757,106 +759,10 @@ function buildFishingRodState(mode) {
   }
   root.add(rodGroup);
 
-  // Резиновый набалдашник снизу + латунное кольцо + пробковая рукоять
-  const buttCap = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.022, 0.045, 14), rubberMat);
-  buttCap.position.y = 0.022;
-  rodGroup.add(buttCap);
-
-  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.026, 0.36, 16), corkMat);
-  grip.position.y = 0.22;
-  rodGroup.add(grip);
-
-  for (const ry of [0.05, 0.39, 0.50]) {
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.005, 8, 16), goldMat);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = ry;
-    rodGroup.add(ring);
-  }
-
-  // Катушкодержатель + детализированная безынерционная катушка снизу (+X в локальных координатах -> смотрит вниз!)
-  const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.10, 14), rubberMat);
-  seat.position.y = 0.445;
-  rodGroup.add(seat);
-
-  const reelGroup = new THREE.Group();
-  reelGroup.position.set(0.055, 0.445, 0);
-  rodGroup.add(reelGroup);
-
-  const reelLeg = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.026, 0.024), rubberMat);
-  reelLeg.position.x = -0.020;
-  reelGroup.add(reelLeg);
-
-  const reelBody = new THREE.Mesh(new THREE.SphereGeometry(0.042, 14, 12), rubberMat);
-  reelBody.scale.set(1.1, 1.35, 0.85);
-  reelBody.position.set(0.032, -0.012, 0);
-  reelGroup.add(reelBody);
-
-  // Точёная шпуля с золотой намоткой лески
-  const spool = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.040, 0.068, 16), reelMat);
-  spool.position.set(0.042, 0.052, 0);
-  reelGroup.add(spool);
-
-  // Дужка лесоукладывателя
-  const bail = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.005, 6, 16, Math.PI), silverMat);
-  bail.position.set(0.042, 0.048, 0);
-  bail.rotation.z = -0.35;
-  reelGroup.add(bail);
-
-  // Ручка-крутилка катушки сбоку (+Z)
-  const crankArm = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.068, 0.012), silverMat);
-  crankArm.position.set(0.032, -0.035, 0.042);
-  crankArm.rotation.z = 0.4;
-  reelGroup.add(crankArm);
-  const crankKnob = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.032, 10), rubberMat);
-  crankKnob.rotation.x = Math.PI / 2;
-  crankKnob.position.set(0.046, -0.064, 0.058);
-  reelGroup.add(crankKnob);
-
-  // 2. БЛАНК УДИЛИЩА (прямой в руках / лёгкий изгиб при забросе / сильная боевая дуга с рыбой!)
-  let rodCurve;
-  if (mode === 'held') {
-    rodCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.49, 0),
-      new THREE.Vector3(0.01, 0.92, 0),
-      new THREE.Vector3(0.04, 1.36, 0),
-      new THREE.Vector3(0.09, 1.76, 0),
-    ]);
-  } else if (mode === 'cast') {
-    rodCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.49, 0),
-      new THREE.Vector3(0.02, 0.90, 0),
-      new THREE.Vector3(0.11, 1.32, 0),
-      new THREE.Vector3(0.26, 1.68, 0),
-    ]);
-  } else {
-    // Боевой сильный изгиб дугой от веса рыбы!
-    rodCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.49, 0),
-      new THREE.Vector3(0.06, 0.92, 0),
-      new THREE.Vector3(0.28, 1.30, 0),
-      new THREE.Vector3(0.66, 1.48, 0),
-      new THREE.Vector3(1.04, 1.34, 0),
-    ]);
-  }
-
-  const blank = new THREE.Mesh(makeTaperedRodTube(rodCurve, 0.018, 0.007, 28, 12), rodMat);
-  rodGroup.add(blank);
-
-  // Ярко-оранжевая вершинка-сигнализатор поклёвки + пропускные кольца!
-  const tipPt = rodCurve.getPoint(1.0);
-  const tipGlow = new THREE.Mesh(new THREE.SphereGeometry(0.011, 10, 8), tipOrangeMat);
-  tipGlow.position.copy(tipPt);
-  rodGroup.add(tipGlow);
-
-  for (const t of [0.26, 0.52, 0.76, 0.96]) {
-    const p = rodCurve.getPoint(t);
-    const tang = rodCurve.getTangent(t).normalize();
-    const norm = new THREE.Vector3(tang.y, -tang.x, 0).normalize();
-    const gr = 0.018 * (1.0 - t * 0.42);
-    const guide = new THREE.Mesh(new THREE.TorusGeometry(gr, 0.004, 6, 12), silverMat);
-    guide.position.copy(p).addScaledVector(norm, gr + 0.010);
-    rodGroup.add(guide);
-  }
+  // Детализированное удилище v4.2 (пробковая рукоять, безынерционная катушка с леской, карбоновый бланк, 5 колец на лапках)
+  const rod420 = buildFishingRod420(makeMat, { tools420 }, { mode, includeBobber: false });
+  rodGroup.add(rod420);
+  const tipPt = rod420.userData.tipPoint || new THREE.Vector3(0.12, 1.78, 0);
 
   // Вычисляем мировые координаты вершинки удилища для точного крепления лески!
   rodGroup.updateMatrixWorld(true);

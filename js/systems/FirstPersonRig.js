@@ -6,6 +6,13 @@
 import * as THREE from 'three';
 import { getVehiclePaintById, getFarmerOutfitById } from '../config/balance.js';
 import { createCartoonMaterial, createSlashArcMaterial } from '../render/TSLShaders.js';
+import {
+  createToolTextures420,
+  buildWoodenScythe420,
+  buildSteelScythe420,
+  buildGoldenScythe420,
+  buildBrushcutter420
+} from '../render/ToolModels420.js';
 
 function createCrescentBladeGeometry(length = 0.88, width = 0.16) {
   const shape = new THREE.Shape();
@@ -77,6 +84,7 @@ export class FirstPersonRig {
     this.textures = textures;
     this.outlineMgr = outlineMgr;
     this.textures370 = textures370;
+    this.tools420 = createToolTextures420();
 
     this.root = new THREE.Group();
     this.camera.add(this.root);
@@ -165,44 +173,50 @@ export class FirstPersonRig {
     return createCartoonMaterial(this.rendererCtx, this.textures, opts);
   }
 
+  _wrapScythe420(modelGroup, { scale = 0.92, pos = [0.46, -0.50, -0.96], rot = [-0.56, 0.14, 0.16] } = {}) {
+    const holder = new THREE.Group();
+    holder.position.set(pos[0], pos[1], pos[2]);
+    holder.rotation.set(rot[0], rot[1], rot[2]);
+    modelGroup.scale.setScalar(scale);
+    holder.add(modelGroup);
+    return holder;
+  }
+
   _buildAllTools() {
-    this.models.rusty_scythe = this._buildScythe({
-      handleColor: 0x9b6434,
-      bladeColor: 0x9e7d67,
-      edgeColor: 0xd4c3b2,
-      accentColor: 0x5c3a21,
-      gloveColor: 0xc97b40,
-      doubleBlade: false,
-      bladeLen: 0.78,
-      scale: 0.96
-    });
-    this.models.steel_scythe = this._buildScythe({
-      handleColor: 0x7b4a24,
-      bladeColor: 0xaad4f5,
-      edgeColor: 0xf0faff,
-      accentColor: 0x2a69ac,
-      gloveColor: 0x3b6ea5,
-      doubleBlade: false,
-      bladeLen: 0.90,
-      scale: 1.02
-    });
-    this.models.golden_scythe = this._buildScythe({
-      handleColor: 0x7a2420,
-      bladeColor: 0xffce38,
-      edgeColor: 0xfff7c2,
-      accentColor: 0xd93829,
-      gloveColor: 0xb83227,
-      doubleBlade: true,
-      bladeLen: 0.98,
-      scale: 1.06
-    });
-    this.models.brushcutter = this._buildBrushcutter();
+    const texPack = { tools420: this.tools420 };
+    const matFn = (opts) => this._mat(opts);
+
+    this.models.rusty_scythe = this._wrapScythe420(
+      buildWoodenScythe420(matFn, texPack, { includeHand: false }),
+      { scale: 0.88, pos: [0.76, -0.74, -0.96], rot: [-0.46, 0.44, 0.24] }
+    );
+    this.models.steel_scythe = this._wrapScythe420(
+      buildSteelScythe420(matFn, texPack, { includeHand: false }),
+      { scale: 0.90, pos: [0.78, -0.74, -0.98], rot: [-0.46, 0.44, 0.23] }
+    );
+    this.models.golden_scythe = this._wrapScythe420(
+      buildGoldenScythe420(matFn, texPack, { includeHand: false }),
+      { scale: 0.91, pos: [0.80, -0.75, -1.00], rot: [-0.45, 0.45, 0.23] }
+    );
+
+    const bcHolder = new THREE.Group();
+    bcHolder.position.set(0.42, -0.32, -0.96);
+    bcHolder.rotation.set(0.06, 0.28, -0.04);
+    const bcModel = buildBrushcutter420(matFn, texPack, {});
+    bcModel.scale.setScalar(0.88);
+    bcHolder.add(bcModel);
+    this.models.brushcutter = bcHolder;
+    if (bcModel.userData?.spinner) {
+      this._spinners.brushcutter = bcModel.userData.spinner;
+    }
+
     this.models.mini_tractor = this._buildMiniTractor();
     this.models.combine_harvester = this._buildCombineHarvester();
 
     for (const [id, group] of Object.entries(this.models)) {
       group.visible = false;
-      const thick = id.includes('tractor') || id.includes('combine') ? 0.020 : 0.011;
+      const isVehicle = id.includes('tractor') || id.includes('combine');
+      const thick = isVehicle ? 0.020 : 0.0055;
       this.outlineMgr.addOutlineToGroup(group, thick);
       this.root.add(group);
     }
