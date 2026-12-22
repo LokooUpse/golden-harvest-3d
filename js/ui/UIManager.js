@@ -363,6 +363,7 @@ export class UIManager {
     this.el.settingsModal?.classList.toggle('hidden', screen !== 'settings');
     this.el.coopModal?.classList.toggle('hidden', screen !== 'coop');
     this.el.radioModal?.classList.toggle('hidden', screen !== 'radio');
+    this.el.ampModal?.classList.toggle('hidden', screen !== 'amp');
     this.el.hud?.classList.toggle('hidden', screen === 'menu' || screen === 'coop');
     if (screen !== 'playing') this.el.speedlines?.classList.add('hidden');
     this.updateMobileVisibility(screen === 'playing');
@@ -758,6 +759,12 @@ export class UIManager {
     } else if (nearStation === 'barn_workbench') {
       desktopPrompt = '[E] Верстак механика — сменить навесное трактора';
       mobileBtnHtml = `${iconSlot('mini_tractor')}<span>Верстак</span>`;
+    } else if (nearStation === 'barn_drum_kit') {
+      desktopPrompt = '[E] Сесть за винтажную ударную установку';
+      mobileBtnHtml = `${iconSlot('radio')}<span>Барабаны</span>`;
+    } else if (nearStation === 'barn_amp') {
+      desktopPrompt = '[E] Усилитель HARVEST 100 — плеер минусовок';
+      mobileBtnHtml = `${iconSlot('radio')}<span>Усилитель</span>`;
     } else if (nearStation === 'fishing_chair_1' || nearStation === 'fishing_chair_2') {
       if (state.fishing?.rodOwned) {
         desktopPrompt = '[E] Сесть на стул рыбака и закинуть удочку';
@@ -1197,20 +1204,26 @@ export class UIManager {
     // 3. Обустройство 1-го этажа амбара (Верстак, Стеллаж, Уютный уголок)
     for (const mod of BARN_MODULES) {
       const built = Array.isArray(barn.modules) && barn.modules.includes(mod.id);
-      const locked = (barn.stage || 0) < mod.minBarnStage;
+      const minStage = typeof mod.minBarnStage === 'number' ? mod.minBarnStage : 3;
+      const locked = (barn.stage || 0) < minStage;
       const req = mod.costMaterials || {};
+      const needMats = (req.timber || 0) + (req.bricks || 0) + (req.blueprints || 0) > 0;
       const hasMats = mats.timber >= (req.timber || 0) && mats.bricks >= (req.bricks || 0) && mats.blueprints >= (req.blueprints || 0);
       const canAfford = !built && !locked && state.coins >= mod.costCoins && hasMats;
+      const stageBadge = built ? 'Установлено' : (minStage <= 0 ? 'Без амбара' : `Этап ${minStage}+`);
+      const costLine = needMats
+        ? `Нужно: Брёвна ${req.timber || 0}, Кирпичи ${req.bricks || 0}, Чертежи ${req.blueprints || 0} и ${mod.costCoins.toLocaleString('ru-RU')} монет`
+        : `Цена: ${mod.costCoins.toLocaleString('ru-RU')} монет (стройматериалы не нужны)`;
       const mCard = document.createElement('div');
       mCard.className = `shop-item${built ? ' equipped' : ''}`;
       mCard.innerHTML = `
         <div>
           <div class="shop-item-head">
-            <div class="shop-item-title">${iconSlot('gear', '')}<span>${mod.name}</span></div>
-            <span class="shop-item-lvl">${built ? 'Построено' : `Этап ${mod.minBarnStage}+`}</span>
+            <div class="shop-item-title">${iconSlot(mod.shopMusic ? 'radio' : 'gear', '')}<span>${mod.name}</span></div>
+            <span class="shop-item-lvl">${stageBadge}</span>
           </div>
           <div class="shop-item-desc">${mod.description}</div>
-          <div class="shop-item-meta">Нужно: Брёвна ${req.timber || 0}, Кирпичи ${req.bricks || 0}, Чертежи ${req.blueprints || 0} и ${mod.costCoins.toLocaleString('ru-RU')} монет</div>
+          <div class="shop-item-meta">${costLine}</div>
         </div>
       `;
       const btn = document.createElement('button');
@@ -1754,6 +1767,50 @@ export class UIManager {
       return;
     }
 
+    if (this.shopTab === 'music') {
+      const ownedMods = new Set(state.barn?.modules || []);
+      const musicItems = BARN_MODULES.filter((m) => m.shopMusic);
+      const note = document.createElement('div');
+      note.className = 'shop-section-title';
+      note.textContent = 'Музыкальный уголок — доступно сразу без постройки амбара';
+      this.el.shopContent.appendChild(note);
+
+      for (const mod of musicItems) {
+        const owned = ownedMods.has(mod.id);
+        const canAfford = !owned && state.coins >= mod.costCoins;
+        const card = document.createElement('div');
+        card.className = `shop-item${owned ? ' equipped' : ''}`;
+        const badgeText = owned ? 'Установлено' : 'Без амбара';
+        const metaText = mod.id === 'guitar_amp_set'
+          ? 'В комплекте: ламповый стек HARVEST 100-G MK II (плеер 3 минусовок + свой MP3) и Telecaster на стойке.'
+          : '8 живых акустических сэмплов 70-х · Клавиатура или тач-пэды на телефоне.';
+        card.innerHTML = `
+          <div>
+            <div class="shop-item-head">
+              <div class="shop-item-title">${iconSlot('radio', '')}<span>${mod.name}</span></div>
+              <span class="shop-item-lvl">${badgeText}</span>
+            </div>
+            <div class="shop-item-desc">${mod.description}</div>
+            <div class="shop-item-meta">${metaText}</div>
+          </div>
+        `;
+        const btn = document.createElement('button');
+        if (owned) {
+          btn.className = 'cartoon-btn small-btn';
+          btn.disabled = true;
+          btn.innerHTML = `${iconSlot('check')}<span>Установлено у амбара</span>`;
+        } else {
+          btn.className = 'cartoon-btn small-btn primary-btn';
+          btn.disabled = !canAfford;
+          btn.innerHTML = `<span>Купить ·</span>${iconSlot('coin')}<span>${mod.costCoins.toLocaleString('ru-RU')}</span>`;
+        }
+        btn.addEventListener('click', () => this.cb.onBuildBarnModule?.(mod.id));
+        card.appendChild(btn);
+        this.el.shopContent.appendChild(card);
+      }
+      return;
+    }
+
     const category = this.shopTab === 'player' ? 'player' : 'bakery';
     for (const def of Object.values(UPGRADES)) {
       if (def.category !== category) continue;
@@ -2105,6 +2162,124 @@ export class UIManager {
         this.cb.onRadioVolumeChange?.(val / 100);
       });
     }
+
+    // Amp HARVEST 100-G MK II Backing-Track Player Modal (v4.4.0)
+    if (!document.getElementById('v440-amp-style')) {
+      const st = document.createElement('style');
+      st.id = 'v440-amp-style';
+      st.textContent = `
+        .amp-panel-card { max-width: 470px; width: min(94vw, 470px); }
+        .amp-head-strip {
+          display: flex; align-items: center; justify-content: space-between; gap: 10px;
+          background: linear-gradient(180deg, #2b231b 0%, #1c1611 100%);
+          color: #f6d57a; border: 2.5px solid #1b120b; border-radius: 12px;
+          padding: 10px 14px; margin-bottom: 12px; box-shadow: inset 0 2px 0 rgba(255,220,130,0.16);
+        }
+        .amp-head-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+        .amp-power-led {
+          width: 13px; height: 13px; border-radius: 50%; flex-shrink: 0;
+          background: #4a1818; border: 2px solid #140d0a;
+          transition: background 0.18s, box-shadow 0.18s;
+        }
+        .amp-power-led.on {
+          background: #ff2e2e;
+          box-shadow: 0 0 10px #ff3333, 0 0 18px rgba(255, 50, 30, 0.75);
+        }
+        .amp-now-title { font-weight: 800; font-size: 15px; color: #fff4d2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .amp-now-sub { font-size: 11px; color: #d8b56c; font-weight: 700; letter-spacing: 0.3px; }
+        .amp-status-pill {
+          font-size: 11px; font-weight: 900; padding: 3px 9px; border-radius: 999px;
+          background: #3a2d22; color: #cbb38a; border: 2px solid #140d0a; flex-shrink: 0;
+        }
+        .amp-status-pill.playing { background: #dc2626; color: #fff; }
+        .amp-tracks-list { display: flex; flex-direction: column; gap: 7px; margin-bottom: 12px; max-height: 210px; overflow-y: auto; }
+        .amp-track-btn {
+          display: flex; align-items: center; justify-content: space-between; gap: 10px;
+          width: 100%; text-align: left; padding: 9px 12px; border-radius: 11px;
+          background: #f8eed6; color: #2b1d12; border: 2.5px solid #221810;
+          box-shadow: 0 2px 0 #221810; cursor: pointer; font-family: inherit;
+          transition: transform 0.08s, background 0.12s;
+        }
+        .amp-track-btn:active { transform: translateY(1px); }
+        .amp-track-btn.active { background: #fde68a; border-color: #1b120b; }
+        .amp-track-name { font-weight: 800; font-size: 14px; display: block; }
+        .amp-track-sub { font-size: 11px; color: #6e5237; font-weight: 700; }
+        .amp-track-tag { font-size: 11px; font-weight: 900; padding: 2px 8px; border-radius: 8px; background: #e8d5ae; color: #3d2817; flex-shrink: 0; }
+        .amp-track-btn.active .amp-track-tag { background: #d97706; color: #fff; }
+        .amp-controls-row { display: flex; gap: 8px; margin-bottom: 12px; }
+        .amp-controls-row .cartoon-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+        .amp-loop-btn.active { background: #22c55e; color: #fff; }
+        .amp-upload-row { display: flex; justify-content: flex-end; margin-top: 8px; }
+      `;
+      document.head.appendChild(st);
+    }
+
+    if (!document.getElementById('amp-modal')) {
+      const modal = document.createElement('div');
+      modal.id = 'amp-modal';
+      modal.className = 'modal-backdrop hidden';
+      modal.innerHTML = `
+        <div class="cartoon-card amp-panel-card">
+          <div class="modal-header">
+            <h2 style="display:flex;align-items:center;gap:8px;">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="12" width="18" height="9" rx="2"/><circle cx="7" cy="7" r="1"/><circle cx="11" cy="7" r="1"/><circle cx="17" cy="7" r="1"/><circle cx="9" cy="16.5" r="2.2"/><circle cx="15" cy="16.5" r="2.2"/></svg>
+              <span>Усилитель HARVEST 100</span>
+            </h2>
+            <button id="btn-close-amp" class="icon-btn close-btn" type="button" aria-label="Закрыть">✕</button>
+          </div>
+          <div class="modal-body">
+            <div class="amp-head-strip">
+              <div class="amp-head-left">
+                <span id="amp-power-led" class="amp-power-led"></span>
+                <div style="min-width:0;">
+                  <div id="amp-now-title" class="amp-now-title">Your Success</div>
+                  <div id="amp-now-sub" class="amp-now-sub">Drumless Playback</div>
+                </div>
+              </div>
+              <span id="amp-status-pill" class="amp-status-pill">ПАУЗА</span>
+            </div>
+            <div id="amp-tracks-list" class="amp-tracks-list"></div>
+            <div class="amp-controls-row">
+              <button id="btn-amp-play" class="cartoon-btn primary-btn" type="button" style="flex:1.4;">Играть</button>
+              <button id="btn-amp-loop" class="cartoon-btn secondary-btn amp-loop-btn active" type="button" style="flex:1;">Повтор: ВКЛ</button>
+            </div>
+            <div class="radio-vol-row">
+              <strong>Громкость</strong>
+              <input id="amp-vol-slider" type="range" min="0" max="100" step="1" value="78" />
+              <span id="amp-vol-val" style="min-width:38px;text-align:right;font-weight:800;">78%</span>
+            </div>
+            <div class="amp-upload-row">
+              <input id="amp-file-input" type="file" accept="audio/*" style="display:none;" />
+              <button id="btn-amp-upload" class="cartoon-btn secondary-btn small-btn" type="button">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <span>Загрузить свой MP3/WAV</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+      this.el.ampModal = modal;
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) this.cb.onCloseModals?.();
+      });
+      modal.querySelector('#btn-close-amp')?.addEventListener('click', () => this.cb.onCloseModals?.());
+      modal.querySelector('#btn-amp-play')?.addEventListener('click', () => this.cb.onAmpTogglePlay?.());
+      modal.querySelector('#btn-amp-loop')?.addEventListener('click', () => this.cb.onAmpToggleLoop?.());
+      modal.querySelector('#amp-vol-slider')?.addEventListener('input', (e) => {
+        const val = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+        const lbl = modal.querySelector('#amp-vol-val');
+        if (lbl) lbl.textContent = `${val}%`;
+        this.cb.onAmpVolumeChange?.(val / 100);
+      });
+      const fileInput = modal.querySelector('#amp-file-input');
+      modal.querySelector('#btn-amp-upload')?.addEventListener('click', () => fileInput?.click());
+      fileInput?.addEventListener('change', (e) => {
+        const f = e.target?.files?.[0];
+        if (f) this.cb.onAmpUploadFile?.(f);
+        if (e.target) e.target.value = '';
+      });
+    }
   }
 
   renderRadioModal(radioState, tracks = []) {
@@ -2140,6 +2315,66 @@ export class UIManager {
         btn.className = `radio-station-btn${isOn && tr.index === idx ? ' active' : ''}`;
         btn.innerHTML = `<span>${tr.name}</span><span>${isOn && tr.index === idx ? 'ИГРАЕТ' : 'Выбрать'}</span>`;
         btn.addEventListener('click', () => this.cb.onRadioSelectTrack?.(tr.index));
+        list.appendChild(btn);
+      }
+    }
+  }
+
+  renderAmpModal(ampState, tracks = []) {
+    const modal = this.el.ampModal;
+    if (!modal || !ampState) return;
+    const isPlaying = Boolean(ampState.isPlaying);
+    const idx = ampState.trackIndex || 0;
+    const loopOn = Boolean(ampState.loop);
+
+    const led = modal.querySelector('#amp-power-led');
+    const titleEl = modal.querySelector('#amp-now-title');
+    const subEl = modal.querySelector('#amp-now-sub');
+    const pill = modal.querySelector('#amp-status-pill');
+    const playBtn = modal.querySelector('#btn-amp-play');
+    const loopBtn = modal.querySelector('#btn-amp-loop');
+    const slider = modal.querySelector('#amp-vol-slider');
+    const volLbl = modal.querySelector('#amp-vol-val');
+    const list = modal.querySelector('#amp-tracks-list');
+
+    if (led) led.classList.toggle('on', isPlaying);
+    if (titleEl) titleEl.textContent = ampState.trackName || 'Трек не выбран';
+    if (subEl) subEl.textContent = ampState.trackSubtitle || 'Минусовка без барабанов';
+    if (pill) {
+      pill.textContent = isPlaying ? 'ИГРАЕТ' : 'ПАУЗА';
+      pill.classList.toggle('playing', isPlaying);
+    }
+    if (playBtn) {
+      const icoPlay = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+      const icoPause = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
+      playBtn.innerHTML = isPlaying ? `${icoPause}<span>Пауза</span>` : `${icoPlay}<span>Играть</span>`;
+    }
+    if (loopBtn) {
+      const icoLoop = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>';
+      loopBtn.classList.toggle('active', loopOn);
+      loopBtn.innerHTML = `${icoLoop}<span>${loopOn ? 'Повтор: ВКЛ' : 'Повтор: ВЫКЛ'}</span>`;
+    }
+
+    const volPct = Math.round((ampState.volume ?? 0.78) * 100);
+    if (slider && document.activeElement !== slider) slider.value = String(volPct);
+    if (volLbl) volLbl.textContent = `${volPct}%`;
+
+    if (list) {
+      list.innerHTML = '';
+      for (const tr of tracks) {
+        const isCur = tr.index === idx;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `amp-track-btn${isCur ? ' active' : ''}`;
+        const tag = isCur ? (isPlaying ? 'ИГРАЕТ' : 'ВЫБРАН') : 'Выбрать';
+        btn.innerHTML = `
+          <div style="min-width:0;">
+            <span class="amp-track-name">${tr.name}</span>
+            ${tr.subtitle ? `<span class="amp-track-sub">${tr.subtitle}</span>` : ''}
+          </div>
+          <span class="amp-track-tag">${tag}</span>
+        `;
+        btn.addEventListener('click', () => this.cb.onAmpSelectTrack?.(tr.index));
         list.appendChild(btn);
       }
     }
@@ -2360,6 +2595,284 @@ export class UIManager {
       }
       el.actionBtn.textContent = 'Забросить снова';
     }
+  }
+
+  ensureDrumKitHud() {
+    if (this._drumHud) return this._drumHud;
+    if (typeof document === 'undefined') return null;
+
+    if (!document.getElementById('drumkit-hud-style')) {
+      const style = document.createElement('style');
+      style.id = 'drumkit-hud-style';
+      style.textContent = `
+        body.drumkit-active #mobile-controls,
+        body.drumkit-active #interact-prompt,
+        body.drumkit-active #crosshair,
+        body.drumkit-active #hud-bottom-right { display: none !important; }
+
+        .drumkit-hud {
+          position: fixed;
+          inset: 0;
+          z-index: 48;
+          display: none;
+          flex-direction: column;
+          justify-content: space-between;
+          pointer-events: none;
+          padding: max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+          box-sizing: border-box;
+        }
+        .drumkit-hud.open { display: flex; }
+
+        .drumkit-top-bar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          pointer-events: none;
+        }
+        .drumkit-title-pill {
+          pointer-events: auto;
+          background: rgba(34, 24, 18, 0.88);
+          border: 2.5px solid #e2a43c;
+          border-radius: 14px;
+          padding: 7px 14px;
+          color: #fff3d2;
+          font-family: 'GoldenHarvestDisplay', 'GoldenHarvestUI', sans-serif;
+          font-size: 16px;
+          letter-spacing: 0.3px;
+          box-shadow: 0 4px 0 rgba(18, 12, 8, 0.72);
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .drumkit-exit-btn {
+          pointer-events: auto;
+          background: linear-gradient(180deg, #e0523c 0%, #b83422 100%);
+          border: 2.5px solid #22140e;
+          border-radius: 13px;
+          padding: 8px 16px;
+          color: #fff8ea;
+          font-family: 'GoldenHarvestUI', sans-serif;
+          font-weight: 800;
+          font-size: 14px;
+          cursor: pointer;
+          box-shadow: 0 4px 0 #22140e;
+          touch-action: manipulation;
+        }
+        .drumkit-exit-btn:active {
+          transform: translateY(2px);
+          box-shadow: 0 2px 0 #22140e;
+        }
+
+        .drumkit-dock {
+          pointer-events: auto;
+          align-self: center;
+          width: min(680px, 100%);
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 8px;
+          background: rgba(28, 20, 16, 0.78);
+          border: 2.5px solid rgba(226, 164, 60, 0.85);
+          border-radius: 18px;
+          padding: 9px;
+          box-shadow: 0 6px 0 rgba(16, 10, 8, 0.75);
+          backdrop-filter: blur(4px);
+          touch-action: none;
+          user-select: none;
+          -webkit-user-select: none;
+        }
+        .drum-pad {
+          position: relative;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 2px;
+          min-height: 54px;
+          padding: 6px 4px;
+          border-radius: 12px;
+          border: 2.5px solid #1e140e;
+          background: linear-gradient(180deg, #523b2c 0%, #38261c 100%);
+          color: #fff4da;
+          font-family: 'GoldenHarvestUI', sans-serif;
+          font-weight: 800;
+          font-size: 13px;
+          line-height: 1.1;
+          cursor: pointer;
+          box-shadow: 0 4px 0 #1e140e, inset 0 2px 0 rgba(255, 232, 184, 0.16);
+          transition: transform 0.06s ease, background 0.08s ease, box-shadow 0.06s ease;
+          touch-action: none;
+          user-select: none;
+          -webkit-user-select: none;
+          -webkit-tap-highlight-color: transparent;
+        }
+        .drum-pad.pad-cymbal {
+          background: linear-gradient(180deg, #7a5c22 0%, #523c14 100%);
+          border-color: #24180a;
+        }
+        .drum-pad.pad-snare {
+          background: linear-gradient(180deg, #8e6c38 0%, #644922 100%);
+        }
+        .drum-pad.pad-kick {
+          background: linear-gradient(180deg, #9c3422 0%, #6b1f14 100%);
+        }
+        .drum-pad .drum-pad-key {
+          font-size: 10px;
+          font-weight: 700;
+          color: #f4cc76;
+          background: rgba(20, 14, 10, 0.55);
+          padding: 1px 6px;
+          border-radius: 6px;
+          margin-top: 2px;
+        }
+        .drum-pad.is-hit {
+          transform: translateY(3px) scale(0.96);
+          background: linear-gradient(180deg, #f8c84c 0%, #df9220 100%) !important;
+          color: #24140a !important;
+          box-shadow: 0 1px 0 #1e140e, 0 0 14px rgba(248, 200, 76, 0.72);
+        }
+        .drum-pad.is-hit .drum-pad-key {
+          background: rgba(36, 20, 10, 0.25);
+          color: #24140a;
+        }
+
+        @media (pointer: coarse), (max-width: 920px) {
+          .drum-pad .drum-pad-key { display: none; }
+          .drumkit-dock {
+            width: min(560px, 96%);
+            gap: 5px;
+            padding: 6px;
+            background: rgba(28, 20, 16, 0.66);
+          }
+          .drum-pad {
+            min-height: 40px;
+            font-size: 12px;
+            padding: 5px 3px;
+          }
+          .drumkit-title-pill {
+            font-size: 13px;
+            padding: 5px 10px;
+          }
+          .drumkit-exit-btn {
+            font-size: 13px;
+            padding: 6px 12px;
+          }
+        }
+        @media (max-height: 460px) and (orientation: landscape) {
+          .drumkit-dock {
+            width: min(560px, 92%);
+            padding: 6px;
+            gap: 5px;
+          }
+          .drum-pad {
+            min-height: 38px;
+            font-size: 11px;
+          }
+        }
+      `;
+      document.head.appendChild(style);
+    }
+
+    const wrap = document.createElement('div');
+    wrap.id = 'drumkit-hud';
+    wrap.className = 'drumkit-hud';
+
+    const padsDef = [
+      { id: 'crash',    label: 'Крэш',    key: 'R',      cls: 'pad-cymbal' },
+      { id: 'tom_high', label: 'Альт 1',  key: 'G',      cls: 'pad-tom' },
+      { id: 'tom_mid',  label: 'Альт 2',  key: 'H',      cls: 'pad-tom' },
+      { id: 'ride',     label: 'Райд',    key: 'U',      cls: 'pad-cymbal' },
+      { id: 'hat',      label: 'Хай-хэт', key: 'D',      cls: 'pad-cymbal' },
+      { id: 'snare',    label: 'Снейр',   key: 'F',      cls: 'pad-snare' },
+      { id: 'kick',     label: 'Кик',     key: 'Пробел', cls: 'pad-kick' },
+      { id: 'tom_low',  label: 'Нап. том',key: 'J',      cls: 'pad-tom' }
+    ];
+
+    const iconSvg = (cls) => {
+      if (cls === 'pad-cymbal') {
+        return '<svg width="18" height="12" viewBox="0 0 24 14" fill="none" aria-hidden="true"><ellipse cx="12" cy="8" rx="10.5" ry="4" fill="#f0c24b" stroke="#22140c" stroke-width="2"/><ellipse cx="12" cy="6.2" rx="3.2" ry="1.8" fill="#ffe488" stroke="#22140c" stroke-width="1.6"/></svg>';
+      }
+      if (cls === 'pad-kick') {
+        return '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="#f4e2bc" stroke="#22140c" stroke-width="2.2"/><circle cx="10" cy="10" r="3" fill="#b84220"/></svg>';
+      }
+      return '<svg width="18" height="14" viewBox="0 0 22 16" fill="none" aria-hidden="true"><rect x="3" y="4" width="16" height="9" rx="2" fill="#c85c26" stroke="#22140c" stroke-width="2"/><ellipse cx="11" cy="4.5" rx="8" ry="2.6" fill="#f3e6c8" stroke="#22140c" stroke-width="1.8"/></svg>';
+    };
+
+    wrap.innerHTML = `
+      <div class="drumkit-top-bar">
+        <div class="drumkit-title-pill">
+          ${iconSvg('pad-kick')}
+          <span>Винтажная ударная установка</span>
+        </div>
+        <button type="button" class="drumkit-exit-btn" id="btn-drumkit-exit">Встать [Esc]</button>
+      </div>
+      <div class="drumkit-dock" id="drumkit-pad-dock">
+        ${padsDef.map((p) => `
+          <button type="button" class="drum-pad ${p.cls}" data-drum-piece="${p.id}">
+            ${iconSvg(p.cls)}
+            <span>${p.label}</span>
+            <span class="drum-pad-key">${p.key}</span>
+          </button>
+        `).join('')}
+      </div>
+    `;
+    document.body.appendChild(wrap);
+
+    const exitBtn = wrap.querySelector('#btn-drumkit-exit');
+    const padEls = new Map();
+    const hitTimers = new Map();
+
+    wrap.querySelectorAll('.drum-pad').forEach((btn) => {
+      const piece = btn.getAttribute('data-drum-piece');
+      padEls.set(piece, btn);
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this._drumHudHandlers?.onHit?.(piece);
+      });
+    });
+
+    exitBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this._drumHudHandlers?.onExit?.();
+    });
+
+    this._drumHud = { wrap, exitBtn, padEls, hitTimers };
+    return this._drumHud;
+  }
+
+  updateDrumKitHud(active, handlers = null) {
+    const el = this.ensureDrumKitHud();
+    if (!el) return;
+    if (handlers) this._drumHudHandlers = handlers;
+    const on = Boolean(active);
+    if (typeof document !== 'undefined' && document.body?.classList) {
+      document.body.classList.toggle('drumkit-active', on);
+    }
+    el.wrap.classList.toggle('open', on);
+    if (on && el.exitBtn) {
+      const isTouch = typeof window !== 'undefined' && (
+        window.matchMedia?.('(pointer: coarse)')?.matches || window.innerWidth <= 920
+      );
+      el.exitBtn.textContent = isTouch ? 'Встать' : 'Встать [Esc]';
+    }
+  }
+
+  flashDrumPad(piece) {
+    const el = this._drumHud;
+    if (!el) return;
+    const btn = el.padEls.get(piece);
+    if (!btn) return;
+    btn.classList.remove('is-hit');
+    // eslint-disable-next-line no-unused-expressions
+    btn.offsetWidth;
+    btn.classList.add('is-hit');
+    const prev = el.hitTimers.get(piece);
+    if (prev) clearTimeout(prev);
+    el.hitTimers.set(piece, setTimeout(() => {
+      btn.classList.remove('is-hit');
+    }, 115));
   }
 
   _bindApiaryMinigameDOM() {

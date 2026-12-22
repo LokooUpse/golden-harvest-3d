@@ -23,6 +23,9 @@ import {
   buildEveningGarlandsGroup395
 } from '../render/HubDecorModels395.js';
 import { buildNrg500_300, buildShop300, buildWell300 } from './Models300.js';
+import { createDrumKitTextures420, buildVintageDrumKit420, applyDrumKitAnimPose, setDrumKitActiveSticks } from '../render/DrumKitModels420.js';
+import { createAmpTextures440, buildVintageAmpStack440, applyAmpAnimPose } from '../render/AmpModels440.js';
+import { createGuitarTextures440, buildTelecasterOnStand440 } from '../render/GuitarModels440.js';
 import { createApiaryTextures400, buildBeehivePavilion400 } from '../render/ApiaryModels400.js';
 import { buildWindmillStage0_400, buildWindmillStage1_400 } from '../render/WindmillStages400.js';
 import { buildArtifact300 } from './Artifacts300.js';
@@ -139,6 +142,20 @@ export const HUB_STATIONS = {
     pos: new THREE.Vector3(-4.5, 0.42, -23.5),
     interactPos: new THREE.Vector3(-3.0, 0.42, -23.5),
     interactRadius: 3.1
+  },
+  barnDrumKit: {
+    id: 'barn_drum_kit',
+    name: 'Винтажная ударная установка',
+    pos: new THREE.Vector3(4.05, 0.42, -22.45),
+    interactPos: new THREE.Vector3(3.35, 0.42, -22.75),
+    interactRadius: 2.75
+  },
+  barnAmp: {
+    id: 'barn_amp',
+    name: 'Усилитель HARVEST 100',
+    pos: new THREE.Vector3(4.55, 0.42, -24.55),
+    interactPos: new THREE.Vector3(3.35, 0.42, -24.55),
+    interactRadius: 2.75
   },
   radio: {
     id: 'radio',
@@ -327,6 +344,13 @@ export class FarmWorld {
     this.root.add(this.barnRoot);
     this.barnRing = null;
     this.barnLanternLight = null;
+    this.barnDrumKit = null;
+    this._drumKitTextures = null;
+    this._drumKitSeated = false;
+    this._drumAnimTimers = {
+      kick: 0, snare: 0, hat: 0, crash: 0,
+      tom_high: 0, tom_mid: 0, tom_low: 0, ride: 0
+    };
     this._parkedTractorAttachGroup = null;
     this._activeAttachmentId = 'none';
     this._buildBarnYard();
@@ -4040,6 +4064,30 @@ export class FarmWorld {
       this._beachLake350.update(dt, elapsed, this._eveningLevel || 0);
     }
     if (this.basketballHoop) this.basketballHoop.update(dt);
+    if (this.barnDrumKit) {
+      let anyDrumAnim = false;
+      const t = this._drumAnimTimers;
+      for (const key of Object.keys(t)) {
+        if (t[key] > 0) {
+          const speed = (key === 'crash' || key === 'ride') ? 1.45 : 2.75;
+          t[key] += dt * speed;
+          if (t[key] >= 1) t[key] = 0;
+          anyDrumAnim = true;
+        }
+      }
+      if (anyDrumAnim) {
+        applyDrumKitAnimPose(this.barnDrumKit, {
+          kickT: t.kick,
+          snareT: t.snare,
+          hatT: t.hat,
+          crashT: t.crash,
+          tomHighT: t.tom_high,
+          tomMidT: t.tom_mid,
+          tomLowT: t.tom_low,
+          rideT: t.ride
+        });
+      }
+    }
     if (this.tvScoreboard) this.tvScoreboard.update(dt);
 
     if (this.windmillBlades) {
@@ -4400,7 +4448,12 @@ export class FarmWorld {
   _disposeDynamicGroup(grp) {
     if (!grp) return;
     const removedOutlines = new Set();
-    const sharedTex = new Set(Object.values(this.textures || {}));
+    const sharedTex = new Set([
+      ...Object.values(this.textures || {}),
+      ...Object.values(this._drumKitTextures || {}),
+      ...Object.values(this._ampTextures || {}),
+      ...Object.values(this._guitarTextures || {})
+    ]);
     grp.traverse?.((o) => {
       if (!o.isMesh) return;
       if (o.name?.endsWith('_outline')) {
@@ -4468,6 +4521,121 @@ export class FarmWorld {
     mergeStaticGroupByMaterial(model, { castShadowMinSize: 0.42, buildOutlineGeo: true });
     this.outlineMgr.addOutlineToGroup(model, 0.022);
     this.barnRoot.add(model);
+
+    const musicFloorY = cleanStage >= 1 ? 0.42 : 0.02;
+
+    // Живая анимированная винтажная ударная установка (доступна без постройки амбара на этапе 0..4!)
+    this.barnDrumKit = null;
+    if (cleanMods.includes('drum_kit')) {
+      if (!this._drumKitTextures) {
+        this._drumKitTextures = createDrumKitTextures420();
+      }
+      const kit = buildVintageDrumKit420(
+        (opts) => this._mat(opts),
+        this._drumKitTextures,
+        { activeSticks: this._drumKitSeated }
+      );
+      kit.position.set(4.05, musicFloorY, 2.05);
+      kit.rotation.y = -Math.PI * 0.62;
+      this.outlineMgr.addOutlineToGroup(kit, 0.0085);
+      this.barnRoot.add(kit);
+      this.barnDrumKit = kit;
+    }
+
+    // Комплект «Усилитель HARVEST 100-G MK II + Telecaster на стойке» рядом с барабанами (этап 0..4)
+    this.barnAmpStack = null;
+    this.barnTelecaster = null;
+    if (cleanMods.includes('guitar_amp_set')) {
+      if (!this._ampTextures) {
+        this._ampTextures = createAmpTextures440();
+      }
+      const amp = buildVintageAmpStack440((opts) => this._mat(opts), this._ampTextures);
+      amp.position.set(4.55, musicFloorY, -0.05);
+      amp.rotation.y = -Math.PI * 0.22;
+      this.outlineMgr.addOutlineToGroup(amp, 0.009);
+      this.barnRoot.add(amp);
+      this.barnAmpStack = amp;
+
+      if (!this._guitarTextures) {
+        this._guitarTextures = createGuitarTextures440();
+      }
+      const tele = buildTelecasterOnStand440((opts) => this._mat(opts), this._guitarTextures);
+      tele.position.set(3.62, musicFloorY, -0.22);
+      tele.rotation.y = -Math.PI * 0.14;
+      this.outlineMgr.addOutlineToGroup(tele, 0.007);
+      this.barnRoot.add(tele);
+      this.barnTelecaster = tele;
+    }
+  }
+
+  updateAmpVisuals(dt, ampState = { playing: false, beatPulse: 0 }) {
+    if (!this.barnAmpStack) return;
+    const playing = Boolean(ampState?.playing);
+    const pulse = playing ? Math.max(0, Math.min(1, Number(ampState?.beatPulse) || 0)) : 0;
+    applyAmpAnimPose(this.barnAmpStack, { playing, beatPulse: pulse });
+    const sx = 1 + pulse * 0.024;
+    const sy = 1 + pulse * 0.016;
+    const sz = 1 + pulse * 0.024;
+    const k = Math.min(1, dt * 18);
+    this.barnAmpStack.scale.x += (sx - this.barnAmpStack.scale.x) * k;
+    this.barnAmpStack.scale.y += (sy - this.barnAmpStack.scale.y) * k;
+    this.barnAmpStack.scale.z += (sz - this.barnAmpStack.scale.z) * k;
+  }
+
+  setDrumKitSeated(seated) {
+    this._drumKitSeated = Boolean(seated);
+    if (this.barnDrumKit) {
+      setDrumKitActiveSticks(this.barnDrumKit, this._drumKitSeated);
+    }
+  }
+
+  triggerDrumHit(piece) {
+    if (!this.barnDrumKit || !Object.prototype.hasOwnProperty.call(this._drumAnimTimers, piece)) return;
+    this._drumAnimTimers[piece] = 0.001;
+    applyDrumKitAnimPose(this.barnDrumKit, {
+      kickT: this._drumAnimTimers.kick,
+      snareT: this._drumAnimTimers.snare,
+      hatT: this._drumAnimTimers.hat,
+      crashT: this._drumAnimTimers.crash,
+      tomHighT: this._drumAnimTimers.tom_high,
+      tomMidT: this._drumAnimTimers.tom_mid,
+      tomLowT: this._drumAnimTimers.tom_low,
+      rideT: this._drumAnimTimers.ride
+    });
+  }
+
+  getDrumKitSeatTransform() {
+    const bp = HUB_STATIONS.barn.pos;
+    const lx = 4.05;
+    const ly = this.barnStage >= 1 ? 0.42 : 0.02;
+    const lz = 2.05;
+    const rotY = -Math.PI * 0.62;
+    const c = Math.cos(rotY);
+    const sn = Math.sin(rotY);
+    const toWorld = (px, py, pz) => ({
+      x: bp.x + lx + px * c + pz * sn,
+      y: bp.y + ly + py,
+      z: bp.z + lz - px * sn + pz * c
+    });
+    // Позиция глаз сидящего барабанщика (достаточно высоко и чуть сзади, чтобы вся установка + педаль + тарелки были в кадре!)
+    const eye = toWorld(0.03, 1.62, -1.44);
+    const target = toWorld(0.02, 0.56, 0.14);
+    const exit = toWorld(0.0, 0.0, 1.60);
+    const dx = target.x - eye.x;
+    const dy = target.y - eye.y;
+    const dz = target.z - eye.z;
+    const yaw = Math.atan2(-dx, -dz);
+    const pitch = Math.atan2(dy, Math.hypot(dx, dz));
+    return {
+      x: eye.x,
+      y: eye.y,
+      z: eye.z,
+      yaw,
+      pitch,
+      exitX: exit.x,
+      exitZ: exit.z,
+      exitYaw: yaw + Math.PI
+    };
   }
 
   _buildFinaleDecor() {

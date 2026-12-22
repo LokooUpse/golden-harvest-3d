@@ -88,7 +88,7 @@ if ('serviceWorker' in navigator) {
   if (isLocal) {
     navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
   } else {
-    navigator.serviceWorker.register('./sw.js?v=3.9.5').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=4.4.0').catch(() => {});
   }
 }
 
@@ -101,6 +101,21 @@ async function boot() {
     './assets/audio/music/bgm_2.mp3',
     './assets/audio/music/bgm_3.mp3'
   ]);
+  sound.setAmpCallbacks({
+    onRadioStoppedByAmp: (radioSt) => {
+      if (screenState === 'radio') {
+        ui.renderRadioModal(radioSt, sound.getRadioTracks());
+      }
+      if (coopSession?.connected) {
+        coopSession.sendRadioState({ isOn: false, trackIndex: radioSt.trackIndex });
+      }
+    },
+    onAmpStateChange: (ampSt) => {
+      if (screenState === 'amp') {
+        ui.renderAmpModal(ampSt, sound.getAmpTracks());
+      }
+    }
+  });
   const isTouchDevice = detectIsTouchDevice();
 
   const store = new GameStateStore();
@@ -572,6 +587,7 @@ async function boot() {
 
   function disconnectCoop(silent = false) {
     if (fishing.isActive()) exitFishing();
+    if (drumKitActive) exitDrumKit();
     if (coopSession?.connected) {
       coopSession.sendBye();
     }
@@ -1303,6 +1319,35 @@ async function boot() {
       saveStoredSettings(settings);
       ui.syncSettingsControls(settings);
     },
+    onAmpTogglePlay: () => {
+      const next = sound.toggleAmpPlay();
+      sound.play('ui_wood_click');
+      ui.renderAmpModal(next, sound.getAmpTracks());
+    },
+    onAmpSelectTrack: (idx) => {
+      const next = sound.selectAmpTrack(idx, true);
+      sound.play('slot_tick');
+      ui.renderAmpModal(next, sound.getAmpTracks());
+    },
+    onAmpToggleLoop: () => {
+      const cur = sound.getAmpState();
+      const next = sound.setAmpLoop(!cur.loop);
+      sound.play('ui_wood_click');
+      ui.renderAmpModal(next, sound.getAmpTracks());
+    },
+    onAmpVolumeChange: (vol) => {
+      sound.setAmpVolume(vol);
+    },
+    onAmpUploadFile: (file) => {
+      const added = sound.addCustomAmpTrack(file);
+      if (added) {
+        sound.play('ui_success');
+        ui.renderAmpModal(added.state, sound.getAmpTracks());
+        ui.showToast(`Трек загружен: ${added.track.name}`, 'gold');
+      } else {
+        sound.play('ui_failure');
+      }
+    },
     onMobileBalePressStart: () => {
       if (screenState !== 'playing') return;
       if (heldBale) {
@@ -1511,9 +1556,14 @@ async function boot() {
         runAchievementCheck();
         persistFullSave();
         ui.renderBarn(store.state);
+        ui.renderShop(store.state);
         sound.play('ui_unlock');
         triggerHaptic([18, 28, 22]);
-        ui.showToast(`В амбаре установлен: ${res.def.name}!`, 'gold');
+        if (res.def.shopMusic) {
+          ui.showToast(`Куплено: ${res.def.name}! Ищи в музыкальном уголке у амбара.`, 'gold');
+        } else {
+          ui.showToast(`В амбаре установлен: ${res.def.name}!`, 'gold');
+        }
       } else {
         sound.play('ui_failure');
       }
@@ -1865,8 +1915,9 @@ async function boot() {
     onTogglePause: () => {
       if (finaleCin.active || screenState === 'finale') return;
       if (fishing.isActive()) { exitFishing(); return; }
+      if (drumKitActive) { exitDrumKit(); return; }
       if (screenState === 'playing') ui.cb.onOpenPause();
-      else if (screenState === 'pause' || screenState === 'shop' || screenState === 'achievements' || screenState === 'barn' || screenState === 'radio') ui.cb.onResumeGame();
+      else if (screenState === 'pause' || screenState === 'shop' || screenState === 'achievements' || screenState === 'barn' || screenState === 'radio' || screenState === 'amp') ui.cb.onResumeGame();
       else if (screenState === 'settings') ui.cb.onCloseSettings();
       else if (screenState === 'coop') ui.cb.onCloseCoop();
     }
@@ -2415,7 +2466,7 @@ async function boot() {
   // Десктопное управление броском тюка (ЛКМ зажать/отпустить, ПКМ взять в руки, F отпустить)
   if (typeof window !== 'undefined') {
     window.addEventListener('mousedown', (e) => {
-      if (screenState !== 'playing' || isTouchDevice || fishing.isActive()) return;
+      if (screenState !== 'playing' || isTouchDevice || fishing.isActive() || drumKitActive) return;
       if (e.button === 0 && heldBale) {
         startBaleThrowCharge();
       } else if (e.button === 2 && !heldBale) {
@@ -2423,7 +2474,7 @@ async function boot() {
       }
     });
     window.addEventListener('mouseup', (e) => {
-      if (fishing.isActive()) return;
+      if (fishing.isActive() || drumKitActive) return;
       if (e.button === 0 && isChargingThrow && heldBale) {
         releaseBaleThrow();
       }
@@ -2500,6 +2551,112 @@ async function boot() {
     }
     sound.play('slot_tick');
   }
+
+  let drumKitActive = false;
+  let drumKickPunch = 0;
+
+  function hitDrum(piece) {
+    if (!drumKitActive) return;
+    sound.unlock();
+    farmWorld.triggerDrumHit(piece);
+    sound.playDrum(piece);
+    ui.flashDrumPad(piece);
+    if (piece === 'kick') {
+      drumKickPunch = 1.0;
+    }
+  }
+
+  function enterDrumKit() {
+    if (drumKitActive || fishing.isActive()) return;
+    const mods = store.state.barn?.modules || [];
+    if (!mods.includes('drum_kit')) {
+      ui.showToast('Сначала купи «Винтажную ударную установку» в Магазине (вкладка «Музыка»)!', 'warn');
+      sound.play('ui_failure');
+      return;
+    }
+    const curTool = getToolById(store.state.equippedToolId);
+    if (curTool.isVehicle) {
+      exitVehicle();
+    }
+    setCruiseState(false, false);
+    if (heldBale) {
+      cancelBaleCharge();
+      farmWorld.spawnFieldBale(playerCtrl.position.x, playerCtrl.position.z, 0, 0, {
+        baleId: heldBale.baleId,
+        wheatValue: heldBale.wheatValue,
+        isHeavy: heldBale.isHeavy
+      });
+      heldBale = null;
+      fpRig?.setHeldBale({ visible: false });
+    }
+    drumKitActive = true;
+    drumKickPunch = 0;
+    playerCtrl?.setEnabled(false);
+    if (typeof document !== 'undefined' && document.pointerLockElement) {
+      try { document.exitPointerLock?.(); } catch {}
+    }
+    const seat = farmWorld.getDrumKitSeatTransform();
+    playerCtrl.position.set(seat.x, seat.y, seat.z);
+    if (fpRig?.root) fpRig.root.visible = false;
+    farmWorld.setDrumKitSeated(true);
+    sound.unlock();
+    sound.preloadDrumKit();
+    ui.updateDrumKitHud(true, {
+      onHit: (piece) => hitDrum(piece),
+      onExit: () => exitDrumKit()
+    });
+    sound.play('slot_tick');
+    ui.showToast(
+      isTouchDevice
+        ? 'Ты за ударной установкой! Бей по пэдам внизу экрана.'
+        : 'Ты за ударной установкой! Клавиши: Пробел, D, F, R, G, H, J, U (Esc — встать).',
+      'info'
+    );
+  }
+
+  function exitDrumKit() {
+    if (!drumKitActive) return;
+    drumKitActive = false;
+    drumKickPunch = 0;
+    farmWorld.setDrumKitSeated(false);
+    const seat = farmWorld.getDrumKitSeatTransform();
+    const exitFloor = farmWorld.getFloorHeightAt(seat.exitX, seat.exitZ, false, farmWorld.barnStage >= 1 ? 0.42 : 0);
+    playerCtrl.position.set(seat.exitX, fpRig.getEyeHeight() + exitFloor, seat.exitZ);
+    playerCtrl.yaw = seat.exitYaw;
+    playerCtrl.pitch = -0.04;
+    if (fpRig?.root) fpRig.root.visible = !heldBale;
+    ui.updateDrumKitHud(false);
+    if (screenState === 'playing') {
+      playerCtrl?.setEnabled(true);
+      if (!isTouchDevice) playerCtrl?.requestPointerLock?.();
+    }
+    sound.play('slot_tick');
+  }
+
+  const DRUM_KEY_MAP = {
+    Space: 'kick',
+    KeyD: 'hat',
+    KeyF: 'snare',
+    KeyR: 'crash',
+    KeyG: 'tom_high',
+    KeyH: 'tom_mid',
+    KeyJ: 'tom_low',
+    KeyU: 'ride'
+  };
+
+  window.addEventListener('keydown', (e) => {
+    if (!drumKitActive || screenState !== 'playing') return;
+    if (e.code === 'Escape' || e.code === 'KeyQ') {
+      e.preventDefault();
+      exitDrumKit();
+      return;
+    }
+    const piece = DRUM_KEY_MAP[e.code];
+    if (piece) {
+      e.preventDefault();
+      if (!e.repeat) hitDrum(piece);
+    }
+  });
 
   window.addEventListener('keydown', (e) => {
     if (!fishing.isActive() || screenState !== 'playing') return;
@@ -2655,6 +2812,18 @@ async function boot() {
       } else {
         ui.showToast('Мешок полон — брось тюк в Пекарню или другу!', 'warn');
       }
+      return;
+    }
+    if (nearStation === 'barn_drum_kit') {
+      enterDrumKit();
+      return;
+    }
+    if (nearStation === 'barn_amp') {
+      screenState = 'amp';
+      playerCtrl?.setEnabled(false);
+      ui.setScreen('amp');
+      ui.renderAmpModal(sound.getAmpState(), sound.getAmpTracks());
+      sound.play('ui_menu_open');
       return;
     }
     if (nearStation === 'barn_workbench') {
@@ -3111,6 +3280,17 @@ async function boot() {
         ui.setScreen('finale');
         playerCtrl?.setEnabled(false);
       }
+    } else if (drumKitActive) {
+      const seat = farmWorld.getDrumKitSeatTransform();
+      drumKickPunch = Math.max(0, drumKickPunch - dt * 7.5);
+      const breath = Math.sin(performance.now() * 0.0022) * 0.008;
+      const punchY = -Math.sin(drumKickPunch * Math.PI) * 0.018;
+      camera.position.set(seat.x, seat.y + breath + punchY, seat.z);
+      camera.rotation.order = 'YXZ';
+      camera.rotation.y = seat.yaw;
+      camera.rotation.x = seat.pitch + punchY * 0.6;
+      camera.rotation.z = 0;
+      fpRig.updateCutArcIndicator(false);
     } else if (fishing.isActive()) {
       const seat = farmWorld.getFishingSeatTransform(fishing.seatIndex);
       const ev = fishing.update(dt, fishingHoldActive);
@@ -3339,15 +3519,39 @@ async function boot() {
         nearStation = 'artifacts';
       }
       if (!nearStation) {
-        const barnPos = HUB_STATIONS.barn.interactPos;
-        const barnDist = Math.hypot(playerCtrl.position.x - barnPos.x, playerCtrl.position.z - barnPos.z);
-        if (barnDist <= HUB_STATIONS.barn.interactRadius) {
-          nearStation = 'barn';
-        } else if ((store.state.barn?.stage || 0) >= 3 && Array.isArray(store.state.barn?.modules) && store.state.barn.modules.includes('workbench')) {
-          const wbPos = HUB_STATIONS.barnWorkbench.interactPos;
-          const wbDist = Math.hypot(playerCtrl.position.x - wbPos.x, playerCtrl.position.z - wbPos.z);
-          if (wbDist <= HUB_STATIONS.barnWorkbench.interactRadius) {
-            nearStation = 'barn_workbench';
+        const barnMods = Array.isArray(store.state.barn?.modules) ? store.state.barn.modules : [];
+        if (!tool.isVehicle && !drumKitActive) {
+          let bestMusicId = null;
+          let bestMusicDist = Infinity;
+          if (barnMods.includes('drum_kit')) {
+            const dkPos = HUB_STATIONS.barnDrumKit.interactPos;
+            const dkDist = Math.hypot(playerCtrl.position.x - dkPos.x, playerCtrl.position.z - dkPos.z);
+            if (dkDist <= HUB_STATIONS.barnDrumKit.interactRadius && dkDist < bestMusicDist) {
+              bestMusicDist = dkDist;
+              bestMusicId = 'barn_drum_kit';
+            }
+          }
+          if (barnMods.includes('guitar_amp_set')) {
+            const ampPos = HUB_STATIONS.barnAmp.interactPos;
+            const ampDist = Math.hypot(playerCtrl.position.x - ampPos.x, playerCtrl.position.z - ampPos.z);
+            if (ampDist <= HUB_STATIONS.barnAmp.interactRadius && ampDist < bestMusicDist) {
+              bestMusicDist = ampDist;
+              bestMusicId = 'barn_amp';
+            }
+          }
+          if (bestMusicId) nearStation = bestMusicId;
+        }
+        if (!nearStation) {
+          const barnPos = HUB_STATIONS.barn.interactPos;
+          const barnDist = Math.hypot(playerCtrl.position.x - barnPos.x, playerCtrl.position.z - barnPos.z);
+          if (barnDist <= HUB_STATIONS.barn.interactRadius) {
+            nearStation = 'barn';
+          } else if ((store.state.barn?.stage || 0) >= 3 && barnMods.includes('workbench')) {
+            const wbPos = HUB_STATIONS.barnWorkbench.interactPos;
+            const wbDist = Math.hypot(playerCtrl.position.x - wbPos.x, playerCtrl.position.z - wbPos.z);
+            if (wbDist <= HUB_STATIONS.barnWorkbench.interactRadius) {
+              nearStation = 'barn_workbench';
+            }
           }
         }
       }
@@ -3467,7 +3671,7 @@ async function boot() {
       if (achCheckTimer >= 2.0) {
         achCheckTimer = 0;
         runAchievementCheck();
-        if (screenState === 'playing' && !finaleCin.active && !fishing.isActive() && store.isFinaleReady()) {
+        if (screenState === 'playing' && !finaleCin.active && !fishing.isActive() && !drumKitActive && store.isFinaleReady()) {
           triggerFinaleCelebration();
         }
       }
@@ -3583,6 +3787,7 @@ async function boot() {
     }
 
     farmWorld.updateRadio(dt, sound.getRadioState());
+    farmWorld.updateAmpVisuals(dt, sound.getAmpVisualState(dt));
 
     if (screenState === 'playing' && heldBale && playerCtrl) {
       if (isChargingThrow) {
@@ -3685,7 +3890,7 @@ async function boot() {
         holdingBale: Boolean(heldBale),
         fishSeatIndex: fishing.isActive() ? fishing.seatIndex : -1,
         fishingRodState: fishing.isActive() ? fishing.getRodState() : null,
-        isMoving: !fishing.isActive() && screenState === 'playing' && Math.hypot(playerCtrl.velX || 0, playerCtrl.velZ || 0) > 0.25
+        isMoving: !fishing.isActive() && !drumKitActive && screenState === 'playing' && Math.hypot(playerCtrl.velX || 0, playerCtrl.velZ || 0) > 0.25
       } : null;
       coopSession.step(
         rawDt,

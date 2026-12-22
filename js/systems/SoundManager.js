@@ -6,6 +6,27 @@
 
 const AUDIO_BASE = './assets/audio/';
 
+export const AMP_BUILTIN_TRACKS = [
+  {
+    id: 'your_success',
+    name: 'Your Success',
+    subtitle: 'Drumless Playback',
+    url: './assets/audio/amp/your_success.mp3'
+  },
+  {
+    id: 'summer_funk_128',
+    name: 'Summer Funk',
+    subtitle: 'No Drums · 128 BPM',
+    url: './assets/audio/amp/summer_funk_128.mp3'
+  },
+  {
+    id: 'groovy_day_115',
+    name: 'Groovy Day',
+    subtitle: 'No Drums · 115 BPM',
+    url: './assets/audio/amp/groovy_day_115.mp3'
+  }
+];
+
 export const SOUND_MANIFEST = {
   // Поле и жатва (One Shelf Studio)
   harvest_snip: { file: 'harvest_snip.mp3', vol: 0.72, jitter: 0.09, cooldown: 65 },
@@ -59,7 +80,17 @@ export const SOUND_MANIFEST = {
   step_dirt_4: { file: 'step_dirt_4.mp3', vol: 0.36, jitter: 0.06, cooldown: 140 },
   step_dirt_5: { file: 'step_dirt_5.mp3', vol: 0.36, jitter: 0.06, cooldown: 140 },
   jump_grass: { file: 'jump_grass.mp3', vol: 0.44, jitter: 0.05, cooldown: 160 },
-  jump_dirt: { file: 'jump_dirt.mp3', vol: 0.46, jitter: 0.05, cooldown: 160 }
+  jump_dirt: { file: 'jump_dirt.mp3', vol: 0.46, jitter: 0.05, cooldown: 160 },
+
+  // Живые акустические сэмплы винтажной ударной установки 70-х (CC0, Gogodze Seventies)
+  drum_kick: { file: 'drum_kick.mp3', vol: 0.94, jitter: 0.02, cooldown: 28 },
+  drum_snare: { file: 'drum_snare.mp3', vol: 0.90, jitter: 0.03, cooldown: 28 },
+  drum_hat_closed: { file: 'drum_hat_closed.mp3', vol: 0.72, jitter: 0.03, cooldown: 25 },
+  drum_crash: { file: 'drum_crash.mp3', vol: 0.80, jitter: 0.02, cooldown: 40 },
+  drum_ride: { file: 'drum_ride.mp3', vol: 0.74, jitter: 0.02, cooldown: 32 },
+  drum_tom_high: { file: 'drum_tom_high.mp3', vol: 0.86, jitter: 0.025, cooldown: 28 },
+  drum_tom_mid: { file: 'drum_tom_mid.mp3', vol: 0.86, jitter: 0.025, cooldown: 28 },
+  drum_tom_low: { file: 'drum_tom_low.mp3', vol: 0.90, jitter: 0.025, cooldown: 28 }
 };
 
 const CORE_PRELOAD = [
@@ -103,14 +134,37 @@ export class SoundManager {
     this._musicSource = null;
     this._musicStarted = false;
 
+    // Плеер минусовок усилителя HARVEST 100 (строгое взаимоисключение с радио)
+    this.ampGain = null;
+    this.ampAnalyser = null;
+    this._ampFreqData = null;
+    this._ampTracks = AMP_BUILTIN_TRACKS.map((t) => ({ ...t }));
+    this._ampIndex = 0;
+    this._ampPlaying = false;
+    this._ampLoop = true;
+    this._ampVolume = 0.78;
+    this._ampEl = null;
+    this._ampSource = null;
+    this._ampPulseSmoothed = 0;
+    this._onRadioStoppedByAmp = null;
+    this._onAmpStateChange = null;
+
     if (typeof window !== 'undefined') {
       this._bindUnlockListeners();
       document.addEventListener?.('visibilitychange', () => {
-        if (!this._musicEl) return;
-        if (document.hidden) {
-          this._musicEl.pause();
-        } else if (this._musicStarted && this._radioEnabled && !this.muted && this.musicVolume > 0.005) {
-          this._musicEl.play().catch(() => {});
+        if (this._musicEl) {
+          if (document.hidden) {
+            this._musicEl.pause();
+          } else if (this._musicStarted && this._radioEnabled && !this.muted && this.musicVolume > 0.005) {
+            this._musicEl.play().catch(() => {});
+          }
+        }
+        if (this._ampEl) {
+          if (document.hidden) {
+            this._ampEl.pause();
+          } else if (this._ampPlaying && !this.muted && this._ampVolume > 0.005) {
+            this._ampEl.play().catch(() => {});
+          }
         }
       });
     }
@@ -136,9 +190,22 @@ export class SoundManager {
       this.masterGain = this.ctx.createGain();
       this.sfxGain = this.ctx.createGain();
       this.musicGain = this.ctx.createGain();
+      this.ampGain = this.ctx.createGain();
+      if (typeof this.ctx.createAnalyser === 'function') {
+        this.ampAnalyser = this.ctx.createAnalyser();
+        this.ampAnalyser.fftSize = 256;
+        this.ampAnalyser.smoothingTimeConstant = 0.76;
+        this._ampFreqData = new Uint8Array(this.ampAnalyser.frequencyBinCount);
+      }
 
       this.sfxGain.connect(this.masterGain);
       this.musicGain.connect(this.masterGain);
+      if (this.ampAnalyser) {
+        this.ampGain.connect(this.ampAnalyser);
+        this.ampAnalyser.connect(this.masterGain);
+      } else {
+        this.ampGain.connect(this.masterGain);
+      }
       this.masterGain.connect(this.ctx.destination);
       this._applyGains();
       return this.ctx;
@@ -188,6 +255,37 @@ export class SoundManager {
     this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 1, now, 0.02);
     this.sfxGain.gain.setTargetAtTime(this.sfxVolume, now, 0.02);
     this.musicGain.gain.setTargetAtTime(this.musicVolume, now, 0.04);
+    if (this.ampGain) {
+      this.ampGain.gain.setTargetAtTime(this._ampVolume, now, 0.03);
+    }
+    if (this._ampEl && !this._ampSource) {
+      this._ampEl.volume = this.muted ? 0 : this._ampVolume;
+    }
+  }
+
+
+  preloadDrumKit() {
+    const keys = [
+      'drum_kick', 'drum_snare', 'drum_hat_closed', 'drum_crash',
+      'drum_ride', 'drum_tom_high', 'drum_tom_mid', 'drum_tom_low'
+    ];
+    for (const k of keys) this._loadBuffer(k);
+  }
+
+  playDrum(piece) {
+    const map = {
+      kick:     { key: 'drum_kick',       pan:  0.00, vol: 1.0 },
+      snare:    { key: 'drum_snare',      pan: -0.16, vol: 1.0 },
+      hat:      { key: 'drum_hat_closed', pan: -0.36, vol: 0.95 },
+      crash:    { key: 'drum_crash',      pan: -0.30, vol: 0.96 },
+      tom_high: { key: 'drum_tom_high',   pan: -0.14, vol: 0.98 },
+      tom_mid:  { key: 'drum_tom_mid',    pan:  0.14, vol: 0.98 },
+      tom_low:  { key: 'drum_tom_low',    pan:  0.30, vol: 1.0 },
+      ride:     { key: 'drum_ride',       pan:  0.36, vol: 0.94 }
+    };
+    const cfg = map[piece];
+    if (!cfg) return;
+    this.play(cfg.key, { volume: cfg.vol, pan: cfg.pan });
   }
 
   preloadCore() {
@@ -402,8 +500,11 @@ export class SoundManager {
     this._radioEnabled = Boolean(isOn);
     if (!this._radioEnabled) {
       if (this._musicEl) this._musicEl.pause();
-    } else if (this._musicTracks.length > 0 && !this.muted && this.musicVolume > 0.005) {
-      this._startMusicPlayback();
+    } else {
+      if (this._ampPlaying) this.stopAmp();
+      if (this._musicTracks.length > 0 && !this.muted && this.musicVolume > 0.005) {
+        this._startMusicPlayback();
+      }
     }
     return this.getRadioState();
   }
@@ -412,7 +513,10 @@ export class SoundManager {
     const total = Math.max(1, this._musicTracks.length || this._radioTrackNames.length);
     const nextIdx = ((Math.floor(Number(index) || 0) % total) + total) % total;
     this._musicIndex = nextIdx;
-    if (autoPlay) this._radioEnabled = true;
+    if (autoPlay) {
+      this._radioEnabled = true;
+      if (this._ampPlaying) this.stopAmp();
+    }
     if (this._musicEl && this._musicTracks[nextIdx]) {
       this._musicEl.src = this._musicTracks[nextIdx];
       this._musicEl.currentTime = 0;
@@ -474,6 +578,227 @@ export class SoundManager {
         this._musicStarted = false;
       });
     }
+  }
+
+  // ===== Плеер минусовок усилителя HARVEST 100 =====
+  setAmpCallbacks({ onRadioStoppedByAmp = null, onAmpStateChange = null } = {}) {
+    this._onRadioStoppedByAmp = onRadioStoppedByAmp;
+    this._onAmpStateChange = onAmpStateChange;
+  }
+
+  _stopRadioForAmp() {
+    const wasOn = Boolean(this._radioEnabled);
+    this._radioEnabled = false;
+    this._musicStarted = false;
+    if (this._musicEl) {
+      try {
+        this._musicEl.pause();
+        this._musicEl.currentTime = 0;
+      } catch {
+        // ignore
+      }
+    }
+    if (wasOn && typeof this._onRadioStoppedByAmp === 'function') {
+      this._onRadioStoppedByAmp(this.getRadioState());
+    }
+  }
+
+  _ensureAmpElement() {
+    if (typeof window === 'undefined') return null;
+    if (this._ampEl) return this._ampEl;
+    const el = new Audio();
+    el.crossOrigin = 'anonymous';
+    el.preload = 'metadata';
+    el.loop = this._ampLoop;
+    el.addEventListener('ended', () => {
+      if (this._ampLoop) {
+        el.currentTime = 0;
+        if (this._ampPlaying && !this.muted && !document.hidden) {
+          el.play().catch(() => {});
+        }
+      } else {
+        this._ampPlaying = false;
+        this._onAmpStateChange?.(this.getAmpState());
+      }
+    });
+    this._ampEl = el;
+    const ctx = this._ensureContext();
+    if (ctx && this.ampGain) {
+      try {
+        this._ampSource = ctx.createMediaElementSource(el);
+        this._ampSource.connect(this.ampGain);
+      } catch {
+        this._ampSource = null;
+        el.volume = this.muted ? 0 : this._ampVolume;
+      }
+    } else {
+      el.volume = this.muted ? 0 : this._ampVolume;
+    }
+    return el;
+  }
+
+  getAmpTracks() {
+    return this._ampTracks.map((t, index) => ({
+      index,
+      id: t.id,
+      name: t.name,
+      subtitle: t.subtitle || '',
+      url: t.url,
+      isCustom: Boolean(t.isCustom)
+    }));
+  }
+
+  getAmpState() {
+    const track = this._ampTracks[this._ampIndex] || null;
+    return {
+      isPlaying: Boolean(this._ampPlaying),
+      trackIndex: this._ampIndex,
+      trackCount: this._ampTracks.length,
+      trackName: track?.name || 'Нет трека',
+      trackSubtitle: track?.subtitle || '',
+      loop: Boolean(this._ampLoop),
+      volume: this._ampVolume
+    };
+  }
+
+  playAmp() {
+    if (this._ampTracks.length === 0) return this.getAmpState();
+    this.unlock();
+    this._stopRadioForAmp();
+    this._ampPlaying = true;
+    const el = this._ensureAmpElement();
+    const tr = this._ampTracks[this._ampIndex];
+    if (el && tr) {
+      el.loop = this._ampLoop;
+      if (el.dataset?.trackId !== tr.id) {
+        el.src = tr.url;
+        el.dataset.trackId = tr.id;
+        el.currentTime = 0;
+      }
+      if (!this._ampSource) el.volume = this.muted ? 0 : this._ampVolume;
+      if (typeof document === 'undefined' || !document.hidden) {
+        el.play().catch(() => {});
+      }
+    }
+    const st = this.getAmpState();
+    this._onAmpStateChange?.(st);
+    return st;
+  }
+
+  pauseAmp() {
+    this._ampPlaying = false;
+    if (this._ampEl) {
+      try { this._ampEl.pause(); } catch {}
+    }
+    const st = this.getAmpState();
+    this._onAmpStateChange?.(st);
+    return st;
+  }
+
+  stopAmp() {
+    this._ampPlaying = false;
+    if (this._ampEl) {
+      try {
+        this._ampEl.pause();
+        this._ampEl.currentTime = 0;
+      } catch {}
+    }
+    const st = this.getAmpState();
+    this._onAmpStateChange?.(st);
+    return st;
+  }
+
+  toggleAmpPlay() {
+    return this._ampPlaying ? this.pauseAmp() : this.playAmp();
+  }
+
+  selectAmpTrack(index, autoPlay = true) {
+    const total = this._ampTracks.length;
+    if (total === 0) return this.getAmpState();
+    const nextIdx = ((Math.floor(Number(index) || 0) % total) + total) % total;
+    const changed = nextIdx !== this._ampIndex;
+    this._ampIndex = nextIdx;
+    const tr = this._ampTracks[nextIdx];
+    const el = this._ensureAmpElement();
+    if (el && tr && (changed || el.dataset?.trackId !== tr.id)) {
+      el.src = tr.url;
+      el.dataset.trackId = tr.id;
+      el.currentTime = 0;
+    }
+    if (autoPlay) {
+      return this.playAmp();
+    }
+    const st = this.getAmpState();
+    this._onAmpStateChange?.(st);
+    return st;
+  }
+
+  setAmpLoop(loop) {
+    this._ampLoop = Boolean(loop);
+    if (this._ampEl) this._ampEl.loop = this._ampLoop;
+    const st = this.getAmpState();
+    this._onAmpStateChange?.(st);
+    return st;
+  }
+
+  setAmpVolume(vol) {
+    this._ampVolume = clamp01(vol);
+    this._applyGains();
+    if (this._ampEl && !this._ampSource) {
+      this._ampEl.volume = this.muted ? 0 : this._ampVolume;
+    }
+    const st = this.getAmpState();
+    this._onAmpStateChange?.(st);
+    return st;
+  }
+
+  addCustomAmpTrack(file) {
+    if (!file || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      return null;
+    }
+    const url = URL.createObjectURL(file);
+    const cleanName = String(file.name || 'Свой трек').replace(/\.[^.]+$/, '').slice(0, 34);
+    const entry = {
+      id: `custom_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      name: cleanName || 'Свой трек',
+      subtitle: 'Свой файл',
+      url,
+      isCustom: true
+    };
+    this._ampTracks.push(entry);
+    const idx = this._ampTracks.length - 1;
+    this.selectAmpTrack(idx, true);
+    return { index: idx, track: entry, state: this.getAmpState() };
+  }
+
+  getAmpVisualState(dt = 0.016) {
+    const active = Boolean(this._ampPlaying && !this.muted && this._ampVolume > 0.005);
+    let targetPulse = 0;
+    if (active) {
+      let measured = 0;
+      if (this.ampAnalyser && this._ampFreqData && this._ampEl && !this._ampEl.paused) {
+        this.ampAnalyser.getByteFrequencyData(this._ampFreqData);
+        // Низкочастотный диапазон (бас + бочка) для живой пульсации кабинета 4×12
+        let sum = 0;
+        const bins = Math.min(10, this._ampFreqData.length - 1);
+        for (let i = 1; i <= bins; i++) sum += this._ampFreqData[i];
+        measured = sum / (bins * 255);
+      }
+      if (measured > 0.02) {
+        targetPulse = Math.min(1, Math.pow(measured * 1.45, 1.15));
+      } else {
+        // Плавный fallback-пульс, если браузер/headless не отдаёт FFT
+        const t = (this._ampEl?.currentTime || (performance.now() * 0.001));
+        targetPulse = 0.25 + 0.45 * Math.pow(0.5 + 0.5 * Math.sin(t * Math.PI * 3.8), 2.2);
+      }
+    }
+    const smooth = active ? Math.min(1, dt * 16) : Math.min(1, dt * 8);
+    this._ampPulseSmoothed += (targetPulse - this._ampPulseSmoothed) * smooth;
+    if (!active && this._ampPulseSmoothed < 0.005) this._ampPulseSmoothed = 0;
+    return {
+      playing: active,
+      beatPulse: this._ampPulseSmoothed
+    };
   }
 }
 

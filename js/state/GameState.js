@@ -689,7 +689,7 @@ export class GameStateStore {
     if ((s.finaleCelebratedSeason || 0) > 0) return false;
     const barnStage = s.barn?.stage || 0;
     const mods = Array.isArray(s.barn?.modules) ? s.barn.modules : [];
-    const allMods = BARN_MODULES.every((m) => mods.includes(m.id));
+    const allMods = BARN_MODULES.filter((m) => !m.optional).every((m) => mods.includes(m.id));
     const hasCombine = Array.isArray(s.ownedTools) && s.ownedTools.includes('combine_harvester');
     return barnStage >= 4 && allMods && hasCombine;
   }
@@ -1059,8 +1059,9 @@ export class GameStateStore {
     const def = getBarnModuleDef(moduleId);
     if (!def) return { ok: false, reason: 'unknown_module' };
     this.state.barn = this.state.barn || { stage: 0, modules: [] };
-    if ((this.state.barn.stage || 0) < (def.minBarnStage || 3)) {
-      return { ok: false, reason: 'requires_barn_stage', minBarnStage: def.minBarnStage };
+    const minStage = typeof def.minBarnStage === 'number' ? def.minBarnStage : 3;
+    if ((this.state.barn.stage || 0) < minStage) {
+      return { ok: false, reason: 'requires_barn_stage', minBarnStage: minStage };
     }
     if (this.state.barn.modules.includes(moduleId)) {
       return { ok: false, reason: 'already_built' };

@@ -4,7 +4,7 @@
 // - Апгрейд переноски тюков (2 -> 6 шт.) и престиж «Новый сезон» (+15% урожая за 100% зачистку)
 // Не зависит от Three.js — используется и в игре, и в автотестах Node.
 
-export const GAME_VERSION = '4.2.0';
+export const GAME_VERSION = '4.4.0';
 export const CURRENT_SCHEMA_VERSION = 3;
 
 export const WHEAT_PER_LOAF = 5;
@@ -909,6 +909,26 @@ export const BARN_MODULES = [
     costCoins: 2600,
     costMaterials: { timber: 3, bricks: 3, blueprints: 2 },
     minBarnStage: 3
+  },
+  {
+    id: 'drum_kit',
+    name: 'Винтажная ударная установка',
+    description: 'Акустическая ударная установка 70-х! Можно купить сразу в Магазине без постройки амбара, сесть за стул и играть вживую с клавиатуры или тач-пэдов.',
+    costCoins: 1200,
+    costMaterials: {},
+    minBarnStage: 0,
+    shopMusic: true,
+    optional: true
+  },
+  {
+    id: 'guitar_amp_set',
+    name: 'Усилитель HARVEST 100 + Telecaster',
+    description: 'Ламповый полустек HARVEST 100-G MK II с живым плеером минусовок без барабанов и коллекционный Telecaster на стойке. Покупается комплектом без амбара!',
+    costCoins: 1600,
+    costMaterials: {},
+    minBarnStage: 0,
+    shopMusic: true,
+    optional: true
   }
 ];
 
