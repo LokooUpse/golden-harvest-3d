@@ -37,6 +37,7 @@ import {
   TRACTOR_ATTACHMENTS,
   BARN_STAGES,
   BARN_MODULES,
+  SHOOTING_GALLERY_CONFIG,
   getSeasonUnlockSummary,
   FISH_SPECIES,
   FISHING_ROD_PRICE,
@@ -364,6 +365,7 @@ export class UIManager {
     this.el.coopModal?.classList.toggle('hidden', screen !== 'coop');
     this.el.radioModal?.classList.toggle('hidden', screen !== 'radio');
     this.el.ampModal?.classList.toggle('hidden', screen !== 'amp');
+    this.el.galleryModal?.classList.toggle('hidden', screen !== 'shooting_gallery');
     this.el.hud?.classList.toggle('hidden', screen === 'menu' || screen === 'coop');
     if (screen !== 'playing') this.el.speedlines?.classList.add('hidden');
     this.updateMobileVisibility(screen === 'playing');
@@ -765,6 +767,9 @@ export class UIManager {
     } else if (nearStation === 'barn_amp') {
       desktopPrompt = '[E] Усилитель HARVEST 100 — плеер минусовок';
       mobileBtnHtml = `${iconSlot('radio')}<span>Усилитель</span>`;
+    } else if (nearStation === 'shooting_gallery') {
+      desktopPrompt = '[E] Ярмарочный тир «Меткий колос» — призы и рекорды';
+      mobileBtnHtml = `${iconSlot('crown')}<span>Тир</span>`;
     } else if (nearStation === 'fishing_chair_1' || nearStation === 'fishing_chair_2') {
       if (state.fishing?.rodOwned) {
         desktopPrompt = '[E] Сесть на стул рыбака и закинуть удочку';
@@ -2280,6 +2285,241 @@ export class UIManager {
         if (e.target) e.target.value = '';
       });
     }
+
+    // Ярмарочный тир «Меткий колос» — модалка и боевой HUD (v4.5.0)
+    if (!document.getElementById('v450-gallery-style')) {
+      const st = document.createElement('style');
+      st.id = 'v450-gallery-style';
+      st.textContent = `
+        body.gallery-active #mobile-controls,
+        body.gallery-active #interact-prompt,
+        body.gallery-active #crosshair,
+        body.gallery-active .hud-top-bar { display: none !important; }
+        .gallery-card { max-width: 480px; width: min(94vw, 480px); }
+        .gallery-stats-bar {
+          display: flex; align-items: center; justify-content: space-between; gap: 10px;
+          background: #381e12; color: #fde68a; border: 2.5px solid #1b120b; border-radius: 12px;
+          padding: 9px 14px; margin-bottom: 10px; font-weight: 800; font-size: 13px;
+        }
+        .gallery-prizes { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+        .gallery-prize-row {
+          display: flex; align-items: center; justify-content: space-between; gap: 8px;
+          padding: 7px 11px; border-radius: 10px; background: #f8eed6; border: 2px solid #2b1d12;
+          font-size: 13px; font-weight: 700; color: #2b1d12;
+        }
+        .gallery-prize-row.gold { background: #fef08a; }
+        .gallery-result-box {
+          background: linear-gradient(180deg, #fff6d6 0%, #fde49b 100%);
+          border: 2.5px solid #1b120b; border-radius: 12px; padding: 10px 14px; margin-bottom: 12px;
+          text-align: center; color: #2b1d12;
+        }
+        .gallery-result-title { font-weight: 900; font-size: 17px; margin-bottom: 4px; }
+        .gallery-result-sub { font-size: 13px; font-weight: 700; color: #5c3b1e; }
+        #gallery-hud {
+          position: fixed; inset: 0; z-index: 44; display: none; user-select: none; touch-action: none;
+          font-family: var(--font-ui, sans-serif);
+        }
+        #gallery-hud.open { display: block; }
+        #gallery-shoot-layer { position: absolute; inset: 0; cursor: none; }
+        .gallery-hud-bar {
+          position: absolute; top: max(10px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+          display: flex; align-items: center; gap: 10px; padding: 7px 14px; border-radius: 14px;
+          background: rgba(42, 23, 14, 0.92); color: #fff6dc; border: 2.5px solid #160c07;
+          box-shadow: 0 4px 0 #160c07; pointer-events: auto; z-index: 46;
+        }
+        .gallery-hud-stat { display: flex; flex-direction: column; align-items: center; min-width: 56px; }
+        .gallery-hud-lbl { font-size: 10px; font-weight: 800; color: #d6b889; text-transform: uppercase; letter-spacing: 0.4px; }
+        .gallery-hud-val { font-size: 18px; font-weight: 900; line-height: 1.1; color: #fde68a; }
+        .gallery-hud-val.urgent { color: #f87171; }
+        .gallery-hud-combo {
+          padding: 3px 9px; border-radius: 999px; font-weight: 900; font-size: 13px;
+          background: #d97706; color: #fff; border: 2px solid #160c07;
+        }
+        #gallery-reticle {
+          position: absolute; left: 50%; top: 50%; width: 46px; height: 46px;
+          transform: translate(-50%, -50%); pointer-events: none; z-index: 45;
+          transition: transform 0.06s ease-out;
+        }
+        #gallery-reticle.hit { transform: translate(-50%, -50%) scale(1.28); }
+        .gallery-pop {
+          position: absolute; pointer-events: none; z-index: 47; font-weight: 900; font-size: 20px;
+          color: #fde047; text-shadow: 0 2px 0 #1b120b, -1px -1px 0 #1b120b, 1px -1px 0 #1b120b;
+          transform: translate(-50%, -50%); animation: galleryPopUp 0.72s ease-out forwards;
+        }
+        .gallery-pop.penalty { color: #f87171; }
+        .gallery-pop.gold { color: #fff7b2; font-size: 24px; text-shadow: 0 3px 0 #1b120b, 0 0 12px rgba(250,204,21,0.85); }
+        .gallery-pop.miss { color: #cbd5e1; font-size: 13px; opacity: 0.85; }
+        .gallery-hud-wrap {
+          position: absolute; top: max(10px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+          display: flex; flex-direction: column; align-items: center; gap: 6px; z-index: 46; pointer-events: none;
+        }
+        .gallery-hud-bar { position: static; transform: none; }
+        .gallery-tier-bar {
+          width: min(320px, 84vw); background: rgba(34, 18, 10, 0.88); border: 2px solid #160c07;
+          border-radius: 999px; padding: 3px 8px; display: flex; align-items: center; gap: 8px;
+          box-shadow: 0 3px 0 rgba(22,12,7,0.75);
+        }
+        .gallery-tier-track {
+          position: relative; flex: 1; height: 8px; background: #1e110a; border-radius: 999px; overflow: hidden;
+        }
+        .gallery-tier-fill {
+          height: 100%; width: 0%; border-radius: 999px;
+          background: linear-gradient(90deg, #cd7f32 0%, #e2e8f0 55%, #facc15 100%);
+          transition: width 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .gallery-tier-lbl { font-size: 10px; font-weight: 800; color: #fde68a; white-space: nowrap; }
+        .gallery-rush-banner {
+          padding: 4px 14px; border-radius: 999px; font-weight: 900; font-size: 12px; letter-spacing: 0.6px;
+          background: linear-gradient(90deg, #dc2626 0%, #f59e0b 50%, #dc2626 100%);
+          color: #fffbeb; border: 2px solid #160c07; box-shadow: 0 3px 0 #160c07;
+          display: none; animation: galleryRushPulse 0.65s ease-in-out infinite alternate;
+        }
+        .gallery-rush-banner.show { display: inline-flex; align-items: center; gap: 6px; }
+        .gallery-hud-combo.hot { background: linear-gradient(135deg, #f59e0b 0%, #dc2626 100%); box-shadow: 0 0 12px rgba(245,158,11,0.7); }
+        .gallery-hud-combo.pop { animation: galleryComboPop 0.24s cubic-bezier(0.22, 1, 0.36, 1); }
+        #gallery-reticle .ret-hit { opacity: 0; transition: opacity 0.08s ease-out; }
+        #gallery-reticle.hit .ret-hit { opacity: 1; }
+        #gallery-reticle.penalty-hit { transform: translate(-50%, -50%) scale(1.32) rotate(12deg); }
+        #gallery-penalty-vignette {
+          position: absolute; inset: 0; pointer-events: none; z-index: 44; opacity: 0;
+          box-shadow: inset 0 0 90px 26px rgba(220, 38, 38, 0.72); transition: opacity 0.16s ease-out;
+        }
+        #gallery-penalty-vignette.flash { opacity: 1; }
+        .gallery-result-box.stamp { animation: galleryStampIn 0.32s cubic-bezier(0.22, 1, 0.36, 1); }
+        .gallery-prize-row.achieved { border-color: #b45309; box-shadow: 0 0 0 2px #facc15 inset; }
+        @keyframes galleryPopUp {
+          0% { opacity: 1; transform: translate(-50%, -40%) scale(0.85); }
+          25% { opacity: 1; transform: translate(-50%, -85%) scale(1.12); }
+          100% { opacity: 0; transform: translate(-50%, -155%) scale(0.95); }
+        }
+        @keyframes galleryComboPop {
+          0% { transform: scale(1); }
+          45% { transform: scale(1.32); }
+          100% { transform: scale(1); }
+        }
+        @keyframes galleryRushPulse {
+          0% { transform: scale(0.98); }
+          100% { transform: scale(1.05); }
+        }
+        @keyframes galleryStampIn {
+          0% { opacity: 0; transform: scale(0.88); }
+          100% { opacity: 1; transform: scale(1); }
+        }
+      `;
+      document.head.appendChild(st);
+    }
+
+    if (!document.getElementById('gallery-modal')) {
+      const modal = document.createElement('div');
+      modal.id = 'gallery-modal';
+      modal.className = 'modal-backdrop hidden';
+      modal.innerHTML = `
+        <div class="cartoon-card gallery-card">
+          <div class="modal-header">
+            <h2 style="display:flex;align-items:center;gap:8px;">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>
+              <span>Тир «Меткий колос»</span>
+            </h2>
+            <button id="btn-close-gallery" class="icon-btn close-btn" type="button" aria-label="Закрыть">✕</button>
+          </div>
+          <div class="modal-body">
+            <div id="gallery-result-box" class="gallery-result-box hidden">
+              <div id="gallery-result-title" class="gallery-result-title"></div>
+              <div id="gallery-result-sub" class="gallery-result-sub"></div>
+            </div>
+            <div class="gallery-stats-bar">
+              <span>Рекорд: <b id="gallery-best-score">0</b></span>
+              <span>Точность: <b id="gallery-best-acc">0%</b></span>
+              <span>Серия: <b id="gallery-best-streak">0</b></span>
+              <span>Раундов: <b id="gallery-rounds-cnt">0</b></span>
+            </div>
+            <div class="gallery-prizes">
+              <div class="gallery-prize-row gold" data-tier="gold"><span>Золото (500+ очков)</span><b>+600 монет + стройматериал</b></div>
+              <div class="gallery-prize-row" data-tier="silver"><span>Серебро (320+ очков)</span><b>+280 монет</b></div>
+              <div class="gallery-prize-row" data-tier="bronze"><span>Бронза (180+ очков)</span><b>+120 монет</b></div>
+            </div>
+            <p style="font-size:12px;color:#5c422c;margin:0 0 12px;line-height:1.35;">
+              Сбивай уточек (+30), золотого петушка (+75), крота (+50), ворон (+20) и тыквы (+15) за 35 сек.
+              Попадания подряд дают комбо до ×4! Не стреляй по табличке с котиком (-25).
+            </p>
+            <button id="btn-start-gallery" class="cartoon-btn primary-btn" type="button" style="width:100%;">Начать раунд · 40 монет</button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+      this.el.galleryModal = modal;
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) this.cb.onCloseModals?.();
+      });
+      modal.querySelector('#btn-close-gallery')?.addEventListener('click', () => this.cb.onCloseModals?.());
+      modal.querySelector('#btn-start-gallery')?.addEventListener('click', () => this.cb.onStartShootingGallery?.());
+    }
+
+    if (!document.getElementById('gallery-hud')) {
+      const hud = document.createElement('div');
+      hud.id = 'gallery-hud';
+      hud.innerHTML = `
+        <div id="gallery-shoot-layer"></div>
+        <div id="gallery-penalty-vignette"></div>
+        <div class="gallery-hud-wrap">
+          <div class="gallery-hud-bar">
+            <div class="gallery-hud-stat">
+              <span class="gallery-hud-lbl">Время</span>
+              <span id="gallery-hud-time" class="gallery-hud-val">35.0</span>
+            </div>
+            <div class="gallery-hud-stat">
+              <span class="gallery-hud-lbl">Очки</span>
+              <span id="gallery-hud-score" class="gallery-hud-val">0</span>
+            </div>
+            <span id="gallery-hud-combo" class="gallery-hud-combo">×1</span>
+            <button id="btn-exit-gallery" class="cartoon-btn danger-btn small-btn" type="button">Выйти</button>
+          </div>
+          <div class="gallery-tier-bar">
+            <div class="gallery-tier-track"><div id="gallery-tier-fill" class="gallery-tier-fill"></div></div>
+            <span id="gallery-tier-lbl" class="gallery-tier-lbl">До Бронзы: 180</span>
+          </div>
+          <div id="gallery-rush-banner" class="gallery-rush-banner">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            <span>ФИНАЛЬНЫЙ РЫВОК · ОЧКИ ×1.25</span>
+          </div>
+        </div>
+        <div id="gallery-reticle">
+          <svg width="46" height="46" viewBox="0 0 46 46" fill="none">
+            <circle cx="23" cy="23" r="16" stroke="#1b120b" stroke-width="5"/>
+            <circle cx="23" cy="23" r="16" stroke="#fde047" stroke-width="2.5"/>
+            <line x1="23" y1="2" x2="23" y2="12" stroke="#1b120b" stroke-width="4" stroke-linecap="round"/>
+            <line x1="23" y1="2" x2="23" y2="12" stroke="#fde047" stroke-width="2" stroke-linecap="round"/>
+            <line x1="23" y1="34" x2="23" y2="44" stroke="#1b120b" stroke-width="4" stroke-linecap="round"/>
+            <line x1="23" y1="34" x2="23" y2="44" stroke="#fde047" stroke-width="2" stroke-linecap="round"/>
+            <line x1="2" y1="23" x2="12" y2="23" stroke="#1b120b" stroke-width="4" stroke-linecap="round"/>
+            <line x1="2" y1="23" x2="12" y2="23" stroke="#fde047" stroke-width="2" stroke-linecap="round"/>
+            <line x1="34" y1="23" x2="44" y2="23" stroke="#1b120b" stroke-width="4" stroke-linecap="round"/>
+            <line x1="34" y1="23" x2="44" y2="23" stroke="#fde047" stroke-width="2" stroke-linecap="round"/>
+            <g class="ret-hit">
+              <line x1="12" y1="12" x2="18" y2="18" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+              <line x1="34" y1="12" x2="28" y2="18" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+              <line x1="12" y1="34" x2="18" y2="28" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+              <line x1="34" y1="34" x2="28" y2="28" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+            </g>
+            <circle cx="23" cy="23" r="3" fill="#ef4444" stroke="#1b120b" stroke-width="1.5"/>
+          </svg>
+        </div>
+      `;
+      document.body.appendChild(hud);
+      this.el.galleryHud = hud;
+      const shootLayer = hud.querySelector('#gallery-shoot-layer');
+      shootLayer?.addEventListener('pointermove', (e) => {
+        this.cb.onGalleryAim?.(e.clientX, e.clientY);
+      });
+      shootLayer?.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.cb.onGalleryShoot?.(e.clientX, e.clientY);
+      });
+      hud.querySelector('#btn-exit-gallery')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.cb.onExitShootingGallery?.();
+      });
+    }
   }
 
   renderRadioModal(radioState, tracks = []) {
@@ -2378,6 +2618,130 @@ export class UIManager {
         list.appendChild(btn);
       }
     }
+  }
+
+  renderGalleryModal(state, lastResult = null) {
+    const modal = this.el.galleryModal;
+    if (!modal || !state) return;
+    const sg = state.shootingGallery || { bestScore: 0, roundsPlayed: 0, bestAccuracy: 0, bestStreak: 0 };
+    const bestEl = modal.querySelector('#gallery-best-score');
+    const accEl = modal.querySelector('#gallery-best-acc');
+    const strEl = modal.querySelector('#gallery-best-streak');
+    const rndEl = modal.querySelector('#gallery-rounds-cnt');
+    const startBtn = modal.querySelector('#btn-start-gallery');
+    const resBox = modal.querySelector('#gallery-result-box');
+    const resTitle = modal.querySelector('#gallery-result-title');
+    const resSub = modal.querySelector('#gallery-result-sub');
+
+    if (bestEl) bestEl.textContent = (sg.bestScore || 0).toLocaleString('ru-RU');
+    if (accEl) accEl.textContent = `${sg.bestAccuracy || 0}%`;
+    if (strEl) strEl.textContent = String(sg.bestStreak || 0);
+    if (rndEl) rndEl.textContent = String(sg.roundsPlayed || 0);
+
+    const cost = SHOOTING_GALLERY_CONFIG.entryCostCoins;
+    const isFree = (state.coins || 0) < cost;
+    if (startBtn) {
+      startBtn.textContent = isFree
+        ? 'Начать бесплатную тренировку (приз 50%)'
+        : `${lastResult ? 'Сыграть ещё' : 'Начать раунд'} · ${cost} монет`;
+    }
+
+    modal.querySelectorAll('.gallery-prize-row').forEach((row) => {
+      row.classList.toggle('achieved', Boolean(lastResult?.tier && row.dataset.tier === lastResult.tier.id));
+    });
+
+    if (resBox && resTitle && resSub) {
+      if (lastResult) {
+        resBox.classList.remove('hidden', 'stamp');
+        void resBox.offsetWidth;
+        resBox.classList.add('stamp');
+        const matNames = { timber: 'Бревно', bricks: 'Кирпич', blueprints: 'Чертёж' };
+        const tierTxt = lastResult.tier ? lastResult.tier.name : 'Раунд завершён';
+        resTitle.textContent = `${tierTxt}: ${lastResult.score} очков${lastResult.isNewRecord ? ' (Новый рекорд!)' : ''}`;
+        const bonusTxt = lastResult.bonusMatKey ? ` + 1 ${matNames[lastResult.bonusMatKey] || 'материал'}` : '';
+        const statTxt = `Попаданий: ${lastResult.hits} · Точность: ${lastResult.accuracy ?? 0}% · Серия: ${lastResult.maxStreak ?? 0}`;
+        resSub.textContent = lastResult.rewardCoins > 0
+          ? `${statTxt} · Награда: +${lastResult.rewardCoins} монет${bonusTxt}`
+          : `${statTxt} · Набери 180+ очков для приза!`;
+      } else {
+        resBox.classList.add('hidden');
+      }
+    }
+  }
+
+  updateGalleryHud(active, { timeLeft = 35, score = 0, comboMult = 1, rushMode = false, aimX = null, aimY = null } = {}) {
+    const hud = this.el.galleryHud;
+    if (!hud) return;
+    hud.classList.toggle('open', Boolean(active));
+    document.body.classList.toggle('gallery-active', Boolean(active));
+    if (!active) {
+      hud.querySelector('#gallery-rush-banner')?.classList.remove('show');
+      hud.querySelector('#gallery-penalty-vignette')?.classList.remove('flash');
+      return;
+    }
+
+    const tEl = hud.querySelector('#gallery-hud-time');
+    const sEl = hud.querySelector('#gallery-hud-score');
+    const cEl = hud.querySelector('#gallery-hud-combo');
+    const fillEl = hud.querySelector('#gallery-tier-fill');
+    const lblEl = hud.querySelector('#gallery-tier-lbl');
+    const rushEl = hud.querySelector('#gallery-rush-banner');
+    const ret = hud.querySelector('#gallery-reticle');
+
+    if (tEl) {
+      tEl.textContent = `${Math.max(0, timeLeft).toFixed(1)}с`;
+      tEl.classList.toggle('urgent', timeLeft <= 10);
+    }
+    const cleanScore = Math.max(0, Math.floor(score));
+    if (sEl) sEl.textContent = String(cleanScore);
+    if (cEl) {
+      const nextTxt = `×${comboMult}`;
+      if (cEl.textContent !== nextTxt) {
+        cEl.textContent = nextTxt;
+        cEl.classList.remove('pop');
+        void cEl.offsetWidth;
+        cEl.classList.add('pop');
+      }
+      cEl.classList.toggle('hot', comboMult >= 3);
+    }
+    if (fillEl && lblEl) {
+      const pct = Math.min(100, (cleanScore / 500) * 100);
+      fillEl.style.width = `${pct.toFixed(1)}%`;
+      if (cleanScore < 180) lblEl.textContent = `До Бронзы: ${180 - cleanScore}`;
+      else if (cleanScore < 320) lblEl.textContent = `Бронза! До Серебра: ${320 - cleanScore}`;
+      else if (cleanScore < 500) lblEl.textContent = `Серебро! До Золота: ${500 - cleanScore}`;
+      else lblEl.textContent = 'ЗОЛОТОЙ ПРИЗ!';
+    }
+    if (rushEl) rushEl.classList.toggle('show', Boolean(rushMode));
+    if (ret && typeof aimX === 'number' && typeof aimY === 'number') {
+      ret.style.left = `${aimX}px`;
+      ret.style.top = `${aimY}px`;
+    }
+  }
+
+  flashGalleryHit(x, y, text, isPenalty = false, isGold = false, isMiss = false) {
+    const hud = this.el.galleryHud;
+    if (!hud) return;
+    const ret = hud.querySelector('#gallery-reticle');
+    if (ret && !isMiss) {
+      const cls = isPenalty ? 'penalty-hit' : 'hit';
+      ret.classList.add(cls);
+      setTimeout(() => ret.classList.remove(cls), 130);
+    }
+    if (isPenalty) {
+      const vig = hud.querySelector('#gallery-penalty-vignette');
+      if (vig) {
+        vig.classList.add('flash');
+        setTimeout(() => vig.classList.remove('flash'), 260);
+      }
+    }
+    const pop = document.createElement('div');
+    pop.className = `gallery-pop${isPenalty ? ' penalty' : (isGold ? ' gold' : (isMiss ? ' miss' : ''))}`;
+    pop.textContent = text;
+    pop.style.left = `${x}px`;
+    pop.style.top = `${y}px`;
+    hud.appendChild(pop);
+    setTimeout(() => pop.remove(), isMiss ? 460 : 760);
   }
 
   updateThrowHud({ visible = false, chargeNorm = 0, targetHint = '' } = {}) {

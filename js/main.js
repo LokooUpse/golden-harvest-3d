@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import {
   GAME_VERSION,
+  SHOOTING_GALLERY_CONFIG,
   GOLDEN_WHEAT_MULTIPLIER,
   getToolById,
   UPGRADES,
@@ -47,6 +48,7 @@ import { FireworksSystem } from './systems/FireworksSystem.js';
 import { WheatField } from './world/WheatField.js';
 import { ParticleSystem } from './world/ParticleSystem.js';
 import { FirstPersonRig } from './systems/FirstPersonRig.js';
+import { buildCorkRifle450, applyCorkRifleAnim450 } from './render/CorkRifleModels450.js';
 import { PlayerController } from './systems/PlayerController.js';
 import { SoundManager } from './systems/SoundManager.js';
 import { BALE_PHYSICS, computeBaleLaunch } from './systems/BalePhysics.js';
@@ -88,7 +90,7 @@ if ('serviceWorker' in navigator) {
   if (isLocal) {
     navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
   } else {
-    navigator.serviceWorker.register('./sw.js?v=4.4.0').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=4.5.0').catch(() => {});
   }
 }
 
@@ -588,6 +590,7 @@ async function boot() {
   function disconnectCoop(silent = false) {
     if (fishing.isActive()) exitFishing();
     if (drumKitActive) exitDrumKit();
+    if (galleryActive) exitShootingGallery(false);
     if (coopSession?.connected) {
       coopSession.sendBye();
     }
@@ -1348,6 +1351,18 @@ async function boot() {
         sound.play('ui_failure');
       }
     },
+    onStartShootingGallery: () => {
+      startShootingGalleryRound();
+    },
+    onExitShootingGallery: () => {
+      exitShootingGallery(false);
+    },
+    onGalleryAim: (clientX, clientY) => {
+      updateGalleryAim(clientX, clientY);
+    },
+    onGalleryShoot: (clientX, clientY) => {
+      fireGalleryShot(clientX, clientY);
+    },
     onMobileBalePressStart: () => {
       if (screenState !== 'playing') return;
       if (heldBale) {
@@ -1916,8 +1931,9 @@ async function boot() {
       if (finaleCin.active || screenState === 'finale') return;
       if (fishing.isActive()) { exitFishing(); return; }
       if (drumKitActive) { exitDrumKit(); return; }
+      if (galleryActive) { exitShootingGallery(false); return; }
       if (screenState === 'playing') ui.cb.onOpenPause();
-      else if (screenState === 'pause' || screenState === 'shop' || screenState === 'achievements' || screenState === 'barn' || screenState === 'radio' || screenState === 'amp') ui.cb.onResumeGame();
+      else if (screenState === 'pause' || screenState === 'shop' || screenState === 'achievements' || screenState === 'barn' || screenState === 'radio' || screenState === 'amp' || screenState === 'shooting_gallery') ui.cb.onResumeGame();
       else if (screenState === 'settings') ui.cb.onCloseSettings();
       else if (screenState === 'coop') ui.cb.onCloseCoop();
     }
@@ -2466,7 +2482,7 @@ async function boot() {
   // Десктопное управление броском тюка (ЛКМ зажать/отпустить, ПКМ взять в руки, F отпустить)
   if (typeof window !== 'undefined') {
     window.addEventListener('mousedown', (e) => {
-      if (screenState !== 'playing' || isTouchDevice || fishing.isActive() || drumKitActive) return;
+      if (screenState !== 'playing' || isTouchDevice || fishing.isActive() || drumKitActive || galleryActive) return;
       if (e.button === 0 && heldBale) {
         startBaleThrowCharge();
       } else if (e.button === 2 && !heldBale) {
@@ -2474,7 +2490,7 @@ async function boot() {
       }
     });
     window.addEventListener('mouseup', (e) => {
-      if (fishing.isActive() || drumKitActive) return;
+      if (fishing.isActive() || drumKitActive || galleryActive) return;
       if (e.button === 0 && isChargingThrow && heldBale) {
         releaseBaleThrow();
       }
@@ -2658,6 +2674,227 @@ async function boot() {
     }
   });
 
+  // ===== Ярмарочный тир «Меткий колос» + 3D-пробочное ружьё «ЯРМАРКА-72» (v4.5.0) =====
+  let galleryActive = false;
+  let galleryTimeLeft = SHOOTING_GALLERY_CONFIG.roundDurationSec;
+  let galleryScore = 0;
+  let galleryHits = 0;
+  let galleryShots = 0;
+  let galleryStreak = 0;
+  let galleryMaxStreak = 0;
+  let galleryFreePractice = false;
+  let galleryShotCooldown = 0;
+  let galleryRecoilT = 0;
+  let galleryCameraKick = 0;
+  let galleryShakeT = 0;
+  let galleryRushAnnounced = false;
+  let galleryAimX = typeof window !== 'undefined' ? window.innerWidth * 0.5 : 640;
+  let galleryAimY = typeof window !== 'undefined' ? window.innerHeight * 0.48 : 340;
+  let galleryAimNdcX = 0;
+  let galleryAimNdcY = 0;
+  const galleryRaycaster = new THREE.Raycaster();
+
+  const corkRifle = buildCorkRifle450((opts) => new THREE.MeshStandardMaterial(opts));
+  corkRifle.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+  corkRifle.position.set(0.24, -0.22, -0.44);
+  corkRifle.visible = false;
+  camera.add(corkRifle);
+
+  function getGalleryComboMult() {
+    return Math.min(4, 1 + Math.floor(galleryStreak / 2));
+  }
+
+  function updateGalleryAim(clientX, clientY) {
+    if (!galleryActive || typeof window === 'undefined') return;
+    const rect = rendererCtx?.renderer?.domElement?.getBoundingClientRect?.();
+    const left = rect ? rect.left : 0;
+    const top = rect ? rect.top : 0;
+    const vw = Math.max(1, rect ? rect.width : window.innerWidth);
+    const vh = Math.max(1, rect ? rect.height : window.innerHeight);
+    galleryAimX = Math.max(left + 16, Math.min(left + vw - 16, clientX));
+    galleryAimY = Math.max(top + 16, Math.min(top + vh - 16, clientY));
+    galleryAimNdcX = ((galleryAimX - left) / vw) * 2 - 1;
+    galleryAimNdcY = -((galleryAimY - top) / vh) * 2 + 1;
+    ui.updateGalleryHud(true, {
+      timeLeft: galleryTimeLeft,
+      score: galleryScore,
+      comboMult: getGalleryComboMult(),
+      aimX: galleryAimX,
+      aimY: galleryAimY
+    });
+  }
+
+  function startShootingGalleryRound() {
+    if (galleryActive || drumKitActive || fishing.isActive()) return;
+    const curTool = getToolById(store.state.equippedToolId);
+    if (curTool.isVehicle) exitVehicle();
+    setCruiseState(false, false);
+    if (heldBale) {
+      cancelBaleCharge();
+      farmWorld.spawnFieldBale(playerCtrl.position.x, playerCtrl.position.z, 0, 0, {
+        baleId: heldBale.baleId,
+        wheatValue: heldBale.wheatValue,
+        isHeavy: heldBale.isHeavy
+      });
+      heldBale = null;
+      fpRig?.setHeldBale({ visible: false });
+    }
+    const startRes = store.startShootingGalleryRound();
+    galleryFreePractice = Boolean(startRes.isFreePractice);
+    galleryActive = true;
+    galleryTimeLeft = SHOOTING_GALLERY_CONFIG.roundDurationSec;
+    galleryScore = 0;
+    galleryHits = 0;
+    galleryShots = 0;
+    galleryStreak = 0;
+    galleryMaxStreak = 0;
+    galleryShotCooldown = 0;
+    galleryRecoilT = 0;
+    galleryCameraKick = 0;
+    galleryShakeT = 0;
+    galleryRushAnnounced = false;
+    galleryAimX = window.innerWidth * 0.5;
+    galleryAimY = window.innerHeight * 0.48;
+    galleryAimNdcX = 0;
+    galleryAimNdcY = 0;
+
+    screenState = 'playing';
+    ui.setScreen('playing');
+    playerCtrl?.setEnabled(false);
+    if (typeof document !== 'undefined' && document.pointerLockElement) {
+      try { document.exitPointerLock?.(); } catch {}
+    }
+    const camTf = farmWorld.getShootingGalleryCameraTransform();
+    playerCtrl.position.set(camTf.x, camTf.y, camTf.z);
+    if (fpRig?.root) fpRig.root.visible = false;
+    corkRifle.visible = true;
+    applyCorkRifleAnim450(corkRifle, 0);
+    farmWorld.resetShootingGallery();
+    farmWorld.setShootingGalleryActive(true, 1.0, false);
+    farmWorld.ringShootingGalleryBell();
+
+    ui.updateGalleryHud(true, {
+      timeLeft: galleryTimeLeft,
+      score: 0,
+      comboMult: 1,
+      aimX: galleryAimX,
+      aimY: galleryAimY
+    });
+    sound.unlock();
+    sound.play('slot_tick');
+    persistFullSave();
+  }
+
+  function fireGalleryShot(clientX, clientY) {
+    if (!galleryActive || galleryShotCooldown > 0) return;
+    updateGalleryAim(clientX, clientY);
+    galleryShots += 1;
+    galleryShotCooldown = SHOOTING_GALLERY_CONFIG.shotCooldownSec;
+    galleryRecoilT = 0.001;
+    galleryCameraKick = 1.0;
+    sound.unlock();
+    sound.play('harvest_pluck', { volume: 0.82, pitch: 1.05 + Math.random() * 0.1 });
+
+    camera.updateMatrixWorld(true);
+    galleryRaycaster.setFromCamera(new THREE.Vector2(galleryAimNdcX, galleryAimNdcY), camera);
+    const res = farmWorld.hitTestShootingGalleryRay(galleryRaycaster);
+    const isRush = galleryTimeLeft <= 10;
+    if (res.hit && res.target) {
+      const t = res.target;
+      if (t.penalty) {
+        galleryScore = Math.max(0, galleryScore + t.points);
+        galleryStreak = 0;
+        galleryShakeT = 0.32;
+        sound.play('ui_failure', { volume: 0.88 });
+        ui.flashGalleryHit(galleryAimX, galleryAimY, `${t.points} ${t.label}`, true);
+      } else {
+        galleryStreak += 1;
+        if (galleryStreak > galleryMaxStreak) galleryMaxStreak = galleryStreak;
+        galleryHits += 1;
+        const mult = getGalleryComboMult();
+        const rushBoost = isRush ? 1.25 : 1.0;
+        let gained = Math.round(t.points * mult * rushBoost);
+        const streakBonus = (galleryStreak > 0 && galleryStreak % 5 === 0) ? 40 : 0;
+        gained += streakBonus;
+        galleryScore += gained;
+        if (t.kind === 'rooster' || t.kind === 'mole' || streakBonus > 0) {
+          sound.play('coin_pouch', { volume: 0.92, pitch: 1.15 });
+        } else if (t.kind === 'duck') {
+          sound.play('ui_currency', { volume: 0.85, pitch: 1.08 + Math.min(0.24, galleryStreak * 0.03) });
+        } else {
+          sound.play('ui_wood_click', { volume: 0.9, pitch: 1.04 + Math.min(0.20, galleryStreak * 0.025) });
+        }
+        if (res.point) {
+          particles?.spawnStarBurst(res.point.x, res.point.y, res.point.z, t.kind === 'rooster' || streakBonus > 0 ? 16 : 8);
+        }
+        const tag = streakBonus > 0 ? `СЕРИЯ ${galleryStreak}! +${gained}` : `+${gained}${mult > 1 ? ` ×${mult}` : ''}`;
+        ui.flashGalleryHit(galleryAimX, galleryAimY, tag, false, t.kind === 'rooster' || streakBonus > 0);
+      }
+      triggerHaptic(t.penalty ? [28, 22] : 12);
+    } else {
+      galleryStreak = 0;
+      ui.flashGalleryHit(galleryAimX, galleryAimY, 'МИМО', false, false, true);
+    }
+
+    ui.updateGalleryHud(true, {
+      timeLeft: galleryTimeLeft,
+      score: galleryScore,
+      comboMult: getGalleryComboMult(),
+      streak: galleryStreak,
+      rushMode: isRush,
+      aimX: galleryAimX,
+      aimY: galleryAimY
+    });
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (!galleryActive) return;
+    if (e.code === 'Space' && !e.repeat) {
+      e.preventDefault();
+      fireGalleryShot(galleryAimX, galleryAimY);
+    }
+  });
+
+  function exitShootingGallery(completed = false) {
+    if (!galleryActive) return;
+    galleryActive = false;
+    galleryRushAnnounced = false;
+    galleryCameraKick = 0;
+    galleryShakeT = 0;
+    corkRifle.visible = false;
+    farmWorld.setShootingGalleryActive(false, 1.0, false);
+    ui.updateGalleryHud(false);
+
+    const camTf = farmWorld.getShootingGalleryCameraTransform();
+    playerCtrl.position.set(camTf.exitX, fpRig.getEyeHeight(), camTf.exitZ);
+    playerCtrl.yaw = camTf.exitYaw;
+    playerCtrl.pitch = -0.04;
+    if (fpRig?.root) fpRig.root.visible = !heldBale;
+
+    if (completed) {
+      farmWorld.ringShootingGalleryBell();
+      const result = store.finishShootingGalleryRound({
+        score: galleryScore,
+        hits: galleryHits,
+        shots: galleryShots,
+        maxStreak: galleryMaxStreak,
+        isFreePractice: galleryFreePractice
+      });
+      persistFullSave();
+      sound.play(result.tier ? (result.tier.id === 'gold' ? 'level_up' : 'order_complete') : 'ui_menu_open');
+      screenState = 'shooting_gallery';
+      playerCtrl?.setEnabled(false);
+      ui.setScreen('shooting_gallery');
+      ui.renderGalleryModal(store.state, result);
+    } else {
+      if (screenState === 'playing') {
+        playerCtrl?.setEnabled(true);
+        if (!isTouchDevice) playerCtrl?.requestPointerLock?.();
+      }
+      sound.play('ui_cancel');
+    }
+  }
+
   window.addEventListener('keydown', (e) => {
     if (!fishing.isActive() || screenState !== 'playing') return;
     if (e.code === 'KeyQ') {
@@ -2823,6 +3060,14 @@ async function boot() {
       playerCtrl?.setEnabled(false);
       ui.setScreen('amp');
       ui.renderAmpModal(sound.getAmpState(), sound.getAmpTracks());
+      sound.play('ui_menu_open');
+      return;
+    }
+    if (nearStation === 'shooting_gallery') {
+      screenState = 'shooting_gallery';
+      playerCtrl?.setEnabled(false);
+      ui.setScreen('shooting_gallery');
+      ui.renderGalleryModal(store.state, null);
       sound.play('ui_menu_open');
       return;
     }
@@ -3280,6 +3525,49 @@ async function boot() {
         ui.setScreen('finale');
         playerCtrl?.setEnabled(false);
       }
+    } else if (galleryActive) {
+      const camTf = farmWorld.getShootingGalleryCameraTransform();
+      galleryShotCooldown = Math.max(0, galleryShotCooldown - dt);
+      galleryCameraKick = Math.max(0, galleryCameraKick - dt * 6.5);
+      galleryShakeT = Math.max(0, galleryShakeT - dt);
+      if (galleryRecoilT > 0) {
+        galleryRecoilT += dt * 4.2;
+        if (galleryRecoilT >= 1) galleryRecoilT = 0;
+      }
+      applyCorkRifleAnim450(corkRifle, galleryRecoilT);
+      // Плавное наведение 3D-ружья вслед за прицелом + лёгкое дыхание
+      const sway = Math.sin(performance.now() * 0.0028) * 0.006;
+      corkRifle.rotation.y = -galleryAimNdcX * 0.24 + sway;
+      corkRifle.rotation.x = galleryAimNdcY * 0.16 + Math.abs(sway) * 0.5;
+
+      const shakeX = galleryShakeT > 0 ? (Math.sin(performance.now() * 0.065) * 0.018 * (galleryShakeT / 0.32)) : 0;
+      const kickPitch = Math.sin(galleryCameraKick * Math.PI) * 0.016;
+      camera.position.set(camTf.x + shakeX, camTf.y, camTf.z);
+      camera.rotation.order = 'YXZ';
+      camera.rotation.y = camTf.yaw - galleryAimNdcX * 0.045;
+      camera.rotation.x = camTf.pitch + galleryAimNdcY * 0.035 + kickPitch;
+      camera.rotation.z = shakeX * 1.1;
+      fpRig.updateCutArcIndicator(false);
+
+      galleryTimeLeft -= dt;
+      const isRush = galleryTimeLeft <= 10;
+      if (isRush && !galleryRushAnnounced) {
+        galleryRushAnnounced = true;
+        farmWorld.ringShootingGalleryBell();
+        sound.play('slot_tick', { volume: 0.9, pitch: 1.25 });
+      }
+      const rushSpeed = isRush ? 1.38 : 1.05;
+      farmWorld.setShootingGalleryActive(true, rushSpeed, isRush);
+      ui.updateGalleryHud(true, {
+        timeLeft: galleryTimeLeft,
+        score: galleryScore,
+        comboMult: getGalleryComboMult(),
+        streak: galleryStreak,
+        rushMode: isRush
+      });
+      if (galleryTimeLeft <= 0) {
+        exitShootingGallery(true);
+      }
     } else if (drumKitActive) {
       const seat = farmWorld.getDrumKitSeatTransform();
       drumKickPunch = Math.max(0, drumKickPunch - dt * 7.5);
@@ -3565,6 +3853,11 @@ async function boot() {
       if (!nearStation && !tool.isVehicle) {
         const rd = Math.hypot(playerCtrl.position.x - HUB_STATIONS.radio.interactPos.x, playerCtrl.position.z - HUB_STATIONS.radio.interactPos.z);
         if (rd <= HUB_STATIONS.radio.interactRadius) nearStation = 'radio';
+      }
+      if (!nearStation && !tool.isVehicle && !galleryActive) {
+        const sgPos = HUB_STATIONS.shootingGallery.interactPos;
+        const sgd = Math.hypot(playerCtrl.position.x - sgPos.x, playerCtrl.position.z - sgPos.z);
+        if (sgd <= HUB_STATIONS.shootingGallery.interactRadius) nearStation = 'shooting_gallery';
       }
       if (!nearStation && !tool.isVehicle && !fishing.isActive()) {
         for (const ch of [HUB_STATIONS.fishingChair1, HUB_STATIONS.fishingChair2]) {

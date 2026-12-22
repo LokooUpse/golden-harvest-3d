@@ -26,6 +26,13 @@ import { buildNrg500_300, buildShop300, buildWell300 } from './Models300.js';
 import { createDrumKitTextures420, buildVintageDrumKit420, applyDrumKitAnimPose, setDrumKitActiveSticks } from '../render/DrumKitModels420.js';
 import { createAmpTextures440, buildVintageAmpStack440, applyAmpAnimPose } from '../render/AmpModels440.js';
 import { createGuitarTextures440, buildTelecasterOnStand440 } from '../render/GuitarModels440.js';
+import {
+  createShootingGalleryTextures450,
+  buildShootingGallery450,
+  updateShootingGallery450,
+  resetShootingGalleryTargets450,
+  ringGalleryBell450
+} from '../render/ShootingGalleryModels450.js';
 import { createApiaryTextures400, buildBeehivePavilion400 } from '../render/ApiaryModels400.js';
 import { buildWindmillStage0_400, buildWindmillStage1_400 } from '../render/WindmillStages400.js';
 import { buildArtifact300 } from './Artifacts300.js';
@@ -67,7 +74,8 @@ export const FIELD_ISLANDS = [
   { id: 'field_pump', x: -8, z: 48, clearRadius: 5.4, collisionRadius: 2.6 },
   { id: 'fishing_lake', x: 56, z: 48, clearRadius: 15.8, collisionRadius: 0 },
   { id: 'basketball_hoop', x: 1.6, z: 15.6, clearRadius: 2.8, collisionRadius: 0.72 },
-  { id: 'apiary_meadow', x: -60, z: -50, clearRadius: 8.2, collisionRadius: 0 }
+  { id: 'apiary_meadow', x: -60, z: -50, clearRadius: 8.2, collisionRadius: 0 },
+  { id: 'shooting_gallery', x: -13.6, z: 12.2, clearRadius: 5.6, collisionRadius: 0 }
 ];
 
 export const APIARY_ZONE = {
@@ -163,6 +171,14 @@ export const HUB_STATIONS = {
     pos: new THREE.Vector3(-10.8, 0, -4.4),
     interactPos: new THREE.Vector3(-10.2, 0, -2.5),
     interactRadius: 3.1
+  },
+  shootingGallery: {
+    id: 'shooting_gallery',
+    name: 'Ярмарочный тир «Меткий колос»',
+    pos: new THREE.Vector3(-13.6, 0, 12.2),
+    rotY: Math.PI * 0.72,
+    interactPos: new THREE.Vector3(-11.1, 0, 9.7),
+    interactRadius: 3.8
   },
   fishingChair1: {
     id: 'fishing_chair_1',
@@ -354,6 +370,7 @@ export class FarmWorld {
     this._parkedTractorAttachGroup = null;
     this._activeAttachmentId = 'none';
     this._buildBarnYard();
+    this._buildShootingGallery();
     this.setBarnState(0, []);
     this._buildPerimeterLandmarks();
     this._buildPerimeterFoliage();
@@ -4064,6 +4081,13 @@ export class FarmWorld {
       this._beachLake350.update(dt, elapsed, this._eveningLevel || 0);
     }
     if (this.basketballHoop) this.basketballHoop.update(dt);
+    if (this.shootingGallery) {
+      updateShootingGallery450(this.shootingGallery, dt, {
+        activeGame: Boolean(this._galleryActive),
+        speedMult: this._gallerySpeedMult || 1.0,
+        rushMode: Boolean(this._galleryRushMode)
+      });
+    }
     if (this.barnDrumKit) {
       let anyDrumAnim = false;
       const t = this._drumAnimTimers;
@@ -4636,6 +4660,105 @@ export class FarmWorld {
       exitZ: exit.z,
       exitYaw: yaw + Math.PI
     };
+  }
+
+  _buildShootingGallery() {
+    this._galleryActive = false;
+    this._gallerySpeedMult = 1.0;
+    this._galleryTextures = createShootingGalleryTextures450();
+    const st = HUB_STATIONS.shootingGallery;
+    const grp = buildShootingGallery450((opts) => this._mat(opts), { gallery450: this._galleryTextures });
+    grp.position.copy(st.pos);
+    grp.rotation.y = st.rotY;
+    this.outlineMgr.addOutlineToGroup(grp, 0.013);
+    this.root.add(grp);
+    this.shootingGallery = grp;
+
+    // Уютная тёплая подсветка внутри павильона тира
+    const lamp = new THREE.PointLight(0xffcc6e, 0.7, 14, 1.7);
+    lamp.position.set(st.pos.x, 2.55, st.pos.z);
+    this.root.add(lamp);
+    this.galleryLight = lamp;
+    if (Array.isArray(this.lanternLights)) {
+      this.lanternLights.push(lamp);
+    }
+
+    // Точная OBB-коллизия павильона (чтобы нельзя было пройти сквозь прилавок и стены)
+    this.obstacles.push({
+      x: st.pos.x,
+      z: st.pos.z,
+      hx: 2.48,
+      hz: 1.48,
+      rotY: st.rotY
+    });
+  }
+
+  setShootingGalleryActive(active, speedMult = 1.0, rushMode = false) {
+    this._galleryActive = Boolean(active);
+    this._gallerySpeedMult = Number(speedMult) || 1.0;
+    this._galleryRushMode = Boolean(rushMode);
+  }
+
+  ringShootingGalleryBell() {
+    if (this.shootingGallery) ringGalleryBell450(this.shootingGallery);
+  }
+
+  resetShootingGallery() {
+    if (this.shootingGallery) {
+      resetShootingGalleryTargets450(this.shootingGallery);
+    }
+  }
+
+  getShootingGalleryCameraTransform() {
+    const st = HUB_STATIONS.shootingGallery;
+    const c = Math.cos(st.rotY);
+    const sn = Math.sin(st.rotY);
+    const toWorld = (lx, ly, lz) => ({
+      x: st.pos.x + lx * c + lz * sn,
+      y: st.pos.y + ly,
+      z: st.pos.z - lx * sn + lz * c
+    });
+    // Камера игрока за прилавком с идеальным обзором всех 3 ярусов и 12 мишеней
+    const eye = toWorld(0.0, 1.82, 3.65);
+    const target = toWorld(0.0, 1.66, -0.35);
+    const exit = toWorld(0.0, 0.0, 4.10);
+    const dx = target.x - eye.x;
+    const dy = target.y - eye.y;
+    const dz = target.z - eye.z;
+    const yaw = Math.atan2(-dx, -dz);
+    const pitch = Math.atan2(dy, Math.hypot(dx, dz));
+    return {
+      x: eye.x,
+      y: eye.y,
+      z: eye.z,
+      yaw,
+      pitch,
+      exitX: exit.x,
+      exitZ: exit.z,
+      exitYaw: yaw
+    };
+  }
+
+  hitTestShootingGalleryRay(raycaster) {
+    const gd = this.shootingGallery?.userData?.galleryData;
+    if (!gd || !raycaster) return { hit: false };
+    this.shootingGallery.updateMatrixWorld(true);
+    const hits = raycaster.intersectObjects(this.shootingGallery.children, true);
+    for (let i = 0; i < hits.length; i++) {
+      const idx = hits[i].object?.userData?.galleryTargetIndex;
+      if (typeof idx === 'number' && gd.targets[idx]) {
+        const target = gd.targets[idx];
+        if (target.knocked) continue;
+        target.knocked = true;
+        target.knockTimer = 2.35;
+        return {
+          hit: true,
+          target,
+          point: hits[i].point
+        };
+      }
+    }
+    return { hit: false };
   }
 
   _buildFinaleDecor() {

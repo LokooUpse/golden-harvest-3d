@@ -4,7 +4,7 @@
 // - Апгрейд переноски тюков (2 -> 6 шт.) и престиж «Новый сезон» (+15% урожая за 100% зачистку)
 // Не зависит от Three.js — используется и в игре, и в автотестах Node.
 
-export const GAME_VERSION = '4.4.0';
+export const GAME_VERSION = '4.5.0';
 export const CURRENT_SCHEMA_VERSION = 3;
 
 export const WHEAT_PER_LOAF = 5;
@@ -1059,4 +1059,24 @@ export const RECIPE_DEMAND_RECOVER_STEP = 0.025;
 export function getRecipeDemandMultiplier(recipeDemand, recipeId = 'country_loaf') {
   const raw = recipeDemand && typeof recipeDemand[recipeId] === 'number' ? recipeDemand[recipeId] : 1.0;
   return Math.max(RECIPE_DEMAND_MIN, Math.min(RECIPE_DEMAND_MAX, raw));
+}
+
+
+export const SHOOTING_GALLERY_CONFIG = {
+  roundDurationSec: 35,
+  entryCostCoins: 40,
+  shotCooldownSec: 0.24,
+  tiers: [
+    { id: 'gold', name: 'Золотой приз', minScore: 500, rewardCoins: 600, bonusMaterial: true },
+    { id: 'silver', name: 'Серебряный приз', minScore: 320, rewardCoins: 280, bonusMaterial: false },
+    { id: 'bronze', name: 'Бронзовый приз', minScore: 180, rewardCoins: 120, bonusMaterial: false }
+  ]
+};
+
+export function getShootingGalleryTier(score) {
+  const s = Math.max(0, Math.floor(Number(score) || 0));
+  for (const t of SHOOTING_GALLERY_CONFIG.tiers) {
+    if (s >= t.minScore) return t;
+  }
+  return null;
 }

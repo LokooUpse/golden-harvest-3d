@@ -42,6 +42,8 @@ import {
   getTractorAttachmentById,
   getBarnStageDef,
   getBarnModuleDef,
+  SHOOTING_GALLERY_CONFIG,
+  getShootingGalleryTier,
   getMarketStatesForSeason,
   generateConstructionContract,
   FISHING_ROD_PRICE,
@@ -166,6 +168,14 @@ export function createInitialGameState() {
     barn: {
       stage: 0,
       modules: []
+    },
+    shootingGallery: {
+      bestScore: 0,
+      bestTier: 'none',
+      roundsPlayed: 0,
+      totalHits: 0,
+      bestStreak: 0,
+      bestAccuracy: 0
     },
     materials: {
       timber: 0,
@@ -431,6 +441,14 @@ export function migrateSaveData(raw) {
       modules: Array.isArray(raw.barn?.modules)
         ? Array.from(new Set(raw.barn.modules.filter((id) => BARN_MODULES.some((m) => m.id === id))))
         : []
+    },
+    shootingGallery: {
+      bestScore: Math.max(0, Math.floor(Number(raw.shootingGallery?.bestScore) || 0)),
+      bestTier: ['gold', 'silver', 'bronze'].includes(raw.shootingGallery?.bestTier) ? raw.shootingGallery.bestTier : 'none',
+      roundsPlayed: Math.max(0, Math.floor(Number(raw.shootingGallery?.roundsPlayed) || 0)),
+      totalHits: Math.max(0, Math.floor(Number(raw.shootingGallery?.totalHits) || 0)),
+      bestStreak: Math.max(0, Math.floor(Number(raw.shootingGallery?.bestStreak) || 0)),
+      bestAccuracy: Math.max(0, Math.min(100, Math.floor(Number(raw.shootingGallery?.bestAccuracy) || 0)))
     },
     materials: {
       timber: Math.max(0, Math.floor(Number(raw.materials?.timber) || 0)),
@@ -1076,6 +1094,66 @@ export class GameStateStore {
     this.spendMaterials(def.costMaterials);
     this.state.barn.modules.push(moduleId);
     return { ok: true, moduleId, def };
+  }
+
+  startShootingGalleryRound() {
+    const cost = SHOOTING_GALLERY_CONFIG.entryCostCoins;
+    const isFreePractice = this.state.coins < cost;
+    if (!isFreePractice) {
+      this.state.coins -= cost;
+    }
+    return { ok: true, paid: isFreePractice ? 0 : cost, isFreePractice };
+  }
+
+  finishShootingGalleryRound({ score = 0, hits = 0, shots = 0, maxStreak = 0, isFreePractice = false } = {}) {
+    const cleanScore = Math.max(0, Math.floor(Number(score) || 0));
+    const cleanHits = Math.max(0, Math.floor(Number(hits) || 0));
+    const cleanShots = Math.max(cleanHits, Math.floor(Number(shots) || 0));
+    const cleanStreak = Math.max(0, Math.floor(Number(maxStreak) || 0));
+    const accuracy = cleanShots > 0 ? Math.min(100, Math.round((cleanHits / cleanShots) * 100)) : 0;
+    if (!this.state.shootingGallery) {
+      this.state.shootingGallery = { bestScore: 0, bestTier: 'none', roundsPlayed: 0, totalHits: 0, bestStreak: 0, bestAccuracy: 0 };
+    }
+    const sg = this.state.shootingGallery;
+    const isNewRecord = cleanScore > (sg.bestScore || 0);
+    if (isNewRecord) sg.bestScore = cleanScore;
+    if (cleanStreak > (sg.bestStreak || 0)) sg.bestStreak = cleanStreak;
+    if (accuracy > (sg.bestAccuracy || 0)) sg.bestAccuracy = accuracy;
+    sg.roundsPlayed = (sg.roundsPlayed || 0) + 1;
+    sg.totalHits = (sg.totalHits || 0) + cleanHits;
+
+    const tier = getShootingGalleryTier(cleanScore);
+    const tierRank = { none: 0, bronze: 1, silver: 2, gold: 3 };
+    if (tier && (tierRank[tier.id] || 0) > (tierRank[sg.bestTier] || 0)) {
+      sg.bestTier = tier.id;
+    }
+
+    let rewardCoins = 0;
+    let bonusMatKey = null;
+    if (tier) {
+      rewardCoins = isFreePractice ? Math.round(tier.rewardCoins * 0.5) : tier.rewardCoins;
+      this.state.coins += rewardCoins;
+      this.state.stats.totalCoinsEarned = (this.state.stats.totalCoinsEarned || 0) + rewardCoins;
+      if (tier.bonusMaterial && !isFreePractice) {
+        const matKeys = ['timber', 'bricks', 'blueprints'];
+        bonusMatKey = matKeys[sg.roundsPlayed % matKeys.length];
+        this.state.materials = this.state.materials || { timber: 0, bricks: 0, blueprints: 0 };
+        this.state.materials[bonusMatKey] = (this.state.materials[bonusMatKey] || 0) + 1;
+      }
+    }
+    return {
+      score: cleanScore,
+      hits: cleanHits,
+      shots: cleanShots,
+      accuracy,
+      maxStreak: cleanStreak,
+      tier,
+      isNewRecord,
+      bestScore: sg.bestScore,
+      rewardCoins,
+      bonusMatKey,
+      isFreePractice
+    };
   }
 
   setFieldSnapshot(bitmask, count) {
