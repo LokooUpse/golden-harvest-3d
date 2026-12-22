@@ -509,6 +509,19 @@ export class CoopSession {
     });
   }
 
+  sendGalleryScore({ score = 0, bestScore = 0, tierId = '', name = '' } = {}) {
+    const cleanScore = Math.max(0, Math.floor(Number(score) || 0));
+    const cleanBest = Math.max(cleanScore, Math.floor(Number(bestScore) || 0));
+    this.publish({
+      k: this.isHost ? 'gallery_score' : 'intent_gallery_score',
+      sc: cleanScore,
+      best: cleanBest,
+      tier: String(tierId || ''),
+      name: String(name || this.playerName || 'Фермер').slice(0, 24),
+      from: this.playerId
+    });
+  }
+
   sendTrailerLoad(vehicleId, baleValues) {
     if (!Array.isArray(baleValues) || baleValues.length === 0) return;
     this.publish({
@@ -833,6 +846,19 @@ export class CoopSession {
         return;
       }
 
+      if (msg.k === 'intent_gallery_score') {
+        const payload = {
+          score: Math.max(0, Math.floor(Number(msg.sc) || 0)),
+          bestScore: Math.max(0, Math.floor(Number(msg.best) || 0)),
+          tierId: String(msg.tier || ''),
+          name: String(msg.name || 'Фермер').slice(0, 24),
+          from: pid
+        };
+        this.handlers.onRemoteGalleryScore?.(payload);
+        this.publish({ k: 'gallery_score', sc: payload.score, best: payload.bestScore, tier: payload.tierId, name: payload.name, from: pid });
+        return;
+      }
+
       if (msg.k === 'intent_trailer_add' && Array.isArray(msg.vals)) {
         this.handlers.onRemoteTrailerAdd?.(msg.vid, msg.vals, pid);
         this.publish({ k: 'trailer_add', vid: msg.vid, vals: msg.vals, from: pid });
@@ -1008,6 +1034,17 @@ export class CoopSession {
 
     if (msg.k === 'radio_state' && msg.from !== this.playerId) {
       this.handlers.onRemoteRadioState?.({ isOn: Boolean(msg.on), trackIndex: msg.idx || 0, from: msg.from || pid });
+      return;
+    }
+
+    if (msg.k === 'gallery_score' && msg.from !== this.playerId) {
+      this.handlers.onRemoteGalleryScore?.({
+        score: Math.max(0, Math.floor(Number(msg.sc) || 0)),
+        bestScore: Math.max(0, Math.floor(Number(msg.best) || 0)),
+        tierId: String(msg.tier || ''),
+        name: String(msg.name || 'Фермер').slice(0, 24),
+        from: msg.from || pid
+      });
       return;
     }
 

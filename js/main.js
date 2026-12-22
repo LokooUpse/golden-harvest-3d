@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import {
   GAME_VERSION,
   SHOOTING_GALLERY_CONFIG,
+  getShootingGalleryRifleSpec,
   GOLDEN_WHEAT_MULTIPLIER,
   getToolById,
   UPGRADES,
@@ -49,6 +50,7 @@ import { WheatField } from './world/WheatField.js';
 import { ParticleSystem } from './world/ParticleSystem.js';
 import { FirstPersonRig } from './systems/FirstPersonRig.js';
 import { buildCorkRifle450, applyCorkRifleAnim450 } from './render/CorkRifleModels450.js';
+import { mergeStaticGroupByMaterial } from './render/StaticBatcher.js';
 import { PlayerController } from './systems/PlayerController.js';
 import { SoundManager } from './systems/SoundManager.js';
 import { BALE_PHYSICS, computeBaleLaunch } from './systems/BalePhysics.js';
@@ -132,6 +134,22 @@ async function boot() {
   let coopConfig = loadSavedCoopConfig();
   let coopTransport = null;
   let coopSession = null;
+  const coopGalleryScores = new Map();
+  function getCoopGalleryLeaderboard() {
+    if (!coopSession?.connected) return null;
+    const sg = store.state.shootingGallery || {};
+    const myPid = coopSession.playerId || 'self';
+    const myName = coopSession.playerName || settings.coopName || 'Вы';
+    const rows = [
+      { pid: myPid, name: myName, bestScore: sg.bestScore || 0, tierId: sg.bestTier || '', isSelf: true }
+    ];
+    for (const [pid, entry] of coopGalleryScores.entries()) {
+      if (pid === myPid) continue;
+      rows.push({ ...entry, isSelf: false });
+    }
+    rows.sort((a, b) => (b.bestScore || 0) - (a.bestScore || 0));
+    return rows;
+  }
   let coopStatusText = 'Не подключено';
   let remotePlayers = null;
   let soloFarmBackup = null;
@@ -271,6 +289,7 @@ async function boot() {
     farmWorld.setFoundArtifacts(store.state.foundArtifacts || []);
     farmWorld.setHubDecor(store.state.cosmetics?.ownedDecor || []);
     farmWorld.setBarnState(store.state.barn?.stage || 0, store.state.barn?.modules || []);
+  farmWorld.syncShootingGalleryTrophy(store.state.shootingGallery?.bestTier);
     farmWorld.setWindmillStage(store.state.windmillStage ?? 0);
     farmWorld.syncApiaryState(store.state.apiary, performance.now() * 0.001);
     const finaleUnlocked = (store.state.finaleCelebratedSeason || 0) >= 1 || store.isFinaleReady();
@@ -588,9 +607,11 @@ async function boot() {
   }
 
   function disconnectCoop(silent = false) {
+    coopGalleryScores.clear();
     if (fishing.isActive()) exitFishing();
     if (drumKitActive) exitDrumKit();
     if (galleryActive) exitShootingGallery(false);
+    if (drumKitActive) exitDrumKit();
     if (coopSession?.connected) {
       coopSession.sendBye();
     }
@@ -660,6 +681,15 @@ async function boot() {
           remotePlayers?.upsertPeer(peer);
           refreshCoopBanner();
           ui.showToast(`${peer.name} присоединился к ферме!`, 'gold');
+          const sg = store.state.shootingGallery;
+          if (sg && (sg.bestScore || 0) > 0) {
+            session.sendGalleryScore({
+              score: 0,
+              bestScore: sg.bestScore,
+              tierId: sg.bestTier || '',
+              name: cleanName
+            });
+          }
         },
         onPeerPose: (peer) => {
           remotePlayers?.upsertPeer(peer);
@@ -786,6 +816,20 @@ async function boot() {
           sound.setRadioPower(isOn);
           if (screenState === 'radio') {
             ui.renderRadioModal(sound.getRadioState(), sound.getRadioTracks());
+          }
+        },
+        onRemoteGalleryScore: ({ score = 0, bestScore = 0, tierId = '', name = 'Фермер', from = '' }) => {
+          if (!from) return;
+          const prev = coopGalleryScores.get(from);
+          const mergedBest = Math.max(prev?.bestScore || 0, bestScore, score);
+          const tierRank = { '': 0, bronze: 1, silver: 2, gold: 3 };
+          const bestTier = (tierRank[tierId] || 0) >= (tierRank[prev?.tierId] || 0) ? tierId : (prev?.tierId || '');
+          coopGalleryScores.set(from, { pid: from, name: name || prev?.name || 'Фермер', bestScore: mergedBest, tierId: bestTier });
+          if (score > 0) {
+            ui.showToast(`${name} набрал ${score} очков в тире!`, 'gold');
+          }
+          if (screenState === 'shooting_gallery') {
+            ui.renderGalleryModal(store.state, null, getCoopGalleryLeaderboard());
           }
         },
         onRemoteTrailerAdd: (vid, vals) => {
@@ -941,6 +985,10 @@ async function boot() {
           persistFullSave();
           if (res.ok && res.harvested) {
             ui.showToast(`Друг собрал 1 банку мёда на пасеке (в запасе: ${res.totalHoney})`, 'gold');
+            if (res.orderRes?.urgentCompleted) {
+              sound.play('order_complete');
+              ui.showToast(`Срочный заказ на мёд выполнен! +${res.orderRes.urgentReward} монет`, 'gold');
+            }
           }
           return res;
         },
@@ -1325,11 +1373,17 @@ async function boot() {
     onAmpTogglePlay: () => {
       const next = sound.toggleAmpPlay();
       sound.play('ui_wood_click');
+      if (next?.isPlaying) {
+        store.recordAmpPlay();
+        runAchievementCheck();
+      }
       ui.renderAmpModal(next, sound.getAmpTracks());
     },
     onAmpSelectTrack: (idx) => {
       const next = sound.selectAmpTrack(idx, true);
       sound.play('slot_tick');
+      store.recordAmpPlay();
+      runAchievementCheck();
       ui.renderAmpModal(next, sound.getAmpTracks());
     },
     onAmpToggleLoop: () => {
@@ -1353,6 +1407,17 @@ async function boot() {
     },
     onStartShootingGallery: () => {
       startShootingGalleryRound();
+    },
+    onUpgradeGalleryRifle: () => {
+      const res = store.upgradeGalleryRifle();
+      if (res.ok) {
+        sound.play('level_up');
+        ui.showToast(`Ружьё улучшено: ${res.spec.name}!`, 'gold');
+        ui.renderGalleryModal(store.state, null, getCoopGalleryLeaderboard());
+        persistFullSave();
+      } else {
+        sound.play('ui_failure');
+      }
     },
     onExitShootingGallery: () => {
       exitShootingGallery(false);
@@ -2575,6 +2640,8 @@ async function boot() {
     if (!drumKitActive) return;
     sound.unlock();
     farmWorld.triggerDrumHit(piece);
+    const hitsNow = store.recordDrumHit();
+    if (hitsNow === 8 || hitsNow % 25 === 0) runAchievementCheck();
     sound.playDrum(piece);
     ui.flashDrumPad(piece);
     if (piece === 'kick') {
@@ -2583,7 +2650,7 @@ async function boot() {
   }
 
   function enterDrumKit() {
-    if (drumKitActive || fishing.isActive()) return;
+    if (drumKitActive || galleryActive || fishing.isActive()) return;
     const mods = store.state.barn?.modules || [];
     if (!mods.includes('drum_kit')) {
       ui.showToast('Сначала купи «Винтажную ударную установку» в Магазине (вкладка «Музыка»)!', 'warn');
@@ -2617,10 +2684,35 @@ async function boot() {
     farmWorld.setDrumKitSeated(true);
     sound.unlock();
     sound.preloadDrumKit();
+    const syncDrumAmp = () => {
+      const hasAmp = Boolean(store.state.barn?.modules?.includes('guitar_amp_set'));
+      ui.syncDrumKitAmpState(hasAmp, sound.getAmpState(), sound.getAmpTracks());
+    };
     ui.updateDrumKitHud(true, {
       onHit: (piece) => hitDrum(piece),
-      onExit: () => exitDrumKit()
+      onExit: () => exitDrumKit(),
+      onAmpToggle: () => {
+        const next = sound.toggleAmpPlay();
+        sound.play('ui_wood_click');
+        if (next?.isPlaying) {
+          store.recordAmpPlay();
+          runAchievementCheck();
+        }
+        syncDrumAmp();
+      },
+      onAmpNext: () => {
+        const tracks = sound.getAmpTracks();
+        if (!tracks.length) return;
+        const cur = sound.getAmpState();
+        const nextIdx = ((Number(cur?.trackIndex) || 0) + 1) % tracks.length;
+        sound.selectAmpTrack(nextIdx, true);
+        sound.play('slot_tick');
+        store.recordAmpPlay();
+        runAchievementCheck();
+        syncDrumAmp();
+      }
     });
+    syncDrumAmp();
     sound.play('slot_tick');
     ui.showToast(
       isTouchDevice
@@ -2695,6 +2787,19 @@ async function boot() {
   const galleryRaycaster = new THREE.Raycaster();
 
   const corkRifle = buildCorkRifle450((opts) => new THREE.MeshStandardMaterial(opts));
+  const rifleParts = corkRifle.userData?.rifleParts;
+  if (rifleParts?.bodyGroup) {
+    const bg = rifleParts.bodyGroup;
+    const rDyn = [rifleParts.pumpGroup, rifleParts.corkGroup, rifleParts.stringMesh].filter((o) => o && o.parent === bg);
+    for (const d of rDyn) bg.remove(d);
+    mergeStaticGroupByMaterial(bg, { castShadowMinSize: 999, buildOutlineGeo: false, receiveShadow: false });
+    for (const d of rDyn) {
+      if (d !== rifleParts.stringMesh) {
+        mergeStaticGroupByMaterial(d, { castShadowMinSize: 999, buildOutlineGeo: false, receiveShadow: false });
+      }
+      bg.add(d);
+    }
+  }
   corkRifle.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
   corkRifle.position.set(0.24, -0.22, -0.44);
   corkRifle.visible = false;
@@ -2789,9 +2894,10 @@ async function boot() {
     if (!galleryActive || galleryShotCooldown > 0) return;
     updateGalleryAim(clientX, clientY);
     galleryShots += 1;
-    galleryShotCooldown = SHOOTING_GALLERY_CONFIG.shotCooldownSec;
+    const rifleSpec = getShootingGalleryRifleSpec(store.state.shootingGallery?.rifleLevel || 0);
+    galleryShotCooldown = rifleSpec.cooldownSec;
     galleryRecoilT = 0.001;
-    galleryCameraKick = 1.0;
+    galleryCameraKick = rifleSpec.recoilMult;
     sound.unlock();
     sound.play('harvest_pluck', { volume: 0.82, pitch: 1.05 + Math.random() * 0.1 });
 
@@ -2813,7 +2919,7 @@ async function boot() {
         galleryHits += 1;
         const mult = getGalleryComboMult();
         const rushBoost = isRush ? 1.25 : 1.0;
-        let gained = Math.round(t.points * mult * rushBoost);
+        let gained = Math.round(t.points * mult * rushBoost * rifleSpec.scoreMult);
         const streakBonus = (galleryStreak > 0 && galleryStreak % 5 === 0) ? 40 : 0;
         gained += streakBonus;
         galleryScore += gained;
@@ -2880,12 +2986,26 @@ async function boot() {
         maxStreak: galleryMaxStreak,
         isFreePractice: galleryFreePractice
       });
+      farmWorld.syncShootingGalleryTrophy(store.state.shootingGallery?.bestTier);
+      if (result.orderRes?.urgentCompleted) {
+        sound.play('order_complete');
+        ui.showToast(`Срочный заказ выполнен! +${result.orderRes.urgentReward} монет`, 'gold');
+      }
+      if (coopSession?.connected) {
+        coopSession.sendGalleryScore({
+          score: result.score,
+          bestScore: store.state.shootingGallery?.bestScore || result.score,
+          tierId: store.state.shootingGallery?.bestTier || result.tier?.id || '',
+          name: coopSession.playerName || settings.coopName || 'Фермер'
+        });
+      }
+      runAchievementCheck();
       persistFullSave();
       sound.play(result.tier ? (result.tier.id === 'gold' ? 'level_up' : 'order_complete') : 'ui_menu_open');
       screenState = 'shooting_gallery';
       playerCtrl?.setEnabled(false);
       ui.setScreen('shooting_gallery');
-      ui.renderGalleryModal(store.state, result);
+      ui.renderGalleryModal(store.state, result, getCoopGalleryLeaderboard());
     } else {
       if (screenState === 'playing') {
         playerCtrl?.setEnabled(true);
@@ -2987,6 +3107,10 @@ async function boot() {
             sound.play('ui_success');
             ui.spawnFloatingNumber('+1 мёд!', true);
             ui.showToast(`Собрана 1 банка мёда! (В запасе: ${res.totalHoney})`, 'gold');
+            if (res.orderRes?.urgentCompleted) {
+              sound.play('order_complete');
+              ui.showToast(`Срочный заказ на мёд выполнен! +${res.orderRes.urgentReward} монет`, 'gold');
+            }
           } else {
             sound.play('ui_failure');
             ui.showToast('Пчёлы разволновались! Улей закрылся на 90 сек.', 'warn');
@@ -3067,7 +3191,7 @@ async function boot() {
       screenState = 'shooting_gallery';
       playerCtrl?.setEnabled(false);
       ui.setScreen('shooting_gallery');
-      ui.renderGalleryModal(store.state, null);
+      ui.renderGalleryModal(store.state, null, getCoopGalleryLeaderboard());
       sound.play('ui_menu_open');
       return;
     }

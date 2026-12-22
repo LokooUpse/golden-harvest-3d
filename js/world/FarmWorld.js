@@ -75,7 +75,7 @@ export const FIELD_ISLANDS = [
   { id: 'fishing_lake', x: 56, z: 48, clearRadius: 15.8, collisionRadius: 0 },
   { id: 'basketball_hoop', x: 1.6, z: 15.6, clearRadius: 2.8, collisionRadius: 0.72 },
   { id: 'apiary_meadow', x: -60, z: -50, clearRadius: 8.2, collisionRadius: 0 },
-  { id: 'shooting_gallery', x: -13.6, z: 12.2, clearRadius: 5.6, collisionRadius: 0 }
+  { id: 'shooting_gallery', x: -15.4, z: 13.8, clearRadius: 6.6, collisionRadius: 0 }
 ];
 
 export const APIARY_ZONE = {
@@ -142,43 +142,43 @@ export const HUB_STATIONS = {
     name: 'Амбар фермера',
     pos: new THREE.Vector3(0, 0, -24.5),
     interactPos: new THREE.Vector3(0, 0, -16.6),
-    interactRadius: 5.2
+    interactRadius: 4.0
   },
   barnWorkbench: {
     id: 'barn_workbench',
     name: 'Верстак в амбаре',
     pos: new THREE.Vector3(-4.5, 0.42, -23.5),
     interactPos: new THREE.Vector3(-3.0, 0.42, -23.5),
-    interactRadius: 3.1
+    interactRadius: 2.5
   },
   barnDrumKit: {
     id: 'barn_drum_kit',
     name: 'Винтажная ударная установка',
-    pos: new THREE.Vector3(4.05, 0.42, -22.45),
-    interactPos: new THREE.Vector3(3.35, 0.42, -22.75),
-    interactRadius: 2.75
+    pos: new THREE.Vector3(3.85, 0.42, -22.25),
+    interactPos: new THREE.Vector3(2.55, 0.42, -22.15),
+    interactRadius: 2.3
   },
   barnAmp: {
     id: 'barn_amp',
     name: 'Усилитель HARVEST 100',
-    pos: new THREE.Vector3(4.55, 0.42, -24.55),
-    interactPos: new THREE.Vector3(3.35, 0.42, -24.55),
-    interactRadius: 2.75
+    pos: new THREE.Vector3(4.55, 0.42, -24.85),
+    interactPos: new THREE.Vector3(4.05, 0.42, -24.15),
+    interactRadius: 2.1
   },
   radio: {
     id: 'radio',
     name: 'Радио «Колос-FM»',
-    pos: new THREE.Vector3(-10.8, 0, -4.4),
-    interactPos: new THREE.Vector3(-10.2, 0, -2.5),
+    pos: new THREE.Vector3(-11.7, 0, -3.7),
+    interactPos: new THREE.Vector3(-10.8, 0, -2.1),
     interactRadius: 3.1
   },
   shootingGallery: {
     id: 'shooting_gallery',
     name: 'Ярмарочный тир «Меткий колос»',
-    pos: new THREE.Vector3(-13.6, 0, 12.2),
+    pos: new THREE.Vector3(-15.4, 0, 13.8),
     rotY: Math.PI * 0.72,
-    interactPos: new THREE.Vector3(-11.1, 0, 9.7),
-    interactRadius: 3.8
+    interactPos: new THREE.Vector3(-12.9, 0, 11.3),
+    interactRadius: 3.9
   },
   fishingChair1: {
     id: 'fishing_chair_1',
@@ -1300,7 +1300,7 @@ export class FarmWorld {
         const kSalt = new THREE.Mesh(saltCupGeo, saltCupMat);
         kSalt.position.y = 0.19;
         kp.add(kSalt);
-        mergeStaticGroupByMaterial(kp, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+        mergeStaticGroupByMaterial(kp, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
         this._karProto = kp;
       }
       const karGrp = this._karProto.clone(true);
@@ -1319,7 +1319,7 @@ export class FarmWorld {
         const pRim = new THREE.Mesh(pieRimGeo, pieRimMat);
         pRim.position.y = 0.05;
         pp.add(pRim);
-        mergeStaticGroupByMaterial(pp, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+        mergeStaticGroupByMaterial(pp, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
         this._pieProto = pp;
       }
       const pieGrp = this._pieProto.clone(true);
@@ -1330,7 +1330,7 @@ export class FarmWorld {
       if (!this._fishPieProto) {
         const fp = buildFishPie310((opts) => this._mat(opts), this.textures300).group;
         fp.scale.setScalar(0.54);
-        mergeStaticGroupByMaterial(fp, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+        mergeStaticGroupByMaterial(fp, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
         this._fishPieProto = fp;
       }
       const fishPieGrp = this._fishPieProto.clone(true);
@@ -1622,7 +1622,7 @@ export class FarmWorld {
       const py = row === 0 ? 1.15 : 1.38;
 
       const artMesh = buildArtifact300(artIds[i], (opts) => this._mat(opts), this.textures300);
-      mergeStaticGroupByMaterial(artMesh, { castShadowMinSize: 0.80, buildOutlineGeo: true });
+      mergeStaticGroupByMaterial(artMesh, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
       artMesh.position.set(px, py, pz);
       this.outlineMgr.addOutlineToGroup(artMesh, 0.011);
       freezeStaticMatrices(artMesh);
@@ -1632,6 +1632,13 @@ export class FarmWorld {
     }
 
     this.root.add(g);
+    this._distanceCulledGroups.push({
+      tag: 'artifactShowcase',
+      group: g,
+      x: HUB_STATIONS.artifacts.pos.x,
+      z: HUB_STATIONS.artifacts.pos.z,
+      maxDist: this.isMobile ? 46 : 70
+    });
     // v3.8.3: Компактная OBB-коллизия по реальному контуру лавки трофеев (статуэтки видно в упор)
     this.obstacles.push({ x: HUB_STATIONS.artifacts.pos.x, z: HUB_STATIONS.artifacts.pos.z, hx: 2.25, hz: 0.72, rotY: -Math.PI * 0.44, r: 1.35, kind: 'artifacts' });
   }
@@ -1781,6 +1788,23 @@ export class FarmWorld {
     );
     this.root.add(this.basketballHoop.group);
     this.obstacles.push({ x: 1.6, z: 15.6, r: 0.68, baleR: 0.18 });
+
+    // Небольшая каменная «штрафная» площадка под баскетбольным кольцом (соединяется с двором хаба)
+    const hoopPadGeo = new THREE.CircleGeometry(2.55, 20);
+    hoopPadGeo.rotateX(-Math.PI / 2);
+    const hoopPadMat = new THREE.MeshLambertMaterial({
+      map: this.textures?.cobblestone || null,
+      color: this.textures?.cobblestone ? 0xf2eadc : 0xcbc2b2,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
+    });
+    const hoopPad = new THREE.Mesh(hoopPadGeo, hoopPadMat);
+    hoopPad.position.set(1.6, 0.016, 15.3);
+    hoopPad.receiveShadow = true;
+    hoopPad.userData.noOutline = true;
+    hoopPad.userData.noShadow = true;
+    this.root.add(hoopPad);
 
     // 4. Сельский дубовый стул со спинкой + интерактивное радио «Колос-FM» слева от Пекарни-мельницы
     const radioBuilt = buildChairWithRadio290((opts) => this._mat(opts), this.textures290);
@@ -2859,63 +2883,250 @@ export class FarmWorld {
       { x: LAKE_ZONE.x + 7.5, z: LAKE_ZONE.z + 9.0, r: 3.4, y: 1.45 },
       { x: LAKE_ZONE.x - 6.0, z: LAKE_ZONE.z + 8.5, r: 3.6, y: 1.50 },
     ];
-    for (let i = 0; i < bfAnchors.length; i++) {
-      const a = bfAnchors[i];
-      const built = buildButterfly370(i % 3, (opts) => this._mat(opts), this.textures370);
-      if (built.leftWing) built.group.remove(built.leftWing);
-      if (built.rightWing) built.group.remove(built.rightWing);
-      mergeStaticGroupByMaterial(built.group, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
-      if (built.leftWing) {
-        mergeStaticGroupByMaterial(built.leftWing, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
-        built.group.add(built.leftWing);
-      }
-      if (built.rightWing) {
-        mergeStaticGroupByMaterial(built.rightWing, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
-        built.group.add(built.rightWing);
-      }
-      built.group.position.set(a.x, a.y, a.z);
-      built.group.scale.setScalar(1.05 + (i % 3) * 0.10);
-      this.outlineMgr.addOutlineToGroup(built.group, 0.008);
-      this.root.add(built.group);
+    // InstancedMesh-батчинг всех 14 бабочек (84 -> 7 draw calls при 100% сохранении 3 видов, обводок и взмахов крыльев!)
+    const bfCount = bfAnchors.length;
+    const speciesWingMats = [null, null, null];
+    let bodyGeo = null;
+    let bodyMat = null;
+    let rightWingGeo = null;
 
+    for (let sp = 0; sp < 3; sp++) {
+      const tmpl = buildButterfly370(sp, (opts) => this._mat(opts), this.textures370);
+      if (tmpl.leftWing) tmpl.group.remove(tmpl.leftWing);
+      if (tmpl.rightWing) tmpl.group.remove(tmpl.rightWing);
+      if (sp === 0) {
+        mergeStaticGroupByMaterial(tmpl.group, { castShadowMinSize: 999, buildOutlineGeo: false, receiveShadow: false });
+        tmpl.group.traverse((o) => {
+          if (o.isMesh && !bodyGeo) {
+            bodyGeo = o.geometry;
+            bodyMat = o.material;
+          }
+        });
+      }
+      if (tmpl.rightWing) {
+        tmpl.rightWing.position.set(0, 0, 0);
+        tmpl.rightWing.scale.set(1, 1, 1);
+        mergeStaticGroupByMaterial(tmpl.rightWing, { castShadowMinSize: 999, buildOutlineGeo: false, receiveShadow: false });
+        tmpl.rightWing.traverse((o) => {
+          if (o.isMesh) {
+            if (!rightWingGeo) rightWingGeo = o.geometry;
+            if (!speciesWingMats[sp]) speciesWingMats[sp] = o.material;
+          }
+        });
+      }
+    }
+
+    const bfInkMat = new THREE.MeshBasicMaterial({ color: 0x1a120b, side: THREE.BackSide });
+    const bfBodyInst = new THREE.InstancedMesh(bodyGeo, bodyMat, bfCount);
+    const bfBodyOutInst = new THREE.InstancedMesh(this._makeExtrudedOutlineGeo(bodyGeo, 0.0065, false), bfInkMat, bfCount);
+    const bfRightWingOutInst = new THREE.InstancedMesh(this._makeExtrudedOutlineGeo(rightWingGeo, 0.0055, false), bfInkMat, bfCount);
+    const bfLeftWingOutInst = new THREE.InstancedMesh(this._makeExtrudedOutlineGeo(rightWingGeo, 0.0055, true), bfInkMat, bfCount);
+
+    for (const im of [bfBodyInst, bfBodyOutInst, bfRightWingOutInst, bfLeftWingOutInst]) {
+      im.frustumCulled = false;
+      im.castShadow = false;
+      im.receiveShadow = false;
+    }
+    for (const om of [bfBodyOutInst, bfRightWingOutInst, bfLeftWingOutInst]) {
+      om.visible = this.outlineMgr.enabled;
+      om.renderOrder = -1;
+      this.outlineMgr.outlineMeshes.push(om);
+    }
+
+    const speciesCounts = [0, 0, 0];
+    for (let i = 0; i < bfCount; i++) speciesCounts[i % 3]++;
+    const bfWingInsts = [0, 1, 2].map((sp) => {
+      const im = new THREE.InstancedMesh(rightWingGeo, speciesWingMats[sp], Math.max(1, speciesCounts[sp] * 2));
+      im.frustumCulled = false;
+      im.castShadow = false;
+      im.receiveShadow = false;
+      return im;
+    });
+
+    const bfGroup = new THREE.Group();
+    bfGroup.name = 'butterflies_instanced';
+    bfGroup.add(bfBodyInst, bfBodyOutInst, bfRightWingOutInst, bfLeftWingOutInst, ...bfWingInsts);
+    this.root.add(bfGroup);
+
+    this._bfInstanced = {
+      group: bfGroup,
+      bodyInst: bfBodyInst,
+      bodyOutInst: bfBodyOutInst,
+      leftWingOutInst: bfLeftWingOutInst,
+      rightWingOutInst: bfRightWingOutInst,
+      wingInsts: bfWingInsts,
+      matBody: new THREE.Matrix4(),
+      matWingLocal: new THREE.Matrix4(),
+      matWingWorld: new THREE.Matrix4(),
+      zeroMat: new THREE.Matrix4().makeScale(0, 0, 0),
+      tmpPos: new THREE.Vector3(),
+      tmpQuat: new THREE.Quaternion(),
+      tmpScale: new THREE.Vector3(),
+      tmpEuler: new THREE.Euler(0, 0, 0, 'YXZ'),
+    };
+
+    const speciesCursor = [0, 0, 0];
+    for (let i = 0; i < bfCount; i++) {
+      const a = bfAnchors[i];
+      const sp = i % 3;
+      const slot = speciesCursor[sp]++;
       this.butterflies.push({
-        ...built,
+        index: i,
+        species: sp,
+        wingSlotL: slot * 2,
+        wingSlotR: slot * 2 + 1,
         ax: a.x,
         ay: a.y,
         az: a.z,
+        x: a.x,
+        y: a.y,
+        z: a.z,
+        yaw: 0,
+        scale: 1.05 + (i % 3) * 0.10,
+        visible: true,
         radius: a.r,
         speed: 0.48 + (i % 5) * 0.11,
         phase: i * 1.47,
         flapSpeed: 13.5 + (i % 4) * 2.1,
       });
     }
+    // Инициализируем матрицы на t = 0
+    this._updateFauna(0, 0, null);
+  }
+
+  _makeExtrudedOutlineGeo(srcGeo, thickness = 0.01, mirrorX = false) {
+    const g = srcGeo.clone();
+    if (!g.attributes.normal) g.computeVertexNormals();
+    const pos = g.attributes.position;
+    const norm = g.attributes.normal;
+    for (let i = 0; i < pos.count; i++) {
+      let px = pos.getX(i) + norm.getX(i) * thickness;
+      let py = pos.getY(i) + norm.getY(i) * thickness;
+      let pz = pos.getZ(i) + norm.getZ(i) * thickness;
+      if (mirrorX) px = -px;
+      pos.setXYZ(i, px, py, pz);
+    }
+    pos.needsUpdate = true;
+    if (mirrorX) {
+      if (g.index) {
+        const idx = g.index.array;
+        for (let i = 0; i < idx.length; i += 3) {
+          const tmp = idx[i + 1];
+          idx[i + 1] = idx[i + 2];
+          idx[i + 2] = tmp;
+        }
+        g.index.needsUpdate = true;
+      } else {
+        for (let i = 0; i < pos.count; i += 3) {
+          const x1 = pos.getX(i + 1), y1 = pos.getY(i + 1), z1 = pos.getZ(i + 1);
+          pos.setXYZ(i + 1, pos.getX(i + 2), pos.getY(i + 2), pos.getZ(i + 2));
+          pos.setXYZ(i + 2, x1, y1, z1);
+        }
+        pos.needsUpdate = true;
+      }
+      g.computeVertexNormals();
+    }
+    if (g.attributes.uv) g.deleteAttribute('uv');
+    if (g.attributes.color) g.deleteAttribute('color');
+    return g;
   }
 
   _updateFauna(dt, elapsed, playerPos) {
     const px = playerPos ? playerPos.x : 0;
     const pz = playerPos ? playerPos.z : 0;
-    for (let i = 0; i < this.butterflies.length; i++) {
-      const b = this.butterflies[i];
-      const bdSq = (b.ax - px) * (b.ax - px) + (b.az - pz) * (b.az - pz);
+    const bfi = this._bfInstanced;
+    if (bfi) {
       const bfMaxD = this.isMobile ? 28 : 48;
-      if (bdSq > bfMaxD * bfMaxD) {
-        if (b.group.visible) b.group.visible = false;
-        continue;
+      const bfMaxDSq = bfMaxD * bfMaxD;
+      const {
+        bodyInst, bodyOutInst, leftWingOutInst, rightWingOutInst, wingInsts,
+        matBody, matWingLocal, matWingWorld, zeroMat, tmpPos, tmpQuat, tmpScale, tmpEuler
+      } = bfi;
+      let anyVisible = false;
+      let dirty = false;
+      const speciesDirty = [false, false, false];
+
+      for (let i = 0; i < this.butterflies.length; i++) {
+        const b = this.butterflies[i];
+        const bdSq = (b.ax - px) * (b.ax - px) + (b.az - pz) * (b.az - pz);
+        if (playerPos && bdSq > bfMaxDSq) {
+          if (b.visible) {
+            b.visible = false;
+            bodyInst.setMatrixAt(b.index, zeroMat);
+            bodyOutInst.setMatrixAt(b.index, zeroMat);
+            leftWingOutInst.setMatrixAt(b.index, zeroMat);
+            rightWingOutInst.setMatrixAt(b.index, zeroMat);
+            wingInsts[b.species].setMatrixAt(b.wingSlotL, zeroMat);
+            wingInsts[b.species].setMatrixAt(b.wingSlotR, zeroMat);
+            dirty = true;
+            speciesDirty[b.species] = true;
+          }
+          continue;
+        }
+        b.visible = true;
+        anyVisible = true;
+        dirty = true;
+        speciesDirty[b.species] = true;
+
+        const t = elapsed * b.speed + b.phase;
+        const nx = b.ax + Math.cos(t) * b.radius;
+        const nz = b.az + Math.sin(t * 2.0) * b.radius * 0.55;
+        const ny = b.ay + Math.sin(t * 2.7 + b.phase) * 0.36;
+        const dx = nx - b.x;
+        const dz = nz - b.z;
+        b.x = nx;
+        b.y = ny;
+        b.z = nz;
+        if (dx * dx + dz * dz > 1e-7) {
+          b.yaw = Math.atan2(dx, dz);
+        }
+
+        tmpPos.set(nx, ny, nz);
+        tmpEuler.set(0, b.yaw, 0);
+        tmpQuat.setFromEuler(tmpEuler);
+        tmpScale.setScalar(b.scale);
+        matBody.compose(tmpPos, tmpQuat, tmpScale);
+        bodyInst.setMatrixAt(b.index, matBody);
+        bodyOutInst.setMatrixAt(b.index, matBody);
+
+        const flap = 0.25 + Math.sin(elapsed * b.flapSpeed + b.phase) * 0.62;
+
+        // Правое крыло
+        tmpPos.set(0.012, 0.005, 0.012);
+        tmpEuler.set(0, 0, flap);
+        tmpQuat.setFromEuler(tmpEuler);
+        tmpScale.set(1, 1, 1);
+        matWingLocal.compose(tmpPos, tmpQuat, tmpScale);
+        matWingWorld.multiplyMatrices(matBody, matWingLocal);
+        wingInsts[b.species].setMatrixAt(b.wingSlotR, matWingWorld);
+        rightWingOutInst.setMatrixAt(b.index, matWingWorld);
+
+        // Левое крыло (симметричный взмах вверх/вниз)
+        tmpPos.set(-0.012, 0.005, 0.012);
+        tmpEuler.set(0, 0, -flap);
+        tmpQuat.setFromEuler(tmpEuler);
+        tmpScale.set(-1, 1, 1);
+        matWingLocal.compose(tmpPos, tmpQuat, tmpScale);
+        matWingWorld.multiplyMatrices(matBody, matWingLocal);
+        wingInsts[b.species].setMatrixAt(b.wingSlotL, matWingWorld);
+
+        // Для контура левого крыла X уже отражён в геометрии с правильным winding (+det)
+        tmpScale.set(1, 1, 1);
+        matWingLocal.compose(tmpPos, tmpQuat, tmpScale);
+        matWingWorld.multiplyMatrices(matBody, matWingLocal);
+        leftWingOutInst.setMatrixAt(b.index, matWingWorld);
       }
-      if (!b.group.visible) b.group.visible = true;
-      const t = elapsed * b.speed + b.phase;
-      const nx = b.ax + Math.cos(t) * b.radius;
-      const nz = b.az + Math.sin(t * 2.0) * b.radius * 0.55;
-      const ny = b.ay + Math.sin(t * 2.7 + b.phase) * 0.36;
-      const dx = nx - b.group.position.x;
-      const dz = nz - b.group.position.z;
-      b.group.position.set(nx, ny, nz);
-      if (dx * dx + dz * dz > 1e-7) {
-        b.group.rotation.y = Math.atan2(dx, dz);
+
+      bfi.group.visible = anyVisible;
+      if (dirty) {
+        bodyInst.instanceMatrix.needsUpdate = true;
+        bodyOutInst.instanceMatrix.needsUpdate = true;
+        leftWingOutInst.instanceMatrix.needsUpdate = true;
+        rightWingOutInst.instanceMatrix.needsUpdate = true;
+        for (let sp = 0; sp < 3; sp++) {
+          if (speciesDirty[sp]) wingInsts[sp].instanceMatrix.needsUpdate = true;
+        }
       }
-      const flap = 0.25 + Math.sin(elapsed * b.flapSpeed + b.phase) * 0.62;
-      if (b.leftWing) b.leftWing.rotation.z = flap;
-      if (b.rightWing) b.rightWing.rotation.z = flap;
     }
 
     const spookDistSq = 7.8 * 7.8;
@@ -3349,23 +3560,59 @@ export class FarmWorld {
     const cloudMat = new THREE.MeshBasicMaterial({ vertexColors: true });
     this.cloudMat = cloudMat;
 
-    for (let i = 0; i < 16; i++) {
-      const cloud = new THREE.Group();
-      const puffs = 3 + (i % 3);
+    // 16 облаков сводятся к 3 формам-шаблонам -> 6 InstancedMesh (32 -> 6 draw calls, -81%!)
+    const cloudInkMat = new THREE.MeshBasicMaterial({ color: 0x2f3b4a, side: THREE.BackSide });
+    const varGeos = [];
+    const varOutGeos = [];
+    for (let v = 0; v < 3; v++) {
+      const tmpl = new THREE.Group();
+      const puffs = 3 + v;
       for (let p = 0; p < puffs; p++) {
         const m = new THREE.Mesh(puffGeo, cloudMat);
-        const s = 3.2 + ((i + p) % 3) * 1.4;
+        const s = 3.2 + ((v + p) % 3) * 1.4;
         m.scale.set(s * 1.3, s * 0.75, s);
         m.position.set((p - (puffs - 1) * 0.5) * 3.8, (p % 2) * 0.9, ((p * 17) % 3 - 1) * 1.2);
-        cloud.add(m);
+        tmpl.add(m);
       }
-      mergeStaticGroupByMaterial(cloud, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
-      this.outlineMgr.addOutlineToGroup(cloud, 0.16, 0x2f3b4a);
+      mergeStaticGroupByMaterial(tmpl, { castShadowMinSize: 999, buildOutlineGeo: false, receiveShadow: false });
+      let mergedGeo = null;
+      tmpl.traverse((o) => { if (o.isMesh && !mergedGeo) mergedGeo = o.geometry; });
+      varGeos.push(mergedGeo);
+      varOutGeos.push(this._makeExtrudedOutlineGeo(mergedGeo, 0.11, false));
+    }
+
+    const varCounts = [0, 0, 0];
+    for (let i = 0; i < 16; i++) varCounts[i % 3]++;
+    this._cloudInstSets = [0, 1, 2].map((v) => {
+      const fill = new THREE.InstancedMesh(varGeos[v], cloudMat, varCounts[v]);
+      const out = new THREE.InstancedMesh(varOutGeos[v], cloudInkMat, varCounts[v]);
+      fill.frustumCulled = false;
+      out.frustumCulled = false;
+      out.visible = this.outlineMgr.enabled;
+      out.renderOrder = -1;
+      this.outlineMgr.outlineMeshes.push(out);
+      this.cloudsGroup.add(fill, out);
+      return { fill, out };
+    });
+    this._cloudTmpMat = new THREE.Matrix4();
+
+    const varCursor = [0, 0, 0];
+    for (let i = 0; i < 16; i++) {
+      const v = i % 3;
+      const slot = varCursor[v]++;
       const angle = (i / 16) * Math.PI * 2;
       const dist = 35 + (i % 4) * 28;
-      cloud.position.set(Math.cos(angle) * dist, 38 + (i % 3) * 8, Math.sin(angle) * dist);
-      this.clouds.push({ group: cloud, speed: 0.7 + (i % 4) * 0.35 });
-      this.cloudsGroup.add(cloud);
+      const x = Math.cos(angle) * dist;
+      const y = 38 + (i % 3) * 8;
+      const z = Math.sin(angle) * dist;
+      this._cloudTmpMat.makeTranslation(x, y, z);
+      this._cloudInstSets[v].fill.setMatrixAt(slot, this._cloudTmpMat);
+      this._cloudInstSets[v].out.setMatrixAt(slot, this._cloudTmpMat);
+      this.clouds.push({ variant: v, slot, x, y, z, speed: 0.7 + (i % 4) * 0.35 });
+    }
+    for (const set of this._cloudInstSets) {
+      set.fill.instanceMatrix.needsUpdate = true;
+      set.out.instanceMatrix.needsUpdate = true;
     }
     this.root.add(this.cloudsGroup);
     this._buildStormClouds();
@@ -3426,40 +3673,88 @@ export class FarmWorld {
       [ 3.1, 1.3, -0.3, 3.3, 2.7, 3.0]
     ];
 
+    // Все 14 грозовых туч используют единый шаблон -> 3 InstancedMesh (84 -> 3 draw calls, -96.4%!)
+    const stormTmpl = new THREE.Group();
+    for (const [ox, oy, oz, sx, sy, sz] of baseOffsets) {
+      const m = new THREE.Mesh(baseGeo, stormMat);
+      m.position.set(ox, oy, oz);
+      m.scale.set(sx, sy, sz);
+      stormTmpl.add(m);
+    }
+    for (const [ox, oy, oz, sx, sy, sz] of topOffsets) {
+      const m = new THREE.Mesh(topGeo, stormMat);
+      m.position.set(ox, oy, oz);
+      m.scale.set(sx, sy, sz);
+      stormTmpl.add(m);
+    }
+    mergeStaticGroupByMaterial(stormTmpl, { castShadowMinSize: 999, buildOutlineGeo: false, receiveShadow: false });
+    let stormMergedGeo = null;
+    stormTmpl.traverse((o) => { if (o.isMesh && !stormMergedGeo) stormMergedGeo = o.geometry; });
+
+    const streakTmpl = new THREE.Group();
+    for (let s = 0; s < 4; s++) {
+      const st = new THREE.Mesh(streakGeo, streakMat);
+      st.position.set((s - 1.5) * 2.8, -4.1 - (s % 2) * 0.9, ((s * 7) % 3 - 1) * 0.9);
+      st.rotation.z = -0.18;
+      streakTmpl.add(st);
+    }
+    mergeStaticGroupByMaterial(streakTmpl, { castShadowMinSize: 999, buildOutlineGeo: false, receiveShadow: false });
+    let streakMergedGeo = null;
+    streakTmpl.traverse((o) => { if (o.isMesh && !streakMergedGeo) streakMergedGeo = o.geometry; });
+
+    const stormInkMat = new THREE.MeshBasicMaterial({ color: 0x181e28, side: THREE.BackSide });
+    const stormFillInst = new THREE.InstancedMesh(stormMergedGeo, stormMat, 14);
+    const stormOutInst = new THREE.InstancedMesh(this._makeExtrudedOutlineGeo(stormMergedGeo, 0.125, false), stormInkMat, 14);
+    const stormStreakInst = new THREE.InstancedMesh(streakMergedGeo, streakMat, 14);
+    stormFillInst.frustumCulled = false;
+    stormOutInst.frustumCulled = false;
+    stormStreakInst.frustumCulled = false;
+    stormOutInst.visible = this.outlineMgr.enabled;
+    stormOutInst.renderOrder = -1;
+    this.outlineMgr.outlineMeshes.push(stormOutInst);
+
+    this._stormInst = {
+      fill: stormFillInst,
+      out: stormOutInst,
+      streaks: stormStreakInst,
+      tmpMat: new THREE.Matrix4(),
+      tmpPos: new THREE.Vector3(),
+      tmpQuat: new THREE.Quaternion(),
+      tmpScale: new THREE.Vector3(),
+      scFactor: 1.0,
+    };
+    this.stormCloudsGroup.add(stormFillInst, stormOutInst, stormStreakInst);
+
     for (let i = 0; i < 14; i++) {
-      const cloud = new THREE.Group();
-      for (const [ox, oy, oz, sx, sy, sz] of baseOffsets) {
-        const m = new THREE.Mesh(baseGeo, stormMat);
-        m.position.set(ox, oy, oz);
-        m.scale.set(sx, sy, sz);
-        cloud.add(m);
-      }
-      for (const [ox, oy, oz, sx, sy, sz] of topOffsets) {
-        const m = new THREE.Mesh(topGeo, stormMat);
-        m.position.set(ox, oy, oz);
-        m.scale.set(sx, sy, sz);
-        cloud.add(m);
-      }
-      mergeStaticGroupByMaterial(cloud, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
-      this.outlineMgr.addOutlineToGroup(cloud, 0.18, 0x181e28);
-      // Лёгкие штрихи дождя под тучей (без обводки)
-      for (let s = 0; s < 4; s++) {
-        const st = new THREE.Mesh(streakGeo, streakMat);
-        st.position.set((s - 1.5) * 2.8, -4.1 - (s % 2) * 0.9, ((s * 7) % 3 - 1) * 0.9);
-        st.rotation.z = -0.18;
-        st.userData.noOutline = true;
-        cloud.add(st);
-      }
       const angle = (i / 14) * Math.PI * 2 + 0.22;
       const dist = 32 + (i % 4) * 26;
       const scaleVar = 0.85 + (i % 3) * 0.16;
-      cloud.position.set(Math.cos(angle) * dist, 35 + (i % 3) * 6, Math.sin(angle) * dist);
-      cloud.scale.setScalar(scaleVar);
-      this.stormClouds.push({ group: cloud, speed: 1.25 + (i % 4) * 0.45, baseScale: scaleVar });
-      this.stormCloudsGroup.add(cloud);
+      const x = Math.cos(angle) * dist;
+      const y = 35 + (i % 3) * 6;
+      const z = Math.sin(angle) * dist;
+      this.stormClouds.push({ index: i, x, y, z, speed: 1.25 + (i % 4) * 0.45, baseScale: scaleVar });
     }
+    this._updateStormCloudMatrices(1.0);
     this.stormCloudsGroup.visible = false;
     this.root.add(this.stormCloudsGroup);
+  }
+
+  _updateStormCloudMatrices(scFactor = 1.0) {
+    const si = this._stormInst;
+    if (!si) return;
+    si.scFactor = scFactor;
+    for (let i = 0; i < this.stormClouds.length; i++) {
+      const c = this.stormClouds[i];
+      si.tmpPos.set(c.x, c.y, c.z);
+      si.tmpScale.setScalar(c.baseScale * scFactor);
+      si.tmpMat.compose(si.tmpPos, si.tmpQuat, si.tmpScale);
+      si.fill.setMatrixAt(c.index, si.tmpMat);
+      si.out.setMatrixAt(c.index, si.tmpMat);
+      si.streaks.setMatrixAt(c.index, si.tmpMat);
+    }
+    si.fill.instanceMatrix.needsUpdate = true;
+    si.out.instanceMatrix.needsUpdate = true;
+    si.streaks.instanceMatrix.needsUpdate = true;
   }
 
   setCloudsVisible(visible) {
@@ -3474,10 +3769,7 @@ export class FarmWorld {
     this.stormCloudsGroup.visible = allow && r > 0.08;
     if (this.stormCloudsGroup.visible) {
       const scFactor = Math.min(1, 0.25 + r * 0.75);
-      for (let i = 0; i < this.stormClouds.length; i++) {
-        const c = this.stormClouds[i];
-        c.group.scale.setScalar(c.baseScale * scFactor);
-      }
+      this._updateStormCloudMatrices(scFactor);
     }
   }
 
@@ -3787,7 +4079,29 @@ export class FarmWorld {
     if (sceneFog) lerpCol(k0.fog, k1.fog, sceneFog.color);
     this._applyWeatherSkyTint(sunLight, hemiLight, sceneFog);
     this._updateNightSky(eveningLevel, sunsetWarmth, h);
+    this._syncDuskGlow(eveningLevel);
     return { sunDir, sunsetWarmth, eveningLevel };
+  }
+
+  _syncDuskGlow(eveningLevel = 0) {
+    const e = Math.max(0, Math.min(1, Number(eveningLevel) || 0));
+    if (this._galleryLight) {
+      this._galleryLight.intensity = e * 4.8 + (this._galleryActive ? 1.2 : 0);
+    }
+    if (this._barnWarmLight) {
+      this._barnWarmLight.intensity = e * 5.4;
+    }
+    if (Array.isArray(this._barnWindowMats)) {
+      for (const m of this._barnWindowMats) {
+        if (m?.emissive) m.emissive.setHex(0xffa838);
+        if (typeof m?.emissiveIntensity === 'number') m.emissiveIntensity = e * 1.15;
+      }
+    }
+    if (Array.isArray(this._barnLampMats)) {
+      for (const m of this._barnLampMats) {
+        if (typeof m?.emissiveIntensity === 'number') m.emissiveIntensity = 0.38 + e * 1.45;
+      }
+    }
   }
 
   applyTimeOfDay(mode, sunLight, hemiLight, sceneFog) {
@@ -3807,6 +4121,7 @@ export class FarmWorld {
       ph.beamMat.opacity = this._eveningLevel * 0.20;
     }
     this._updateNightSky(this._eveningLevel, mode === 'sunset' ? 0.85 : 0.0, mode === 'evening' ? 22.5 : mode === 'sunset' ? 19.2 : 12.0);
+    this._syncDuskGlow(this._eveningLevel);
 
     if (mode === 'evening') {
       const sunDir = new THREE.Vector3(-0.62, 0.24, -0.76).normalize();
@@ -3976,7 +4291,7 @@ export class FarmWorld {
       });
     }
 
-    this.obstacles.push({ x: ax, z: az - 2.2, radius: 1.1 });
+    this.obstacles.push({ x: ax, z: az - 2.2, r: 1.1 });
 
     this.scene.add(g);
     this._apiaryGroup = g;
@@ -4082,13 +4397,24 @@ export class FarmWorld {
     }
     if (this.basketballHoop) this.basketballHoop.update(dt);
     if (this.shootingGallery) {
-      updateShootingGallery450(this.shootingGallery, dt, {
-        activeGame: Boolean(this._galleryActive),
-        speedMult: this._gallerySpeedMult || 1.0,
-        rushMode: Boolean(this._galleryRushMode)
-      });
+      if (this._galleryActive && !this.shootingGallery.visible) {
+        this.shootingGallery.visible = true;
+      }
+      if (this.shootingGallery.visible) {
+        if (this.galleryRing) this.galleryRing.material.opacity = 0.56 + Math.sin(elapsed * 2.6 + 1.1) * 0.16;
+        if (this.galleryTrophy?.group?.visible && this.galleryTrophy.halo?.visible) {
+          this.galleryTrophy.halo.rotation.y = elapsed * 2.2;
+          this.galleryTrophy.halo.position.y = 0.57 + Math.sin(elapsed * 3.0) * 0.025;
+        }
+        updateShootingGallery450(this.shootingGallery, dt, {
+          activeGame: Boolean(this._galleryActive),
+          speedMult: this._gallerySpeedMult || 1.0,
+          rushMode: Boolean(this._galleryRushMode),
+          eveningLevel: this._eveningLevel || 0
+        });
+      }
     }
-    if (this.barnDrumKit) {
+    if (this.barnDrumKit && (!this.barnMusicGroup || this.barnMusicGroup.visible)) {
       let anyDrumAnim = false;
       const t = this._drumAnimTimers;
       for (const key of Object.keys(t)) {
@@ -4375,19 +4701,29 @@ export class FarmWorld {
     if (this.barnRing) this.barnRing.scale.set(ringScale, ringScale, 1);
     if (this.radioRing) this.radioRing.scale.set(ringScale, ringScale, 1);
 
-    if (this.cloudsGroup.visible) {
+    if (this.cloudsGroup.visible && this._cloudInstSets) {
+      const m = this._cloudTmpMat;
       for (let i = 0; i < this.clouds.length; i++) {
         const c = this.clouds[i];
-        c.group.position.x += c.speed * dt;
-        if (c.group.position.x > 140) c.group.position.x = -140;
+        c.x += c.speed * dt;
+        if (c.x > 140) c.x = -140;
+        m.makeTranslation(c.x, c.y, c.z);
+        const set = this._cloudInstSets[c.variant];
+        set.fill.setMatrixAt(c.slot, m);
+        set.out.setMatrixAt(c.slot, m);
+      }
+      for (let v = 0; v < this._cloudInstSets.length; v++) {
+        this._cloudInstSets[v].fill.instanceMatrix.needsUpdate = true;
+        this._cloudInstSets[v].out.instanceMatrix.needsUpdate = true;
       }
     }
-    if (this.stormCloudsGroup.visible) {
+    if (this.stormCloudsGroup.visible && this._stormInst) {
       for (let i = 0; i < this.stormClouds.length; i++) {
         const c = this.stormClouds[i];
-        c.group.position.x += c.speed * dt;
-        if (c.group.position.x > 140) c.group.position.x = -140;
+        c.x += c.speed * dt;
+        if (c.x > 140) c.x = -140;
       }
+      this._updateStormCloudMatrices(this._stormInst.scFactor);
     }
   }
 
@@ -4546,7 +4882,58 @@ export class FarmWorld {
     this.outlineMgr.addOutlineToGroup(model, 0.022);
     this.barnRoot.add(model);
 
+    // Собираем материалы окон и фонарей амбара для тёплой подсветки в сумерках/ночью
+    this._barnWindowMats = [];
+    this._barnLampMats = [];
+    const seenBarnMats = new Set();
+    model.traverse((o) => {
+      if (!o.isMesh || !o.material) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const mat of mats) {
+        if (!mat || seenBarnMats.has(mat)) continue;
+        seenBarnMats.add(mat);
+        if (mat.userData?.isBarnWindowGlass) this._barnWindowMats.push(mat);
+        if (mat.userData?.isBarnLampGlow) this._barnLampMats.push(mat);
+      }
+    });
+    this._managedPointLights = this._managedPointLights.filter((pl) => pl.tag !== 'barnWarmLight');
+    this._barnWarmLight = null;
+    if (cleanStage >= 1) {
+      const bLight = new THREE.PointLight(0xffc96b, (this._eveningLevel || 0) * 5.4, 16, 1.7);
+      bLight.position.set(0, 3.6, 5.2);
+      this.barnRoot.add(bLight);
+      this._barnWarmLight = bLight;
+      const bp = HUB_STATIONS.barn.pos;
+      const maxD = this.isMobile ? 36 : 54;
+      this._managedPointLights.push({
+        tag: 'barnWarmLight',
+        light: bLight,
+        x: bp.x,
+        z: bp.z + 4.5,
+        maxDistSq: maxD * maxD
+      });
+    }
+    this._syncDuskGlow(this._eveningLevel || 0);
+
     const musicFloorY = cleanStage >= 1 ? 0.42 : 0.02;
+    this._distanceCulledGroups = this._distanceCulledGroups.filter((e) => e.tag !== 'barnMusicCorner');
+    this.barnMusicGroup = null;
+    const hasMusicCorner = cleanMods.includes('drum_kit') || cleanMods.includes('guitar_amp_set');
+    let musicGroup = null;
+    if (hasMusicCorner) {
+      musicGroup = new THREE.Group();
+      musicGroup.name = 'barnMusicCorner';
+      this.barnRoot.add(musicGroup);
+      this.barnMusicGroup = musicGroup;
+      const bp = HUB_STATIONS.barn.pos;
+      this._distanceCulledGroups.push({
+        tag: 'barnMusicCorner',
+        group: musicGroup,
+        x: bp.x + 3.9,
+        z: bp.z + 1.0,
+        maxDist: this.isMobile ? 46 : 68
+      });
+    }
 
     // Живая анимированная винтажная ударная установка (доступна без постройки амбара на этапе 0..4!)
     this.barnDrumKit = null;
@@ -4559,47 +4946,114 @@ export class FarmWorld {
         this._drumKitTextures,
         { activeSticks: this._drumKitSeated }
       );
-      kit.position.set(4.05, musicFloorY, 2.05);
+      // Статический батчинг установки: сохраняем все анимированные барабаны/тарелки/палочки, склеиваем стойки и корпуса (~1043 -> ~35 draw calls + тени!)
+      kit.updateMatrixWorld(true);
+      const ap = kit.userData?.animParts || {};
+      const nestedDyn = [ap.pedalBoardPivot, ap.beaterPivot, ap.restingSticks].filter((o) => o && o.isObject3D);
+      const nestedMeta = [];
+      for (const nd of nestedDyn) {
+        if (nd.parent && nd.parent !== kit) {
+          // Если родитель сам анимирован (например snare для restingSticks), временно отцепляем от него
+          const parentIsAnim = [ap.kickGroup, ap.snare, ap.rackTom, ap.midTom, ap.floorTom, ap.crash, ap.ride, ap.hhTop].includes(nd.parent);
+          if (parentIsAnim) {
+            nestedMeta.push({ obj: nd, parent: nd.parent });
+            nd.parent.remove(nd);
+          } else {
+            kit.attach(nd);
+          }
+        }
+      }
+      const topDynKeys = [
+        'kickGroup', 'pedalBoardPivot', 'beaterPivot', 'snare', 'rackTom', 'midTom', 'floorTom',
+        'crash', 'ride', 'hhTop', 'restingSticks', 'stickSnare', 'stickCymbal',
+        'kickRing', 'snareRing', 'crashRing'
+      ];
+      const detachedKit = [];
+      for (const dk of topDynKeys) {
+        const obj = ap[dk];
+        if (obj && obj.isObject3D && obj.parent === kit) {
+          kit.remove(obj);
+          detachedKit.push({ key: dk, obj });
+        }
+      }
+      mergeStaticGroupByMaterial(kit, { castShadowMinSize: 0.28, buildOutlineGeo: true });
+      const mergeableAnimKeys = new Set(['kickGroup', 'snare', 'rackTom', 'midTom', 'floorTom', 'crash', 'ride', 'hhTop', 'pedalBoardPivot', 'beaterPivot']);
+      for (const { key, obj } of detachedKit) {
+        if (mergeableAnimKeys.has(key)) {
+          mergeStaticGroupByMaterial(obj, { castShadowMinSize: 0.28, buildOutlineGeo: true });
+        }
+        kit.add(obj);
+      }
+      for (const { obj, parent } of nestedMeta) {
+        mergeStaticGroupByMaterial(obj, { castShadowMinSize: 0.99, buildOutlineGeo: true });
+        parent.add(obj);
+      }
+
+      kit.position.set(3.85, musicFloorY, 2.25);
       kit.rotation.y = -Math.PI * 0.62;
+      kit.scale.setScalar(1.28);
       this.outlineMgr.addOutlineToGroup(kit, 0.0085);
-      this.barnRoot.add(kit);
+      (musicGroup || this.barnRoot).add(kit);
       this.barnDrumKit = kit;
     }
 
     // Комплект «Усилитель HARVEST 100-G MK II + Telecaster на стойке» рядом с барабанами (этап 0..4)
     this.barnAmpStack = null;
     this.barnTelecaster = null;
+    this._ampBaseScale = 1.25;
     if (cleanMods.includes('guitar_amp_set')) {
       if (!this._ampTextures) {
         this._ampTextures = createAmpTextures440();
       }
       const amp = buildVintageAmpStack440((opts) => this._mat(opts), this._ampTextures);
-      amp.position.set(4.55, musicFloorY, -0.05);
+      // Батчинг стека (~816 -> ~18 draw calls, убираем 400 лишних теней с мелких ручек, сохраняем свечение ламп и ход динамиков)
+      const ampAnim = amp.userData?.animParts || {};
+      if (ampAnim.jewelMat) ampAnim.jewelMat.userData = { ...(ampAnim.jewelMat.userData || {}), noColorBatch: true };
+      if (ampAnim.tubeGlassMat) ampAnim.tubeGlassMat.userData = { ...(ampAnim.tubeGlassMat.userData || {}), noColorBatch: true };
+      if (ampAnim.ventGlowMat) ampAnim.ventGlowMat.userData = { ...(ampAnim.ventGlowMat.userData || {}), noColorBatch: true };
+      const detachedCones = [];
+      for (const sc of (ampAnim.speakerCones || [])) {
+        if (sc?.spk && sc.spk.parent === amp) {
+          amp.remove(sc.spk);
+          sc.spk.castShadow = false;
+          sc.spk.receiveShadow = false;
+          detachedCones.push(sc.spk);
+        }
+      }
+      mergeStaticGroupByMaterial(amp, { castShadowMinSize: 0.28, buildOutlineGeo: true });
+      for (const spk of detachedCones) amp.add(spk);
+
+      amp.position.set(4.55, musicFloorY, -0.35);
       amp.rotation.y = -Math.PI * 0.22;
+      amp.scale.setScalar(this._ampBaseScale);
       this.outlineMgr.addOutlineToGroup(amp, 0.009);
-      this.barnRoot.add(amp);
+      (musicGroup || this.barnRoot).add(amp);
       this.barnAmpStack = amp;
 
       if (!this._guitarTextures) {
         this._guitarTextures = createGuitarTextures440();
       }
       const tele = buildTelecasterOnStand440((opts) => this._mat(opts), this._guitarTextures);
-      tele.position.set(3.62, musicFloorY, -0.22);
+      // Телекастер полностью статичен (~284 -> ~10 draw calls + умные тени только с деки/грифа/стойки)
+      mergeStaticGroupByMaterial(tele, { castShadowMinSize: 0.25, buildOutlineGeo: true });
+      tele.position.set(3.35, musicFloorY, -0.45);
       tele.rotation.y = -Math.PI * 0.14;
+      tele.scale.setScalar(1.48);
       this.outlineMgr.addOutlineToGroup(tele, 0.007);
-      this.barnRoot.add(tele);
+      (musicGroup || this.barnRoot).add(tele);
       this.barnTelecaster = tele;
     }
   }
 
   updateAmpVisuals(dt, ampState = { playing: false, beatPulse: 0 }) {
-    if (!this.barnAmpStack) return;
+    if (!this.barnAmpStack || (this.barnMusicGroup && !this.barnMusicGroup.visible)) return;
     const playing = Boolean(ampState?.playing);
     const pulse = playing ? Math.max(0, Math.min(1, Number(ampState?.beatPulse) || 0)) : 0;
     applyAmpAnimPose(this.barnAmpStack, { playing, beatPulse: pulse });
-    const sx = 1 + pulse * 0.024;
-    const sy = 1 + pulse * 0.016;
-    const sz = 1 + pulse * 0.024;
+    const base = this._ampBaseScale || 1.25;
+    const sx = base * (1 + pulse * 0.024);
+    const sy = base * (1 + pulse * 0.016);
+    const sz = base * (1 + pulse * 0.024);
     const k = Math.min(1, dt * 18);
     this.barnAmpStack.scale.x += (sx - this.barnAmpStack.scale.x) * k;
     this.barnAmpStack.scale.y += (sy - this.barnAmpStack.scale.y) * k;
@@ -4630,21 +5084,22 @@ export class FarmWorld {
 
   getDrumKitSeatTransform() {
     const bp = HUB_STATIONS.barn.pos;
-    const lx = 4.05;
+    const lx = 3.85;
     const ly = this.barnStage >= 1 ? 0.42 : 0.02;
-    const lz = 2.05;
+    const lz = 2.25;
+    const sc = 1.28;
     const rotY = -Math.PI * 0.62;
     const c = Math.cos(rotY);
     const sn = Math.sin(rotY);
     const toWorld = (px, py, pz) => ({
-      x: bp.x + lx + px * c + pz * sn,
-      y: bp.y + ly + py,
-      z: bp.z + lz - px * sn + pz * c
+      x: bp.x + lx + (px * sc) * c + (pz * sc) * sn,
+      y: bp.y + ly + py * sc,
+      z: bp.z + lz - (px * sc) * sn + (pz * sc) * c
     });
-    // Позиция глаз сидящего барабанщика (достаточно высоко и чуть сзади, чтобы вся установка + педаль + тарелки были в кадре!)
-    const eye = toWorld(0.03, 1.62, -1.44);
+    // Позиция глаз сидящего барабанщика под масштаб 1.28 (вся установка + педаль + тарелки в кадре)
+    const eye = toWorld(0.03, 1.60, -1.44);
     const target = toWorld(0.02, 0.56, 0.14);
-    const exit = toWorld(0.0, 0.0, 1.60);
+    const exit = toWorld(0.0, 0.0, 1.65);
     const dx = target.x - eye.x;
     const dy = target.y - eye.y;
     const dz = target.z - eye.z;
@@ -4668,11 +5123,130 @@ export class FarmWorld {
     this._galleryTextures = createShootingGalleryTextures450();
     const st = HUB_STATIONS.shootingGallery;
     const grp = buildShootingGallery450((opts) => this._mat(opts), { gallery450: this._galleryTextures });
+
+    // Статический батчинг павильона тира (~1172 -> ~45 draw calls) + полноценные тени
+    grp.updateMatrixWorld(true);
+    const gd = grp.userData?.galleryData || {};
+    const detachedGallery = [];
+    for (const gObj of (gd.gears || [])) {
+      if (gObj && gObj.isObject3D) {
+        if (gObj.parent !== grp) grp.attach(gObj);
+        grp.remove(gObj);
+        detachedGallery.push({ kind: 'gear', obj: gObj });
+      }
+    }
+    for (const b of (gd.bulbs || [])) {
+      const bm = b?.mesh || b;
+      if (bm && bm.isObject3D && bm.parent === grp) {
+        grp.remove(bm);
+        bm.castShadow = false;
+        bm.receiveShadow = false;
+        detachedGallery.push({ kind: 'bulb', obj: bm });
+      }
+    }
+    for (const t of (gd.targets || [])) {
+      if (t?.pivot && t.pivot.parent === grp) {
+        grp.remove(t.pivot);
+        detachedGallery.push({ kind: 'target', obj: t.pivot, target: t });
+      }
+    }
+    if (gd.counterRifle && gd.counterRifle.parent === grp) {
+      grp.remove(gd.counterRifle);
+      detachedGallery.push({ kind: 'rifle', obj: gd.counterRifle });
+    }
+    if (gd.bellGroup && gd.bellGroup.parent === grp) {
+      grp.remove(gd.bellGroup);
+      detachedGallery.push({ kind: 'bell', obj: gd.bellGroup });
+    }
+
+    // Склеиваем весь статический корпус павильона и включаем тени на крупные элементы (>= 0.30 м)
+    mergeStaticGroupByMaterial(grp, { castShadowMinSize: 0.30, buildOutlineGeo: true, receiveShadow: true });
+
+    // Внутренний батчинг каждой мишени с сохранением galleryTargetIndex для точного raycast
+    for (const item of detachedGallery) {
+      if (item.kind === 'target') {
+        const t = item.target;
+        mergeStaticGroupByMaterial(t.meshGroup, { castShadowMinSize: 0.99, buildOutlineGeo: true, receiveShadow: true });
+        t.meshGroup.traverse((o) => {
+          if (o.isMesh && !o.userData?.isOutline) {
+            o.userData.galleryTargetIndex = t.index;
+          }
+        });
+      } else if (item.kind === 'rifle' || item.kind === 'bell') {
+        mergeStaticGroupByMaterial(item.obj, { castShadowMinSize: 0.99, buildOutlineGeo: true, receiveShadow: true });
+      }
+      grp.add(item.obj);
+    }
+
     grp.position.copy(st.pos);
     grp.rotation.y = st.rotY;
     this.outlineMgr.addOutlineToGroup(grp, 0.013);
     this.root.add(grp);
     this.shootingGallery = grp;
+    this._buildShootingGalleryTrophy(grp);
+    const gLight = new THREE.PointLight(0xffcf7a, (this._eveningLevel || 0) * 4.8, 14, 1.8);
+    gLight.position.set(0, 2.75, 0.35);
+    grp.add(gLight);
+    this._galleryLight = gLight;
+    const gMaxD = this.isMobile ? 34 : 52;
+    this._managedPointLights.push({
+      tag: 'galleryWarmLight',
+      light: gLight,
+      x: st.pos.x,
+      z: st.pos.z,
+      maxDistSq: gMaxD * gMaxD
+    });
+    this._distanceCulledGroups.push({
+      tag: 'shootingGallery',
+      group: grp,
+      x: st.pos.x,
+      z: st.pos.z,
+      maxDist: this.isMobile ? 50 : 72
+    });
+
+    // Ярмарочная площадка из брусчатки под тиром + дорожка к каменному двору хаба (чтобы тир не стоял на пашне)
+    const padMat = new THREE.MeshLambertMaterial({
+      map: this.textures?.cobblestone || null,
+      color: this.textures?.cobblestone ? 0xf4ecdd : 0xcbc2b2,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
+    });
+    const padGeo = new THREE.CircleGeometry(5.1, 28);
+    padGeo.rotateX(-Math.PI / 2);
+    const galleryPad = new THREE.Mesh(padGeo, padMat);
+    galleryPad.position.set(st.pos.x + 0.65, 0.017, st.pos.z - 0.65);
+    galleryPad.receiveShadow = true;
+    galleryPad.userData.noOutline = true;
+    galleryPad.userData.noShadow = true;
+    this.root.add(galleryPad);
+
+    const pathGeo = new THREE.PlaneGeometry(3.4, 6.2);
+    pathGeo.rotateX(-Math.PI / 2);
+    const galleryPath = new THREE.Mesh(pathGeo, padMat);
+    galleryPath.position.set(st.pos.x * 0.78, 0.016, st.pos.z * 0.78);
+    galleryPath.rotation.y = Math.atan2(-st.pos.x, -st.pos.z);
+    galleryPath.receiveShadow = true;
+    galleryPath.userData.noOutline = true;
+    galleryPath.userData.noShadow = true;
+    this.root.add(galleryPath);
+
+    // Золотистое кольцо взаимодействия перед прилавком тира
+    const gRingGeo = new THREE.RingGeometry(0.95, 1.18, 28);
+    const gRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffd166,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false
+    });
+    this.galleryRing = new THREE.Mesh(gRingGeo, gRingMat);
+    this.galleryRing.rotation.x = -Math.PI / 2;
+    this.galleryRing.position.set(st.interactPos.x, 0.045, st.interactPos.z);
+    this.galleryRing.userData.noOutline = true;
+    this.galleryRing.userData.noShadow = true;
+    this.root.add(this.galleryRing);
+    this._addContactShadow(this.root, 3.2, 2.2, 0.032, st.pos.x, st.pos.z);
 
     // Уютная тёплая подсветка внутри павильона тира
     const lamp = new THREE.PointLight(0xffcc6e, 0.7, 14, 1.7);
@@ -4691,6 +5265,84 @@ export class FarmWorld {
       hz: 1.48,
       rotY: st.rotY
     });
+  }
+
+  _buildShootingGalleryTrophy(galleryRoot) {
+    const tGrp = new THREE.Group();
+    tGrp.name = 'gallery_champion_trophy';
+    // Правый передний край прилавка тира (на виду у игрока!)
+    tGrp.position.set(1.62, 1.07, 1.15);
+    tGrp.visible = false;
+
+    const pedMat = this._mat({ color: 0x3b1f14 });
+    const velvetMat = this._mat({ color: 0x9b1c2c });
+    const cupMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      roughness: 0.24,
+      metalness: 0.82,
+      emissive: 0x5c3a00,
+      emissiveIntensity: 0.16
+    });
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: 0xfff3a1,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide
+    });
+
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.20, 0.12, 10), pedMat);
+    ped.position.y = 0.06;
+    const velvet = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.155, 0.025, 10), velvetMat);
+    velvet.position.y = 0.13;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.058, 0.14, 10), cupMat);
+    stem.position.y = 0.21;
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.055, 0.19, 12), cupMat);
+    bowl.position.y = 0.36;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.014, 6, 14), cupMat);
+    rim.rotation.x = Math.PI * 0.5;
+    rim.position.y = 0.455;
+    for (const sx of [-1, 1]) {
+      const h = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.012, 6, 10, Math.PI), cupMat);
+      h.position.set(sx * 0.125, 0.36, 0);
+      h.rotation.z = sx > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
+      tGrp.add(h);
+    }
+    const halo = new THREE.Mesh(new THREE.OctahedronGeometry(0.065, 0), haloMat);
+    halo.position.y = 0.57;
+    halo.userData.noOutline = true;
+    halo.userData.noShadow = true;
+
+    tGrp.add(ped, velvet, stem, bowl, rim, halo);
+    this.outlineMgr.addOutlineToGroup(tGrp, 0.008);
+    galleryRoot.add(tGrp);
+    this.galleryTrophy = { group: tGrp, cupMat, halo, tier: 'none' };
+  }
+
+  syncShootingGalleryTrophy(bestTier = 'none') {
+    const tr = this.galleryTrophy;
+    if (!tr) return;
+    tr.tier = bestTier || 'none';
+    if (!['bronze', 'silver', 'gold'].includes(tr.tier)) {
+      tr.group.visible = false;
+      return;
+    }
+    tr.group.visible = true;
+    if (tr.tier === 'gold') {
+      tr.cupMat.color.setHex(0xffd23f);
+      tr.cupMat.emissive.setHex(0x854d0e);
+      tr.cupMat.emissiveIntensity = 0.32;
+      tr.halo.visible = true;
+    } else if (tr.tier === 'silver') {
+      tr.cupMat.color.setHex(0xe2e8f0);
+      tr.cupMat.emissive.setHex(0x334155);
+      tr.cupMat.emissiveIntensity = 0.18;
+      tr.halo.visible = false;
+    } else {
+      tr.cupMat.color.setHex(0xd97742);
+      tr.cupMat.emissive.setHex(0x431407);
+      tr.cupMat.emissiveIntensity = 0.14;
+      tr.halo.visible = false;
+    }
   }
 
   setShootingGalleryActive(active, speedMult = 1.0, rushMode = false) {
@@ -4768,15 +5420,22 @@ export class FarmWorld {
     this.finaleGroup.visible = false;
     this.root.add(this.finaleGroup);
 
-    // 1. Кубок Золотой Жатвы v2 на каменном постаменте перед амбаром
+    // 1. Кубок Золотой Жатвы v2 на каменном постаменте перед амбаром (батчинг ~174 -> ~10 draw calls)
     this._finaleTrophy = buildGoldenTrophyModel(1);
-    this._finaleTrophy.group.position.set(-4.6, 0, -15.6);
-    this._finaleTrophy.group.rotation.y = 0.24;
-    enableShadowsRecursive(this._finaleTrophy.group, true, true);
-    this.outlineMgr.addOutlineToGroup(this._finaleTrophy.group, 0.02);
-    this.finaleGroup.add(this._finaleTrophy.group);
+    const ftRoot = this._finaleTrophy.group;
+    const ftCup = this._finaleTrophy.trophyGroup;
+    if (ftCup && ftCup.parent === ftRoot) ftRoot.remove(ftCup);
+    mergeStaticGroupByMaterial(ftRoot, { castShadowMinSize: 0.35, buildOutlineGeo: true, receiveShadow: true });
+    if (ftCup) {
+      mergeStaticGroupByMaterial(ftCup, { castShadowMinSize: 0.28, buildOutlineGeo: true, receiveShadow: true });
+      ftRoot.add(ftCup);
+    }
+    ftRoot.position.set(-4.6, 0, -15.6);
+    ftRoot.rotation.y = 0.24;
+    this.outlineMgr.addOutlineToGroup(ftRoot, 0.02);
+    this.finaleGroup.add(ftRoot);
 
-    // 2. Праздничные гирлянды с флажками и лампочками над двором (высоко над комбайном)
+    // 2. Праздничные гирлянды с флажками и лампочками над двором (батчинг ~304 -> ~6 draw calls)
     const bp = HUB_STATIONS.barn.pos;
     const bk = HUB_STATIONS.bakery.pos;
     const sh = HUB_STATIONS.shop.pos;
@@ -4786,16 +5445,28 @@ export class FarmWorld {
       { start: new THREE.Vector3(bk.x + 3.2, 5.3, bk.z + 1.8), end: new THREE.Vector3(sh.x - 3.2, 5.3, sh.z + 1.8), sag: 1.05 },
       { start: new THREE.Vector3(bp.x - 5.0, 5.6, bp.z + 5.4), end: new THREE.Vector3(bp.x + 5.0, 5.6, bp.z + 5.4), sag: 0.72 }
     ]);
-    this.outlineMgr.addOutlineToGroup(this._finaleGarlands.group, 0.016);
-    this.finaleGroup.add(this._finaleGarlands.group);
+    const fgRoot = this._finaleGarlands.group;
+    const fgFlags = this._finaleGarlands.flagsInst;
+    if (fgFlags && fgFlags.parent === fgRoot) fgRoot.remove(fgFlags);
+    mergeStaticGroupByMaterial(fgRoot, { castShadowMinSize: 999, buildOutlineGeo: true, receiveShadow: false });
+    if (fgFlags) fgRoot.add(fgFlags);
+    this.outlineMgr.addOutlineToGroup(fgRoot, 0.016);
+    this.finaleGroup.add(fgRoot);
 
-    // 3. Золотой флюгер-колос v3 на коньке купола амбара
+    // 3. Золотой флюгер-колос v3 на коньке купола амбара (батчинг ~136 -> ~8 draw calls)
     this._finaleWeathervane = buildGoldenWeathervaneModel();
-    this._finaleWeathervane.group.position.set(bp.x, 10.90, bp.z);
-    this._finaleWeathervane.group.scale.setScalar(0.95);
-    enableShadowsRecursive(this._finaleWeathervane.group, true, false);
-    this.outlineMgr.addOutlineToGroup(this._finaleWeathervane.group, 0.02);
-    this.finaleGroup.add(this._finaleWeathervane.group);
+    const fvRoot = this._finaleWeathervane.group;
+    const fvPivot = this._finaleWeathervane.vanePivot;
+    if (fvPivot && fvPivot.parent === fvRoot) fvRoot.remove(fvPivot);
+    mergeStaticGroupByMaterial(fvRoot, { castShadowMinSize: 0.35, buildOutlineGeo: true, receiveShadow: false });
+    if (fvPivot) {
+      mergeStaticGroupByMaterial(fvPivot, { castShadowMinSize: 0.30, buildOutlineGeo: true, receiveShadow: false });
+      fvRoot.add(fvPivot);
+    }
+    fvRoot.position.set(bp.x, 10.90, bp.z);
+    fvRoot.scale.setScalar(0.95);
+    this.outlineMgr.addOutlineToGroup(fvRoot, 0.02);
+    this.finaleGroup.add(fvRoot);
   }
 
   setFinaleState(active = false, seasonNumber = 1, celebrating = false) {
@@ -4965,6 +5636,22 @@ export class FarmWorld {
       // Передняя стена слева и справа от ворот (проём |lx| < 2.25 свободен)
       pushBox(bx - 4.15, bz + 5.0, 1.9, 0.35);
       pushBox(bx + 4.15, bz + 5.0, 1.9, 0.35);
+    }
+
+    // Мягкие внутренние коллайдеры мебели и музыкального уголка в амбаре
+    const bxI = HUB_STATIONS.barn.pos.x;
+    const bzI = HUB_STATIONS.barn.pos.z;
+    if (this.barnStage >= 2) {
+      pushOut(bxI - 4.5, bzI + 1.0, 0.90);
+    }
+    if (this.barnDrumKit && !this._drumKitSeated) {
+      pushOut(bxI + 3.85, bzI + 2.25, 0.85);
+    }
+    if (this.barnAmpStack) {
+      pushOut(bxI + 4.55, bzI - 0.35, 0.62);
+    }
+    if (this.barnTelecaster) {
+      pushOut(bxI + 3.35, bzI - 0.45, 0.38);
     }
   }
 }

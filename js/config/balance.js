@@ -129,6 +129,38 @@ export const ACHIEVEMENTS = [
     description: 'Испечь 10 Рыбных пирогов в пекарне.',
     reward: 480,
     check: (s) => (s.stats?.fishPiesBaked || 0) >= 10
+  },
+  {
+    id: 'gallery_first_prize',
+    title: 'Ярмарочный стрелок',
+    description: 'Заработать любой приз в тире «Меткий колос» (180+ очков).',
+    reward: 150,
+    check: (s) => ['bronze', 'silver', 'gold'].includes(s.shootingGallery?.bestTier)
+  },
+  {
+    id: 'gallery_sharpshooter',
+    title: 'Снайпер урожая',
+    description: 'Выбить серию из 8 попаданий подряд в тире.',
+    reward: 320,
+    check: (s) => (s.shootingGallery?.bestStreak || 0) >= 8
+  },
+  {
+    id: 'gallery_gold_champ',
+    title: 'Золотой стрелок',
+    description: 'Взять «Золотой приз» (500+ очков) в тире «Меткий колос».',
+    reward: 650,
+    check: (s) => s.shootingGallery?.bestTier === 'gold'
+  },
+  {
+    id: 'barn_rocker',
+    title: 'Рок-фермер',
+    description: 'Собрать музыкальный уголок в амбаре и сыграть на барабанах или запустить трек.',
+    reward: 400,
+    check: (s) => {
+      const mods = Array.isArray(s.barn?.modules) ? s.barn.modules : [];
+      const hasMusic = mods.includes('drum_kit') && mods.includes('guitar_amp_set');
+      return hasMusic && ((s.stats?.drumHits || 0) >= 8 || (s.stats?.ampTracksPlayed || 0) >= 1);
+    }
   }
 ];
 
@@ -781,14 +813,51 @@ export function generateBakeryOrder(orderIndex = 0, upgrades = {}, equippedToolI
   };
 }
 
-export function generateUrgentOrder(streak = 0, upgrades = {}, equippedToolId = 'rusty_scythe') {
+export function generateUrgentOrder(streak = 0, upgrades = {}, equippedToolId = 'rusty_scythe', opts = {}) {
   const tool = getToolById(equippedToolId);
   const breadPrice = getBreadSellPrice(upgrades);
   const scale = 1 + tool.tier * 0.9 + Math.min(2.5, streak * 0.28);
   const streakMult = 1 + Math.min(0.4, streak * 0.1);
-  const pick = Math.floor(Math.random() * 2);
 
-  if (pick === 0) {
+  const pool = ['sell_bread', 'harvest_wheat', 'gallery_prize'];
+  if (opts?.hasApiary) pool.push('honey_harvest');
+  const chosen = opts?.forceType && pool.includes(opts.forceType)
+    ? opts.forceType
+    : pool[Math.floor(Math.random() * pool.length)];
+
+  if (chosen === 'gallery_prize') {
+    const durationSec = 240; // 4 минуты
+    const reward = Math.round((240 + tool.tier * 95) * streakMult);
+    return {
+      id: `urgent_${Date.now()}`,
+      type: 'gallery_prize',
+      title: 'Срочно: выиграй приз в Ярмарочном тире',
+      target: 1,
+      progress: 0,
+      reward,
+      timeLeft: durationSec,
+      durationSec
+    };
+  }
+
+  if (chosen === 'honey_harvest') {
+    const hiveCount = Math.max(1, Math.floor(Number(opts?.hiveCount) || 1));
+    const target = Math.min(2, hiveCount);
+    const durationSec = 360; // 6 минут
+    const reward = Math.round((target * 220 + tool.tier * 75) * streakMult);
+    return {
+      id: `urgent_${Date.now()}`,
+      type: 'honey_harvest',
+      title: target === 1 ? 'Срочно: собери 1 банку мёда на пасеке' : `Срочно: собери ${target} банки мёда на пасеке`,
+      target,
+      progress: 0,
+      reward,
+      timeLeft: durationSec,
+      durationSec
+    };
+  }
+
+  if (chosen === 'sell_bread') {
     const target = Math.max(55, Math.round(60 * scale));
     const durationSec = Math.min(540, 390 + tool.tier * 25); // 6.5–9 минут
     const reward = Math.round((target * breadPrice * 0.34 + 120) * streakMult);
@@ -1070,8 +1139,20 @@ export const SHOOTING_GALLERY_CONFIG = {
     { id: 'gold', name: 'Золотой приз', minScore: 500, rewardCoins: 600, bonusMaterial: true },
     { id: 'silver', name: 'Серебряный приз', minScore: 320, rewardCoins: 280, bonusMaterial: false },
     { id: 'bronze', name: 'Бронзовый приз', minScore: 180, rewardCoins: 120, bonusMaterial: false }
+  ],
+  rifleUpgrades: [
+    { level: 0, name: 'Стандартная пружина', cost: 0, cooldownSec: 0.24, scoreMult: 1.00, recoilMult: 1.00, desc: 'Базовое пробочное ружьё «ЯРМАРКА-72»' },
+    { level: 1, name: 'Смазанный затвор', cost: 350, cooldownSec: 0.17, scoreMult: 1.06, recoilMult: 0.90, desc: 'Перезарядка 0.17с · +6% к очкам' },
+    { level: 2, name: 'Латунный ствол', cost: 900, cooldownSec: 0.12, scoreMult: 1.14, recoilMult: 0.80, desc: 'Перезарядка 0.12с · +14% к очкам' },
+    { level: 3, name: 'Золотая пружина PRO', cost: 1800, cooldownSec: 0.08, scoreMult: 1.22, recoilMult: 0.68, desc: 'Перезарядка 0.08с · +22% к очкам' }
   ]
 };
+
+export function getShootingGalleryRifleSpec(level = 0) {
+  const arr = SHOOTING_GALLERY_CONFIG.rifleUpgrades;
+  const idx = Math.max(0, Math.min(arr.length - 1, Math.floor(Number(level) || 0)));
+  return arr[idx];
+}
 
 export function getShootingGalleryTier(score) {
   const s = Math.max(0, Math.floor(Number(score) || 0));

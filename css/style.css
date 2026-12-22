@@ -1603,6 +1603,29 @@ html, body, button, input, select, textarea {
   }
 }
 
+@media (max-height: 410px) {
+  .hud-top-bar { gap: 2px; }
+  .hud-pill { height: 24px; padding: 1.5px 6px; font-size: 11px; }
+  .compass-pill { height: 24px; padding: 1.5px 6px; font-size: 10px; }
+  .icon-btn { width: 25px; height: 25px; }
+  .goal-pill,
+  .order-pill,
+  .urgent-order-pill {
+    font-size: 9.5px;
+    padding: 1.5px 6px;
+    max-width: min(215px, 38vw);
+  }
+  .market-pill,
+  .bakery-status-pill,
+  .coop-hud-pill,
+  .combo-pill,
+  .sector-pill,
+  .perf-chip {
+    font-size: 9.5px;
+    padding: 1px 5px;
+  }
+}
+
 
 /* === v2.3.0: Живой пружинистый UI, Дневник фермера, масштаб HUD, круиз и плавный возврат === */
 #hud {

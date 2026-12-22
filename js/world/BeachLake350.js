@@ -2620,6 +2620,7 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
   const floatingLilies = [];
   for (const [fx, fz, sc, hasFl, pMat, rotY] of lilyConfigs) {
     const pad = buildWaterLilyMesh(lilyTexMat, pMat, flowerGoldMat, sc, hasFl);
+    mergeStaticGroupByMaterial(pad, { castShadowMinSize: 999, buildOutlineGeo: false, receiveShadow: false });
     pad.position.set(fx, 0.09, fz);
     pad.rotation.y = rotY;
     lakeGroup.add(pad);
@@ -2674,14 +2675,24 @@ export function buildBeachAndLake350(makeMat, textures300, outlineMgr, LAKE_ZONE
     pierPilingCollars.push({ mesh: colMesh, ph: i * 1.1 });
   }
 
-  // Одобренный детализированный фонарный столб на краю пирса!
+  // Одобренный детализированный фонарный столб на краю пирса (сбатченный без потери покачивания фонаря)!
   const pierLantern = buildPierLanternPost350();
+  const hangingLantern = pierLantern.userData.hangingLantern || null;
+  pierLantern.updateMatrixWorld(true);
+  if (hangingLantern) {
+    if (hangingLantern.parent !== pierLantern) pierLantern.attach(hangingLantern);
+    pierLantern.remove(hangingLantern);
+  }
+  mergeStaticGroupByMaterial(pierLantern, { castShadowMinSize: 0.35, buildOutlineGeo: true });
+  if (hangingLantern) {
+    mergeStaticGroupByMaterial(hangingLantern, { castShadowMinSize: 0.99, buildOutlineGeo: true });
+    pierLantern.add(hangingLantern);
+  }
   pierLantern.position.set(-2.15, 0.14, -2.0);
   pierLantern.rotation.y = 0.45;
   pierLantern.scale.setScalar(0.76);
   outlineMgr.addOutlineToGroup(pierLantern, 0.018);
   pierGroup.add(pierLantern);
-  const hangingLantern = pierLantern.userData.hangingLantern || null;
 
   const pierLight = new THREE.PointLight(0xffcf70, 1.5, 16, 1.5);
   pierLight.position.set(-1.55, 2.55, -1.75);

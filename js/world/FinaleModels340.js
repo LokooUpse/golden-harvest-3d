@@ -551,7 +551,8 @@ export function buildFestiveGarlandsModel(spans = []) {
   const socketGeo = new THREE.CylinderGeometry(0.032, 0.038, 0.05, 7);
   const clipGeo = new THREE.BoxGeometry(0.035, 0.08, 0.05);
 
-  const flags = [];
+  bulbMat.userData = { ...(bulbMat.userData || {}), noColorBatch: true };
+  const flagEntries = [];
   let globalFlagIdx = 0;
 
   for (const span of spans) {
@@ -577,13 +578,13 @@ export function buildFestiveGarlandsModel(spans = []) {
     for (let i = 0; i < nFlags; i++) {
       const u = (i + 0.5) / nFlags;
       const pos = curve.getPoint(u);
-
-      const fMesh = new THREE.Mesh(flagGeo, flagMats[globalFlagIdx % flagMats.length]);
-      fMesh.position.copy(pos);
-      fMesh.rotation.y = -yaw;
-      fMesh.userData.phase = globalFlagIdx * 0.72;
-      root.add(fMesh);
-      flags.push(fMesh);
+      const srcMat = flagMats[globalFlagIdx % flagMats.length];
+      flagEntries.push({
+        pos: pos.clone(),
+        yaw: -yaw,
+        phase: globalFlagIdx * 0.72,
+        color: srcMat.color ? srcMat.color.clone() : new THREE.Color(0xf6c133)
+      });
       globalFlagIdx++;
 
       // Прищепка
@@ -606,17 +607,42 @@ export function buildFestiveGarlandsModel(spans = []) {
     }
   }
 
+  // Один InstancedMesh для всех праздничных флажков (304 -> ~5 draw calls с сохранением колыхания на ветру!)
+  const flagInstMat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+  const flagsInst = new THREE.InstancedMesh(flagGeo, flagInstMat, Math.max(1, flagEntries.length));
+  flagsInst.frustumCulled = false;
+  flagsInst.userData.noOutline = true;
+  const _dummy = new THREE.Object3D();
+  for (let i = 0; i < flagEntries.length; i++) {
+    const f = flagEntries[i];
+    _dummy.position.copy(f.pos);
+    _dummy.rotation.set(0, f.yaw, 0);
+    _dummy.scale.set(1, 1, 1);
+    _dummy.updateMatrix();
+    flagsInst.setMatrixAt(i, _dummy.matrix);
+    flagsInst.setColorAt(i, f.color);
+  }
+  flagsInst.instanceMatrix.needsUpdate = true;
+  if (flagsInst.instanceColor) flagsInst.instanceColor.needsUpdate = true;
+  root.add(flagsInst);
+
   return {
     group: root,
-    flags,
+    flags: flagEntries,
+    flagsInst,
     bulbMat,
     update(elapsed, eveningLevel = 0, celebrationBoost = false) {
       const glow = celebrationBoost ? 1.85 : (0.55 + eveningLevel * 1.25);
       bulbMat.emissiveIntensity = glow;
-      for (let i = 0; i < flags.length; i++) {
-        const f = flags[i];
-        f.rotation.x = Math.sin(elapsed * 2.1 + f.userData.phase) * 0.16;
+      for (let i = 0; i < flagEntries.length; i++) {
+        const f = flagEntries[i];
+        _dummy.position.copy(f.pos);
+        _dummy.rotation.set(Math.sin(elapsed * 2.1 + f.phase) * 0.16, f.yaw, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        flagsInst.setMatrixAt(i, _dummy.matrix);
       }
+      flagsInst.instanceMatrix.needsUpdate = true;
     }
   };
 }

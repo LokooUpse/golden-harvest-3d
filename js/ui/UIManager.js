@@ -38,6 +38,7 @@ import {
   BARN_STAGES,
   BARN_MODULES,
   SHOOTING_GALLERY_CONFIG,
+  getShootingGalleryRifleSpec,
   getSeasonUnlockSummary,
   FISH_SPECIES,
   FISHING_ROD_PRICE,
@@ -156,6 +157,7 @@ export class UIManager {
   }
 
   _hydrateStaticIcons() {
+    this._initFullscreenButton();
     document.querySelectorAll('.ico-slot[data-icon]').forEach((slot) => {
       slot.innerHTML = iconHtml(slot.dataset.icon);
     });
@@ -667,9 +669,13 @@ export class UIManager {
     }
 
     const order = state.activeOrder;
-    const orderTxt = (!goalTxt && order)
-      ? `Заказ ${Math.floor(order.progress)}/${order.target}: ${order.title} (+${order.reward})`
-      : '';
+    let orderTxt = '';
+    if (!goalTxt && order) {
+      const compactTitle = String(order.title || '')
+        .replace(/^(Собери|Скоси|Продай|Испеки|Поймай|Сдай|Доставь)\s+\d+\s+/i, '')
+        .trim();
+      orderTxt = `Заказ ${Math.floor(order.progress)}/${order.target} · ${compactTitle || order.title} · +${order.reward}`;
+    }
     if (this._cache.orderTxt !== orderTxt) {
       this._cache.orderTxt = orderTxt;
       this.el.orderPill.textContent = orderTxt;
@@ -682,8 +688,15 @@ export class UIManager {
       const tSec = Math.max(0, Math.ceil(urg.timeLeft || 0));
       const mm = Math.floor(tSec / 60);
       const ss = String(tSec % 60).padStart(2, '0');
-      const streakPart = (state.orderStreak || 0) > 0 ? ` · Серия ${state.orderStreak}` : '';
-      const cleanTitle = String(urg.title || '').replace(/^Срочно:\s*/i, ''); urgentTxt = `Срочно ${mm}:${ss} · ${Math.floor(urg.progress)}/${urg.target} (${cleanTitle}, +${urg.reward}${streakPart})`;
+      const streakPart = (state.orderStreak || 0) > 0 ? ` · ×${state.orderStreak}` : '';
+      const shortLabels = {
+        sell_bread: 'выпечки',
+        harvest_wheat: 'пшеницы',
+        gallery_prize: 'приз в тире',
+        honey_harvest: 'мёда'
+      };
+      const shortLbl = shortLabels[urg.type] || String(urg.title || '').replace(/^Срочно:\s*/i, '').replace(/^(Продай|Скоси|Собери)\s+\d+\s+/i, '');
+      urgentTxt = `Срочно ${mm}:${ss} · ${Math.floor(urg.progress)}/${urg.target} ${shortLbl} · +${urg.reward}${streakPart}`;
     }
     if (this._cache.urgentTxt !== urgentTxt) {
       this._cache.urgentTxt = urgentTxt;
@@ -2313,6 +2326,60 @@ export class UIManager {
           border: 2.5px solid #1b120b; border-radius: 12px; padding: 10px 14px; margin-bottom: 12px;
           text-align: center; color: #2b1d12;
         }
+        .gallery-coop-board {
+          background: #fff8e6;
+          border: 2px solid #2b1d12;
+          border-radius: 12px;
+          padding: 8px 11px;
+          margin-bottom: 10px;
+        }
+        .gallery-coop-board.hidden { display: none !important; }
+        .gallery-coop-title {
+          font-size: 12px;
+          font-weight: 900;
+          color: #5c422c;
+          text-transform: uppercase;
+          letter-spacing: 0.4px;
+          margin-bottom: 6px;
+        }
+        .gallery-coop-list {
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+        }
+        .gallery-coop-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 4px 8px;
+          border-radius: 8px;
+          background: #f5e9cd;
+          font-size: 12.5px;
+          font-weight: 700;
+          color: #2b1d12;
+        }
+        .gallery-coop-row.is-self {
+          background: #fde68a;
+          border: 1.5px solid #b45309;
+        }
+        .gallery-coop-rank { font-weight: 900; color: #7c4a1d; min-width: 22px; }
+        .gallery-coop-name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .gallery-coop-score { font-weight: 900; color: #2b1d12; }
+        .gallery-coop-medal {
+          width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid #2b1d12; flex-shrink: 0;
+        }
+        .gallery-coop-medal.gold { background: #facc15; }
+        .gallery-coop-medal.silver { background: #cbd5e1; }
+        .gallery-coop-medal.bronze { background: #d97706; }
+        .gallery-upgrade-box {
+          display: flex; align-items: center; justify-content: space-between; gap: 10px;
+          background: #efe2c4; border: 2px solid #2b1d12; border-radius: 11px;
+          padding: 8px 11px; margin-bottom: 10px; color: #2b1d12;
+        }
+        .gallery-upgrade-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+        .gallery-upgrade-name { font-size: 12.5px; font-weight: 900; color: #2b1d12; }
+        .gallery-upgrade-desc { font-size: 11px; font-weight: 700; color: #5c422c; }
         .gallery-result-title { font-weight: 900; font-size: 17px; margin-bottom: 4px; }
         .gallery-result-sub { font-size: 13px; font-weight: 700; color: #5c3b1e; }
         #gallery-hud {
@@ -2405,6 +2472,67 @@ export class UIManager {
           0% { opacity: 0; transform: scale(0.88); }
           100% { opacity: 1; transform: scale(1); }
         }
+        /* Компактный ландшафтный HUD тира для телефонов (20:9): разносим по углам, центр и мишени 100% свободны */
+        @media (max-height: 480px), (max-width: 860px) {
+          .gallery-hud-wrap {
+            top: max(5px, env(safe-area-inset-top));
+            left: max(8px, env(safe-area-inset-left));
+            right: auto;
+            transform: none;
+            align-items: flex-start;
+            gap: 3px;
+          }
+          .gallery-hud-bar {
+            padding: 3px 8px;
+            gap: 7px;
+            border-radius: 10px;
+            border-width: 2px;
+            box-shadow: 0 2px 0 #160c07;
+          }
+          .gallery-hud-stat { min-width: 40px; }
+          .gallery-hud-lbl { font-size: 8px; letter-spacing: 0.2px; }
+          .gallery-hud-val { font-size: 14px; }
+          .gallery-hud-combo { padding: 1.5px 6px; font-size: 11px; border-width: 1.5px; }
+          #btn-exit-gallery {
+            position: fixed;
+            top: max(5px, env(safe-area-inset-top));
+            right: max(8px, env(safe-area-inset-right));
+            padding: 4px 10px;
+            height: 28px;
+            font-size: 11px;
+            z-index: 48;
+            pointer-events: auto;
+          }
+          .gallery-tier-bar {
+            width: 168px;
+            padding: 2px 6px;
+            gap: 5px;
+            border-width: 1.5px;
+            box-shadow: 0 2px 0 rgba(22,12,7,0.7);
+          }
+          .gallery-tier-track { height: 5px; }
+          .gallery-tier-lbl { font-size: 8.5px; }
+          .gallery-rush-banner {
+            position: fixed;
+            top: calc(max(5px, env(safe-area-inset-top)) + 32px);
+            right: max(8px, env(safe-area-inset-right));
+            padding: 2px 8px;
+            font-size: 9.5px;
+            letter-spacing: 0.3px;
+            border-width: 1.5px;
+            box-shadow: 0 2px 0 #160c07;
+          }
+          .gallery-rush-banner svg { width: 11px; height: 11px; }
+          #gallery-reticle { width: 38px; height: 38px; }
+          #gallery-reticle svg { width: 38px; height: 38px; }
+          .gallery-card { max-height: 92dvh; overflow-y: auto; }
+          .gallery-stats-bar { padding: 6px 10px; font-size: 11.5px; margin-bottom: 7px; }
+          .gallery-prizes { gap: 4px; margin-bottom: 8px; }
+          .gallery-prize-row { padding: 5px 9px; font-size: 11.5px; }
+          .gallery-result-box { padding: 7px 10px; margin-bottom: 8px; }
+          .gallery-result-title { font-size: 15px; }
+          .gallery-result-sub { font-size: 11.5px; }
+        }
       `;
       document.head.appendChild(st);
     }
@@ -2442,6 +2570,17 @@ export class UIManager {
               Сбивай уточек (+30), золотого петушка (+75), крота (+50), ворон (+20) и тыквы (+15) за 35 сек.
               Попадания подряд дают комбо до ×4! Не стреляй по табличке с котиком (-25).
             </p>
+            <div id="gallery-upgrade-box" class="gallery-upgrade-box">
+              <div class="gallery-upgrade-info">
+                <span id="gallery-rifle-name" class="gallery-upgrade-name">Ружьё: Ур. 0</span>
+                <span id="gallery-rifle-desc" class="gallery-upgrade-desc"></span>
+              </div>
+              <button id="btn-upgrade-rifle" class="cartoon-btn small-btn" type="button" style="white-space:nowrap;">Улучшить</button>
+            </div>
+            <div id="gallery-coop-board" class="gallery-coop-board hidden">
+              <div class="gallery-coop-title">Рекорды комнаты (Кооп)</div>
+              <div id="gallery-coop-list" class="gallery-coop-list"></div>
+            </div>
             <button id="btn-start-gallery" class="cartoon-btn primary-btn" type="button" style="width:100%;">Начать раунд · 40 монет</button>
           </div>
         </div>
@@ -2453,6 +2592,7 @@ export class UIManager {
       });
       modal.querySelector('#btn-close-gallery')?.addEventListener('click', () => this.cb.onCloseModals?.());
       modal.querySelector('#btn-start-gallery')?.addEventListener('click', () => this.cb.onStartShootingGallery?.());
+      modal.querySelector('#btn-upgrade-rifle')?.addEventListener('click', () => this.cb.onUpgradeGalleryRifle?.());
     }
 
     if (!document.getElementById('gallery-hud')) {
@@ -2620,7 +2760,7 @@ export class UIManager {
     }
   }
 
-  renderGalleryModal(state, lastResult = null) {
+  renderGalleryModal(state, lastResult = null, coopBoard = null) {
     const modal = this.el.galleryModal;
     if (!modal || !state) return;
     const sg = state.shootingGallery || { bestScore: 0, roundsPlayed: 0, bestAccuracy: 0, bestStreak: 0 };
@@ -2650,6 +2790,25 @@ export class UIManager {
       row.classList.toggle('achieved', Boolean(lastResult?.tier && row.dataset.tier === lastResult.tier.id));
     });
 
+    const rifleLvl = Math.max(0, Math.floor(Number(sg.rifleLevel) || 0));
+    const maxLvl = SHOOTING_GALLERY_CONFIG.rifleUpgrades.length - 1;
+    const curSpec = getShootingGalleryRifleSpec(rifleLvl);
+    const rifleNameEl = modal.querySelector('#gallery-rifle-name');
+    const rifleDescEl = modal.querySelector('#gallery-rifle-desc');
+    const upgBtn = modal.querySelector('#btn-upgrade-rifle');
+    if (rifleNameEl) rifleNameEl.textContent = `Ружьё Ур. ${rifleLvl}/${maxLvl}: ${curSpec.name}`;
+    if (rifleDescEl) rifleDescEl.textContent = curSpec.desc;
+    if (upgBtn) {
+      if (rifleLvl >= maxLvl) {
+        upgBtn.textContent = 'МАКС';
+        upgBtn.disabled = true;
+      } else {
+        const nextSpec = getShootingGalleryRifleSpec(rifleLvl + 1);
+        upgBtn.textContent = `Улучшить · ${nextSpec.cost}`;
+        upgBtn.disabled = (state.coins || 0) < nextSpec.cost;
+      }
+    }
+
     if (resBox && resTitle && resSub) {
       if (lastResult) {
         resBox.classList.remove('hidden', 'stamp');
@@ -2665,6 +2824,38 @@ export class UIManager {
           : `${statTxt} · Набери 180+ очков для приза!`;
       } else {
         resBox.classList.add('hidden');
+      }
+    }
+
+    const coopBox = modal.querySelector('#gallery-coop-board');
+    const coopList = modal.querySelector('#gallery-coop-list');
+    if (coopBox && coopList) {
+      if (Array.isArray(coopBoard) && coopBoard.length > 0) {
+        coopBox.classList.remove('hidden');
+        coopList.innerHTML = '';
+        coopBoard.slice(0, 6).forEach((entry, idx) => {
+          const row = document.createElement('div');
+          row.className = `gallery-coop-row${entry.isSelf ? ' is-self' : ''}`;
+          const rankSpan = document.createElement('span');
+          rankSpan.className = 'gallery-coop-rank';
+          rankSpan.textContent = `#${idx + 1}`;
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'gallery-coop-name';
+          nameSpan.textContent = `${entry.name || 'Фермер'}${entry.isSelf ? ' (Вы)' : ''}`;
+          const scoreSpan = document.createElement('span');
+          scoreSpan.className = 'gallery-coop-score';
+          scoreSpan.textContent = `${(entry.bestScore || 0).toLocaleString('ru-RU')} очк.`;
+          row.append(rankSpan, nameSpan);
+          if (entry.tierId === 'gold' || entry.tierId === 'silver' || entry.tierId === 'bronze') {
+            const medal = document.createElement('span');
+            medal.className = `gallery-coop-medal ${entry.tierId}`;
+            row.appendChild(medal);
+          }
+          row.appendChild(scoreSpan);
+          coopList.appendChild(row);
+        });
+      } else {
+        coopBox.classList.add('hidden');
       }
     }
   }
@@ -2961,6 +3152,48 @@ export class UIManager {
     }
   }
 
+  _initFullscreenButton() {
+    const btn = document.getElementById('btn-hud-fullscreen');
+    if (!btn || typeof document === 'undefined') return;
+    const docEl = document.documentElement;
+    const canFs = Boolean(
+      document.fullscreenEnabled ||
+      document.webkitFullscreenEnabled ||
+      docEl?.requestFullscreen ||
+      docEl?.webkitRequestFullscreen
+    );
+    if (!canFs) return;
+    btn.classList.remove('hidden');
+
+    const expandSvg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2b1b12" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/></svg>';
+    const collapseSvg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2b1b12" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4v5H4"/><path d="M15 4v5h5"/><path d="M9 20v-5H4"/><path d="M15 20v-5h5"/></svg>';
+
+    const syncIcon = () => {
+      const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      btn.innerHTML = isFs ? collapseSvg : expandSvg;
+      btn.title = isFs ? 'Выйти из полноэкранного режима' : 'На весь экран';
+      btn.setAttribute('aria-label', btn.title);
+      btn.classList.toggle('is-fullscreen', isFs);
+    };
+    syncIcon();
+
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      try {
+        if (isFs) {
+          const p = document.exitFullscreen?.() || document.webkitExitFullscreen?.();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } else {
+          const p = docEl.requestFullscreen?.({ navigationUI: 'hide' }) || docEl.webkitRequestFullscreen?.();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        }
+      } catch {}
+    });
+    document.addEventListener('fullscreenchange', syncIcon);
+    document.addEventListener('webkitfullscreenchange', syncIcon);
+  }
+
   ensureDrumKitHud() {
     if (this._drumHud) return this._drumHud;
     if (typeof document === 'undefined') return null;
@@ -3122,6 +3355,63 @@ export class UIManager {
             padding: 6px 12px;
           }
         }
+        .drumkit-amp-mini {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          background: linear-gradient(180deg, #2b1d14 0%, #1c120b 100%);
+          color: #fff3d6;
+          border: 2.5px solid #22140c;
+          border-radius: 999px;
+          padding: 4px 8px 4px 10px;
+          box-shadow: 0 3px 0 #22140c;
+          pointer-events: auto;
+          max-width: min(44vw, 290px);
+        }
+        .drumkit-amp-mini.hidden { display: none !important; }
+        .drumkit-amp-led {
+          width: 8px;
+          height: 8px;
+          border-radius: 50%;
+          background: #5a4332;
+          border: 1.5px solid #0f0906;
+          flex-shrink: 0;
+        }
+        .drumkit-amp-led.on {
+          background: #ef4444;
+          box-shadow: 0 0 8px #ff5a36;
+        }
+        .drumkit-amp-track {
+          font-size: 12px;
+          font-weight: 800;
+          color: #ffe8b0;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          max-width: 145px;
+        }
+        .drumkit-amp-btn {
+          width: 28px;
+          height: 28px;
+          border-radius: 50%;
+          border: 2px solid #22140c;
+          background: #f5b942;
+          color: #22140c;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          padding: 0;
+          flex-shrink: 0;
+          box-shadow: 0 2px 0 #22140c;
+          touch-action: manipulation;
+        }
+        .drumkit-amp-btn:active { transform: translateY(1px); box-shadow: 0 1px 0 #22140c; }
+        .drumkit-amp-btn.is-playing { background: #4ade80; }
+        @media (max-height: 460px) and (orientation: landscape) {
+          .drumkit-amp-track { max-width: 105px; font-size: 11px; }
+          .drumkit-amp-btn { width: 24px; height: 24px; }
+        }
         @media (max-height: 460px) and (orientation: landscape) {
           .drumkit-dock {
             width: min(560px, 92%);
@@ -3168,6 +3458,14 @@ export class UIManager {
           ${iconSvg('pad-kick')}
           <span>Винтажная ударная установка</span>
         </div>
+        <div class="drumkit-amp-mini hidden" id="drumkit-amp-mini" title="Усилитель HARVEST 100">
+          <span class="drumkit-amp-led" id="drumkit-amp-led"></span>
+          <span class="drumkit-amp-track" id="drumkit-amp-track">HARVEST 100</span>
+          <button type="button" class="drumkit-amp-btn" id="btn-drumkit-amp-play" aria-label="Старт/Пауза минусовки"></button>
+          <button type="button" class="drumkit-amp-btn" id="btn-drumkit-amp-next" aria-label="Следующий трек">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="#22140c" aria-hidden="true"><path d="M5 4l10 8-10 8V4zm12 0h2.5v16H17V4z"/></svg>
+          </button>
+        </div>
         <button type="button" class="drumkit-exit-btn" id="btn-drumkit-exit">Встать [Esc]</button>
       </div>
       <div class="drumkit-dock" id="drumkit-pad-dock">
@@ -3202,8 +3500,43 @@ export class UIManager {
       this._drumHudHandlers?.onExit?.();
     });
 
-    this._drumHud = { wrap, exitBtn, padEls, hitTimers };
+    const ampMini = wrap.querySelector('#drumkit-amp-mini');
+    const ampLed = wrap.querySelector('#drumkit-amp-led');
+    const ampTrack = wrap.querySelector('#drumkit-amp-track');
+    const ampPlayBtn = wrap.querySelector('#btn-drumkit-amp-play');
+    const ampNextBtn = wrap.querySelector('#btn-drumkit-amp-next');
+
+    ampPlayBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this._drumHudHandlers?.onAmpToggle?.();
+    });
+    ampNextBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this._drumHudHandlers?.onAmpNext?.();
+    });
+
+    this._drumHud = { wrap, exitBtn, padEls, hitTimers, ampMini, ampLed, ampTrack, ampPlayBtn, ampNextBtn };
     return this._drumHud;
+  }
+
+  syncDrumKitAmpState(hasAmp, ampState = null, ampTracks = []) {
+    const el = this._drumHud;
+    if (!el || !el.ampMini) return;
+    el.ampMini.classList.toggle('hidden', !hasAmp);
+    if (!hasAmp) return;
+    const isPlaying = Boolean(ampState?.isPlaying);
+    const idx = Math.max(0, Number(ampState?.trackIndex) || 0);
+    const track = Array.isArray(ampTracks) && ampTracks[idx] ? ampTracks[idx] : null;
+    if (el.ampLed) el.ampLed.classList.toggle('on', isPlaying);
+    if (el.ampTrack) el.ampTrack.textContent = track?.name || 'HARVEST 100';
+    if (el.ampPlayBtn) {
+      el.ampPlayBtn.classList.toggle('is-playing', isPlaying);
+      el.ampPlayBtn.innerHTML = isPlaying
+        ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="#22140c" aria-hidden="true"><rect x="5" y="4" width="5" height="16" rx="1"/><rect x="14" y="4" width="5" height="16" rx="1"/></svg>'
+        : '<svg width="13" height="13" viewBox="0 0 24 24" fill="#22140c" aria-hidden="true"><path d="M6 4l14 8-14 8V4z"/></svg>';
+    }
   }
 
   updateDrumKitHud(active, handlers = null) {

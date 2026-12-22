@@ -193,8 +193,16 @@ function getPalette(textures = null) {
     gold: m(0xf9cc44, { roughness: 0.30, metalness: 0.48 }),
     cushion: m(0xc03d34),
     fireGlow: m(0xff8822, { emissive: 0xff6200, emissiveIntensity: 0.98 }),
-    lampGlow: m(0xffec9e, { emissive: 0xffcd48, emissiveIntensity: 0.88 }),
-    glass: m(0xffffff, { texId: 'windowGlass', roughness: 0.18 })
+    lampGlow: (() => {
+      const mat = m(0xffec9e, { emissive: 0xffcd48, emissiveIntensity: 0.88 });
+      mat.userData = { ...(mat.userData || {}), isBarnLampGlow: true, noColorBatch: true };
+      return mat;
+    })(),
+    glass: (() => {
+      const mat = m(0xffffff, { texId: 'windowGlass', roughness: 0.18, emissive: 0xffa838, emissiveIntensity: 0.0 });
+      mat.userData = { ...(mat.userData || {}), isBarnWindowGlass: true, noColorBatch: true };
+      return mat;
+    })()
   };
 }
 

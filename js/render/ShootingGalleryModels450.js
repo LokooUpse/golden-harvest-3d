@@ -1007,7 +1007,7 @@ export function ringGalleryBell450(gallery) {
   gd.bellRingTimer = 0.55;
 }
 
-export function updateShootingGallery450(gallery, dt = 0.016, { activeGame = false, speedMult = 1.0, rushMode = false } = {}) {
+export function updateShootingGallery450(gallery, dt = 0.016, { activeGame = false, speedMult = 1.0, rushMode = false, eveningLevel = 0 } = {}) {
   const gd = gallery?.userData?.galleryData;
   if (!gd) return;
   const step = Math.min(0.05, Math.max(0, dt));
@@ -1081,11 +1081,12 @@ export function updateShootingGallery450(gallery, dt = 0.016, { activeGame = fal
     gd.gears[i].gear.rotation.z -= gd.gears[i].dir * step * (activeGame ? (rushMode ? 5.2 : 3.2) : 1.1);
   }
 
+  const nightBoost = Math.max(0, Math.min(1, Number(eveningLevel) || 0));
   for (let i = 0; i < gd.bulbs.length; i++) {
     const b = gd.bulbs[i];
     const freq = activeGame ? (rushMode ? 12.5 : 6.5) : 2.8;
     const wave = 0.5 + 0.5 * Math.sin(gd.time * freq - b.phase);
-    b.mat.emissiveIntensity = 0.45 + wave * (rushMode ? 1.25 : (activeGame ? 0.95 : 0.55));
+    b.mat.emissiveIntensity = 0.45 + nightBoost * 1.15 + wave * (rushMode ? 1.25 : (activeGame ? 0.95 : 0.55 + nightBoost * 0.45));
   }
 }
 

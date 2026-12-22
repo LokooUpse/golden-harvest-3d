@@ -44,6 +44,7 @@ import {
   getBarnModuleDef,
   SHOOTING_GALLERY_CONFIG,
   getShootingGalleryTier,
+  getShootingGalleryRifleSpec,
   getMarketStatesForSeason,
   generateConstructionContract,
   FISHING_ROD_PRICE,
@@ -156,7 +157,9 @@ export function createInitialGameState() {
       constructionContractsCompleted: 0,
       cultivatedPlots: 0,
       totalHoneyCollected: 0,
-      fishPiesBaked: 0
+      fishPiesBaked: 0,
+      drumHits: 0,
+      ampTracksPlayed: 0
     },
     onboarding: {
       harvestedFirstWheat: false,
@@ -175,7 +178,8 @@ export function createInitialGameState() {
       roundsPlayed: 0,
       totalHits: 0,
       bestStreak: 0,
-      bestAccuracy: 0
+      bestAccuracy: 0,
+      rifleLevel: 0
     },
     materials: {
       timber: 0,
@@ -294,7 +298,9 @@ export function migrateSaveData(raw) {
       constructionContractsCompleted: Math.max(0, Math.floor(Number(raw.stats?.constructionContractsCompleted) || 0)),
       cultivatedPlots: Math.max(0, Math.floor(Number(raw.stats?.cultivatedPlots) || 0)),
       totalHoneyCollected: Math.max(0, Math.floor(Number(raw.stats?.totalHoneyCollected) || 0)),
-      fishPiesBaked: Math.max(0, Math.floor(Number(raw.stats?.fishPiesBaked) || 0))
+      fishPiesBaked: Math.max(0, Math.floor(Number(raw.stats?.fishPiesBaked) || 0)),
+      drumHits: Math.max(0, Math.floor(Number(raw.stats?.drumHits) || 0)),
+      ampTracksPlayed: Math.max(0, Math.floor(Number(raw.stats?.ampTracksPlayed) || 0))
     },
     onboarding: {
       harvestedFirstWheat: Boolean(raw.onboarding?.harvestedFirstWheat),
@@ -448,7 +454,8 @@ export function migrateSaveData(raw) {
       roundsPlayed: Math.max(0, Math.floor(Number(raw.shootingGallery?.roundsPlayed) || 0)),
       totalHits: Math.max(0, Math.floor(Number(raw.shootingGallery?.totalHits) || 0)),
       bestStreak: Math.max(0, Math.floor(Number(raw.shootingGallery?.bestStreak) || 0)),
-      bestAccuracy: Math.max(0, Math.min(100, Math.floor(Number(raw.shootingGallery?.bestAccuracy) || 0)))
+      bestAccuracy: Math.max(0, Math.min(100, Math.floor(Number(raw.shootingGallery?.bestAccuracy) || 0))),
+      rifleLevel: Math.max(0, Math.min(3, Math.floor(Number(raw.shootingGallery?.rifleLevel) || 0)))
     },
     materials: {
       timber: Math.max(0, Math.floor(Number(raw.materials?.timber) || 0)),
@@ -778,7 +785,10 @@ export class GameStateStore {
     }
     s.urgentOrderCooldown = Math.max(0, (s.urgentOrderCooldown || 0) - dt);
     if (s.urgentOrderCooldown <= 0 && (s.stats?.totalWheatHarvested || 0) >= 80) {
-      s.urgentOrder = generateUrgentOrder(s.orderStreak || 0, s.upgrades, s.equippedToolId);
+      s.urgentOrder = generateUrgentOrder(s.orderStreak || 0, s.upgrades, s.equippedToolId, {
+        hasApiary: (s.apiary?.hiveCount || 0) > 0,
+        hiveCount: s.apiary?.hiveCount || 0
+      });
       return { spawned: true, urgentOrder: s.urgentOrder };
     }
     return { active: false };
@@ -963,7 +973,8 @@ export class GameStateStore {
       s.honeyInventory = Math.max(0, Math.floor(Number(s.honeyInventory) || 0)) + 1;
       s.apiary.totalHarvested = (s.apiary.totalHarvested || 0) + 1;
       s.stats.totalHoneyCollected = (s.stats.totalHoneyCollected || 0) + 1;
-      return { ok: true, harvested: true, honeyAdded: 1, totalHoney: s.honeyInventory };
+      const orderRes = this.recordOrderProgress('honey_harvest', 1);
+      return { ok: true, harvested: true, honeyAdded: 1, totalHoney: s.honeyInventory, orderRes };
     }
     s.apiary.totalFailed = (s.apiary.totalFailed || 0) + 1;
     return { ok: true, harvested: false, honeyAdded: 0, totalHoney: s.honeyInventory || 0 };
@@ -1141,6 +1152,7 @@ export class GameStateStore {
         this.state.materials[bonusMatKey] = (this.state.materials[bonusMatKey] || 0) + 1;
       }
     }
+    const orderRes = tier ? this.recordOrderProgress('gallery_prize', 1) : { completed: false };
     return {
       score: cleanScore,
       hits: cleanHits,
@@ -1152,8 +1164,35 @@ export class GameStateStore {
       bestScore: sg.bestScore,
       rewardCoins,
       bonusMatKey,
-      isFreePractice
+      isFreePractice,
+      orderRes
     };
+  }
+
+  upgradeGalleryRifle() {
+    if (!this.state.shootingGallery) {
+      this.state.shootingGallery = { bestScore: 0, bestTier: 'none', roundsPlayed: 0, totalHits: 0, bestStreak: 0, bestAccuracy: 0, rifleLevel: 0 };
+    }
+    const curLvl = Math.max(0, Math.floor(Number(this.state.shootingGallery.rifleLevel) || 0));
+    const maxLvl = SHOOTING_GALLERY_CONFIG.rifleUpgrades.length - 1;
+    if (curLvl >= maxLvl) return { ok: false, reason: 'max_level' };
+    const nextSpec = getShootingGalleryRifleSpec(curLvl + 1);
+    if ((this.state.coins || 0) < nextSpec.cost) return { ok: false, reason: 'no_coins', cost: nextSpec.cost };
+    this.state.coins -= nextSpec.cost;
+    this.state.shootingGallery.rifleLevel = curLvl + 1;
+    return { ok: true, level: curLvl + 1, spec: nextSpec };
+  }
+
+  recordDrumHit() {
+    if (!this.state.stats) this.state.stats = {};
+    this.state.stats.drumHits = (this.state.stats.drumHits || 0) + 1;
+    return this.state.stats.drumHits;
+  }
+
+  recordAmpPlay() {
+    if (!this.state.stats) this.state.stats = {};
+    this.state.stats.ampTracksPlayed = (this.state.stats.ampTracksPlayed || 0) + 1;
+    return this.state.stats.ampTracksPlayed;
   }
 
   setFieldSnapshot(bitmask, count) {
