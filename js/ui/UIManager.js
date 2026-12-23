@@ -2261,6 +2261,13 @@ export class UIManager {
         if (e.target === modal) this.cb.onCloseModals?.();
       });
       modal.querySelector('#btn-close-radio')?.addEventListener('click', () => this.cb.onCloseModals?.());
+      modal.querySelector('#btn-radio-power')?.addEventListener('click', () => this.cb.onRadioTogglePower?.());
+      modal.querySelector('#radio-vol-slider')?.addEventListener('input', (e) => {
+        const val = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+        const lbl = modal.querySelector('#radio-vol-val');
+        if (lbl) lbl.textContent = `${val}%`;
+        this.cb.onRadioVolumeChange?.(val / 100);
+      });
     }
 
     // Почтовый ящик v4.7.0 (2 колонки: список слева + пергамент справа, без иконки и номера)
@@ -2298,13 +2305,6 @@ export class UIManager {
         if (e.target === mb) this.cb.onCloseModals?.();
       });
       mb.querySelector('#btn-close-mailbox')?.addEventListener('click', () => this.cb.onCloseModals?.());
-      modal.querySelector('#btn-radio-power')?.addEventListener('click', () => this.cb.onRadioTogglePower?.());
-      modal.querySelector('#radio-vol-slider')?.addEventListener('input', (e) => {
-        const val = Math.max(0, Math.min(100, Number(e.target.value) || 0));
-        const lbl = modal.querySelector('#radio-vol-val');
-        if (lbl) lbl.textContent = `${val}%`;
-        this.cb.onRadioVolumeChange?.(val / 100);
-      });
     }
 
     // Amp HARVEST 100-G MK II Backing-Track Player Modal (v4.4.0)
