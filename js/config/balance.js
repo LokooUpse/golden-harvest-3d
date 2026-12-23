@@ -4,7 +4,7 @@
 // - Апгрейд переноски тюков (2 -> 6 шт.) и престиж «Новый сезон» (+15% урожая за 100% зачистку)
 // Не зависит от Three.js — используется и в игре, и в автотестах Node.
 
-export const GAME_VERSION = '4.5.0';
+export const GAME_VERSION = '4.6.0';
 export const CURRENT_SCHEMA_VERSION = 3;
 
 export const WHEAT_PER_LOAF = 5;
@@ -161,6 +161,41 @@ export const ACHIEVEMENTS = [
       const hasMusic = mods.includes('drum_kit') && mods.includes('guitar_amp_set');
       return hasMusic && ((s.stats?.drumHits || 0) >= 8 || (s.stats?.ampTracksPlayed || 0) >= 1);
     }
+  },
+  {
+    id: 'hoop_streak_3',
+    title: 'Снайпер кольца',
+    description: 'Забросить 3 тюка подряд в баскетбольное кольцо без промахов.',
+    reward: 260,
+    check: (s) => (s.stats?.bestHoopStreak || 0) >= 3
+  },
+  {
+    id: 'hoop_long_shot',
+    title: 'Трёхочковый бросок',
+    description: 'Забросить тюк в кольцо с дальней дистанции (8+ м).',
+    reward: 380,
+    check: (s) => (s.stats?.hoopLongShots || 0) >= 1
+  },
+  {
+    id: 'first_constellation',
+    title: 'Первый звездочёт',
+    description: 'Открыть первое созвездие в старой обсерватории «Звёздный Колос».',
+    reward: 240,
+    check: (s) => (s.observatory?.discoveredConstellations?.length || 0) >= 1
+  },
+  {
+    id: 'star_atlas_master',
+    title: 'Хранитель Звёздного атласа',
+    description: 'Нанести на карту неба все 8 созвездий долины в обсерватории.',
+    reward: 850,
+    check: (s) => (s.observatory?.discoveredConstellations?.length || 0) >= 8
+  },
+  {
+    id: 'wish_upon_star',
+    title: 'Загадай желание',
+    description: 'Поймать в телескоп 3 падающие звезды над долиной.',
+    reward: 360,
+    check: (s) => (s.observatory?.shootingStarsSpotted || 0) >= 3
   }
 ];
 

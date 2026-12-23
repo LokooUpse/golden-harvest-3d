@@ -335,10 +335,11 @@ export function createTvScoreboard360(tvWorldMatrix) {
   worldMat.decompose(mesh.position, mesh.quaternion, mesh.scale);
 
   let currentScore = 0;
+  let currentStreak = 0;
   let active = false;
   let flashTimer = 0;
 
-  function redraw(score, flash = 0) {
+  function redraw(score, flash = 0, streak = currentStreak) {
     if (!ctx || !tex) return;
     const w = 256, h = 256;
 
@@ -375,10 +376,16 @@ export function createTvScoreboard360(tvWorldMatrix) {
     ctx.fillText(text, w * 0.5, 156);
     ctx.restore();
 
-    // Подпись снизу
-    ctx.fillStyle = 'rgba(140, 255, 180, 0.72)';
-    ctx.font = 'bold 16px monospace';
-    ctx.fillText('СБРОС ПОСЛЕ 99', w * 0.5, 224);
+    // Подпись снизу (при серии >= 2 показываем серию на экране «Колос-310»)
+    if (streak >= 2) {
+      ctx.fillStyle = '#ffe56b';
+      ctx.font = 'bold 18px monospace';
+      ctx.fillText(`СЕРИЯ ×${streak}!`, w * 0.5, 224);
+    } else {
+      ctx.fillStyle = 'rgba(140, 255, 180, 0.72)';
+      ctx.font = 'bold 16px monospace';
+      ctx.fillText('СБРОС ПОСЛЕ 99', w * 0.5, 224);
+    }
 
     // Классические горизонтальные ЭЛТ-сканлайны
     ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
@@ -394,7 +401,14 @@ export function createTvScoreboard360(tvWorldMatrix) {
     active = true;
     mesh.visible = true;
     if (triggerFlash) flashTimer = 0.45;
-    redraw(currentScore, flashTimer);
+    redraw(currentScore, flashTimer, currentStreak);
+  }
+
+  function setStreak(val) {
+    const next = Math.max(0, Math.floor(Number(val) || 0));
+    if (next === currentStreak) return;
+    currentStreak = next;
+    if (active) redraw(currentScore, flashTimer, currentStreak);
   }
 
   function incrementScore() {
@@ -408,13 +422,14 @@ export function createTvScoreboard360(tvWorldMatrix) {
     if (!active) return;
     if (flashTimer > 0) {
       flashTimer = Math.max(0, flashTimer - dt);
-      if (flashTimer === 0) redraw(currentScore, 0);
+      if (flashTimer === 0) redraw(currentScore, 0, currentStreak);
     }
   }
 
   return {
     mesh,
     setScore,
+    setStreak,
     incrementScore,
     getScore: () => currentScore,
     isActive: () => active,

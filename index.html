@@ -14,7 +14,7 @@
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="manifest" href="./manifest.json" />
   <title>Золотая Жатва 3D — Мультяшная ферма</title>
-  <link rel="stylesheet" href="./css/style.css?v=4.5.0" />
+  <link rel="stylesheet" href="./css/style.css?v=4.6.1" />
   <script type="importmap">
     {
       "imports": {
@@ -33,6 +33,15 @@
 
   <!-- Мобильная зона обзора -->
   <div id="mobile-look-zone" class="hidden"></div>
+
+  <!-- Кнопка выхода из фоторежима -->
+  <button id="btn-exit-photo-mode" class="photo-mode-exit-btn hidden" aria-label="Выйти из фоторежима">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+      <circle cx="12" cy="13" r="4"></circle>
+    </svg>
+    <span>Выйти (H)</span>
+  </button>
 
   <!-- Компактный игровой HUD v2.2.0 без наложений -->
   <div id="hud" class="hidden">
@@ -155,7 +164,7 @@
       </div>
 
       <div class="controls-hint showcase-hint">
-        <span><b>ПК:</b> WASD · Мышь · ЛКМ / Пробел — косить · E — действие · F — выйти · B — магазин · J — дневник · C — круиз</span>
+        <span><b>ПК:</b> WASD · Мышь · ЛКМ / Пробел — косить · E — действие · F — выйти · B — магазин · J — дневник · C — круиз · H — фоторежим</span>
         <span><b>Телефон:</b> Джойстик · Обзор свайпом · Кнопка «Косить»</span>
       </div>
     </div>
@@ -170,6 +179,7 @@
         <button id="btn-pause-shop" class="cartoon-btn secondary-btn">Открыть магазин</button>
         <button id="btn-pause-coop" class="cartoon-btn coop-btn">Совместная игра (Кооп)</button>
         <button id="btn-pause-achievements" class="cartoon-btn">Дневник фермера</button>
+        <button id="btn-photo-mode" class="cartoon-btn">Фоторежим (H)</button>
         <button id="btn-pause-settings" class="cartoon-btn secondary-btn">Настройки графики</button>
         <button id="btn-pause-replant" class="cartoon-btn">Засеять поле заново</button>
         <button id="btn-to-main-menu" class="cartoon-btn">В главное меню</button>
@@ -524,13 +534,22 @@
           </label>
         </div>
 
+        <div class="save-code-box">
+          <div class="save-code-title">Перенос сохранения кодом (телефон ↔ ПК)</div>
+          <div class="save-code-row">
+            <input type="text" id="save-code-input" class="save-code-input" placeholder="Вставь код GH3D:..." autocomplete="off" spellcheck="false" />
+            <button id="btn-copy-save-code" class="cartoon-btn small-btn">Скопировать код</button>
+            <button id="btn-load-save-code" class="cartoon-btn primary-btn small-btn">Загрузить код</button>
+          </div>
+        </div>
+
         <div class="settings-footer">
-          <button id="btn-export-save" class="cartoon-btn small-btn">Экспорт сохранения</button>
-          <button id="btn-import-save" class="cartoon-btn small-btn">Импорт сохранения</button>
+          <button id="btn-export-save" class="cartoon-btn small-btn">Экспорт файла</button>
+          <button id="btn-import-save" class="cartoon-btn small-btn">Импорт файла</button>
           <input type="file" id="import-save-file" accept=".json" class="hidden" />
           <button id="btn-apply-reload" class="cartoon-btn primary-btn small-btn hidden">Применить и перезапустить</button>
         </div>
-        <div class="settings-credits">Звуки: One Shelf Studio · Case Portman Audio · nebula audio · v4.5.0</div>
+        <div class="settings-credits">Звуки: One Shelf Studio · Case Portman Audio · nebula audio · v4.6.1</div>
       </div>
     </div>
   </div>
@@ -540,7 +559,7 @@
     <button id="btn-dismiss-rotate" class="mini-btn">Ок</button>
   </div>
 
-  <script type="module" src="./js/main.js?v=4.5.0"></script>
+  <script type="module" src="./js/main.js?v=4.6.1"></script>
 
   <!-- v4.2.0: Мини-игра пасеки (дымарь + вынимание рамки) -->
   <div id="apiary-minigame-overlay" class="modal-backdrop hidden">
@@ -564,5 +583,46 @@
     </div>
   </div>
 
+  <!-- v4.6.1: Интерактивный окуляр обсерватории и Звёздный атлас -->
+  <div id="observatory-overlay" class="observatory-overlay hidden">
+    <canvas id="observatory-canvas"></canvas>
+    <div class="observatory-top-bar">
+      <div class="observatory-title-wrap">
+        <span class="ico-slot sm" data-icon="telescope"></span>
+        <div>
+          <div class="observatory-title">Обсерватория «Звёздный Колос»</div>
+          <div id="observatory-coords" class="observatory-coords">Азимут 028° · Высота 42°</div>
+        </div>
+      </div>
+      <div class="observatory-top-right">
+        <div id="observatory-progress-pill" class="observatory-pill">Атлас: 0 / 8</div>
+        <button id="btn-observatory-atlas" class="cartoon-btn small-btn" type="button">Звёздный атлас</button>
+        <button id="btn-close-observatory" class="icon-btn close-btn" type="button" aria-label="Закрыть">✕</button>
+      </div>
+    </div>
+
+    <div id="observatory-lore-card" class="observatory-lore-card hidden">
+      <div id="observatory-lore-title" class="observatory-lore-title"></div>
+      <div id="observatory-lore-latin" class="observatory-lore-latin"></div>
+      <div id="observatory-lore-text" class="observatory-lore-text"></div>
+    </div>
+
+    <div id="observatory-atlas-panel" class="observatory-atlas-panel hidden">
+      <div class="observatory-atlas-header">
+        <span>Звёздный атлас долины</span>
+        <button id="btn-close-atlas" class="icon-btn close-btn" type="button" aria-label="Закрыть атлас">✕</button>
+      </div>
+      <div id="observatory-atlas-list" class="observatory-atlas-list"></div>
+    </div>
+
+    <div class="observatory-bottom-bar">
+      <div class="observatory-zoom-group">
+        <button id="btn-obs-zoom-out" class="cartoon-btn small-btn" type="button">−</button>
+        <span id="observatory-zoom-label" class="observatory-pill">1.0×</span>
+        <button id="btn-obs-zoom-in" class="cartoon-btn small-btn" type="button">+</button>
+      </div>
+      <div class="observatory-hint">Веди прицел по небу, чтобы зафиксировать созвездие · Тап / Пробел — поймать падающую звезду</div>
+    </div>
+  </div>
 </body>
 </html>

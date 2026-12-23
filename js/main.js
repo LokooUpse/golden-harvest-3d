@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import {
   GAME_VERSION,
+  ACHIEVEMENTS,
   SHOOTING_GALLERY_CONFIG,
   getShootingGalleryRifleSpec,
   GOLDEN_WHEAT_MULTIPLIER,
@@ -43,7 +44,10 @@ import { createCartoonTextureSet } from './render/CartoonTextures.js';
 import { OutlineManager } from './render/OutlineHelper.js';
 import { SelectiveBloomPipeline } from './render/PostFX.js';
 import { FarmWorld, HUB_STATIONS, HUB_CLEAR_RADIUS, LAKE_ZONE, APIARY_ZONE } from './world/FarmWorld.js';
+import { getHubClockColorById } from './world/HubClock452.js';
 import { FishingSystem } from './systems/FishingSystem.js';
+import { ObservatorySystem } from './systems/ObservatorySystem.js';
+import { CONSTELLATIONS } from './config/observatoryConfig.js';
 import { RainSystem } from './systems/RainSystem.js';
 import { FireworksSystem } from './systems/FireworksSystem.js';
 import { WheatField } from './world/WheatField.js';
@@ -92,7 +96,7 @@ if ('serviceWorker' in navigator) {
   if (isLocal) {
     navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
   } else {
-    navigator.serviceWorker.register('./sw.js?v=4.5.0').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=4.6.1').catch(() => {});
   }
 }
 
@@ -288,6 +292,8 @@ async function boot() {
     farmWorld.setFenceStyle(store.state.cosmetics?.fenceStyle || 'classic_ranch');
     farmWorld.setFoundArtifacts(store.state.foundArtifacts || []);
     farmWorld.setHubDecor(store.state.cosmetics?.ownedDecor || []);
+    farmWorld.setHubClockColor(store.state.cosmetics?.hubClockColor || 'red');
+    farmWorld.setObservatoryTier(store.getObservatoryTier().tier);
     farmWorld.setBarnState(store.state.barn?.stage || 0, store.state.barn?.modules || []);
   farmWorld.syncShootingGalleryTrophy(store.state.shootingGallery?.bestTier);
     farmWorld.setWindmillStage(store.state.windmillStage ?? 0);
@@ -690,6 +696,14 @@ async function boot() {
               name: cleanName
             });
           }
+          if (isHost) {
+            const ampSt = sound.getAmpState();
+            const ampTracks = sound.getAmpTracks();
+            const curTr = ampTracks[ampSt.trackIndex];
+            if (ampSt.isPlaying && curTr && !curTr.isCustom) {
+              session.sendAmpState({ isPlaying: true, trackIndex: ampSt.trackIndex });
+            }
+          }
         },
         onPeerPose: (peer) => {
           remotePlayers?.upsertPeer(peer);
@@ -816,6 +830,35 @@ async function boot() {
           sound.setRadioPower(isOn);
           if (screenState === 'radio') {
             ui.renderRadioModal(sound.getRadioState(), sound.getRadioTracks());
+          }
+        },
+        onRemoteAmpState: ({ isPlaying, trackIndex }) => {
+          const tracks = sound.getAmpTracks();
+          const builtinCount = tracks.filter((t) => !t.isCustom).length;
+          if (builtinCount > 0) {
+            const safeIdx = Math.max(0, Math.min(builtinCount - 1, Math.floor(Number(trackIndex) || 0)));
+            if (isPlaying) {
+              sound.selectAmpTrack(safeIdx, true);
+            } else {
+              sound.selectAmpTrack(safeIdx, false);
+              sound.pauseAmp();
+            }
+            if (screenState === 'amp') {
+              ui.renderAmpModal(sound.getAmpState(), sound.getAmpTracks());
+            }
+            if (drumKitActive) {
+              const hasAmp = Boolean(store.state.barn?.modules?.includes('guitar_amp_set'));
+              ui.syncDrumKitAmpState(hasAmp, sound.getAmpState(), sound.getAmpTracks());
+            }
+          }
+        },
+        onRemoteDrumHit: ({ piece }) => {
+          if (!piece) return;
+          farmWorld?.triggerDrumHit(piece);
+          sound.preloadDrumKit();
+          if (playerCtrl) {
+            const dkPos = HUB_STATIONS.barnDrumKit.pos;
+            sound.playDrumAt(piece, dkPos.x, dkPos.z, playerCtrl.position.x, playerCtrl.position.z, playerCtrl.yaw);
           }
         },
         onRemoteGalleryScore: ({ score = 0, bestScore = 0, tierId = '', name = 'Фермер', from = '' }) => {
@@ -996,10 +1039,12 @@ async function boot() {
           if (res.ok && res.harvested) {
             store.state.honeyInventory = res.totalHoney;
             sound.play('ui_success');
+            triggerHaptic([16, 26, 20]);
             ui.spawnFloatingNumber('+1 мёд!', true);
             ui.showToast(`Собрана 1 банка мёда! (В запасе: ${res.totalHoney})`, 'gold');
           } else {
             sound.play('ui_failure');
+            triggerHaptic([32, 24, 32]);
             ui.showToast('Пчёлы разволновались или улей уже собран! Ждём 90 сек.', 'warn');
           }
           syncWorldProgressionVisuals();
@@ -1154,9 +1199,24 @@ async function boot() {
       playerCtrl?.setEnabled(true);
       if (!isTouchDevice) playerCtrl?.requestPointerLock();
     },
+    onTogglePhotoMode: (forceState) => {
+      if (finaleCin.active || screenState === 'finale') return;
+      const next = typeof forceState === 'boolean' ? forceState : !photoModeActive;
+      if (next && screenState === 'pause') {
+        screenState = 'playing';
+        resumeOverlayActive = false;
+        ui.setResumeOverlayVisible(false);
+        ui.setScreen('playing');
+        playerCtrl?.setEnabled(true);
+        if (!isTouchDevice) playerCtrl?.requestPointerLock();
+      }
+      setPhotoMode(next);
+      sound.play('ui_wood_click', { volume: 0.65 });
+    },
     onOpenPause: () => {
       if (finaleCin.active || screenState === 'finale') return;
-      if (screenState === 'playing' && settings.adaptiveDpr) {
+      if (photoModeActive) setPhotoMode(false);
+      if (screenState === 'playing') {
         cancelBaleCharge();
         sound.play('ui_pause');
         screenState = 'pause';
@@ -1165,6 +1225,7 @@ async function boot() {
       }
     },
     onReturnMainMenu: () => {
+      if (photoModeActive) setPhotoMode(false);
       clearHeldBale({ dropToGround: false });
       sound.play('ui_cancel');
       persistFullSave();
@@ -1175,6 +1236,7 @@ async function boot() {
     },
     onOpenShop: () => {
       if (finaleCin.active || screenState === 'finale') return;
+      if (photoModeActive) setPhotoMode(false);
       if (screenState === 'shop') {
         sound.play('ui_menu_close');
         screenState = 'playing';
@@ -1192,11 +1254,12 @@ async function boot() {
       ui.setScreen('shop');
     },
     onInspectArtifact: (art) => {
-      sound.play('ui_click');
+      sound.play('ui_wood_click');
       artifactViewer.open(art);
     },
     onOpenAchievements: (tab = 'summary') => {
       if (finaleCin.active || screenState === 'finale') return;
+      if (photoModeActive) setPhotoMode(false);
       sound.play('journal_open');
       screenState = 'achievements';
       resumeOverlayActive = false;
@@ -1377,6 +1440,7 @@ async function boot() {
         store.recordAmpPlay();
         runAchievementCheck();
       }
+      broadcastAmpStateIfBuiltin(next);
       ui.renderAmpModal(next, sound.getAmpTracks());
     },
     onAmpSelectTrack: (idx) => {
@@ -1384,6 +1448,7 @@ async function boot() {
       sound.play('slot_tick');
       store.recordAmpPlay();
       runAchievementCheck();
+      broadcastAmpStateIfBuiltin(next);
       ui.renderAmpModal(next, sound.getAmpTracks());
     },
     onAmpToggleLoop: () => {
@@ -1751,6 +1816,7 @@ async function boot() {
       ui.showToast('Поле засеяно заново (без бонуса Нового сезона)');
     },
     onResetSave: () => {
+      if (typeof observatory !== 'undefined' && observatory?.isActive()) closeObservatory();
       finaleCin.active = false;
       finaleCin.timer = 0;
       fireworksSystem?.setQuality('off');
@@ -1788,10 +1854,13 @@ async function boot() {
       ui.showToast('Сохранение экспортировано');
     },
     onImportSave: (jsonStr) => {
+      if (typeof observatory !== 'undefined' && observatory?.isActive()) closeObservatory();
       if (coopSession) disconnectCoop(true);
       soloFarmBackup = null;
       const res = store.importJSON(jsonStr);
       if (res.ok) {
+        hoopStreak = 0;
+        farmWorld?.tvScoreboard?.setStreak?.(0);
         farmWorld?.clearAllFieldBales();
         setCruiseState(false, false);
         fpRig?.equip(store.state.equippedToolId);
@@ -1804,6 +1873,51 @@ async function boot() {
         ui.showToast('Сохранение загружено', 'gold');
       } else {
         ui.showToast('Ошибка чтения файла сохранения', 'warn');
+      }
+    },
+    onCopySaveCode: () => {
+      persistFullSave();
+      const code = store.exportSaveCode();
+      const inp = document.getElementById('save-code-input');
+      if (inp) {
+        inp.value = code;
+        inp.focus();
+        inp.select();
+      }
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(code).then(() => {
+          ui.showToast('Код сохранения скопирован в буфер!', 'gold');
+        }).catch(() => {
+          try { document.execCommand?.('copy'); } catch (_) {}
+          ui.showToast('Код сформирован — скопируй его из поля', 'gold');
+        });
+      } else {
+        try { document.execCommand?.('copy'); } catch (_) {}
+        ui.showToast('Код сформирован — скопируй его из поля', 'gold');
+      }
+    },
+    onImportSaveCode: (rawCode) => {
+      if (typeof observatory !== 'undefined' && observatory?.isActive()) closeObservatory();
+      if (coopSession) disconnectCoop(true);
+      soloFarmBackup = null;
+      const res = store.importSaveCode(rawCode);
+      if (res.ok) {
+        hoopStreak = 0;
+        farmWorld?.tvScoreboard?.setStreak?.(0);
+        farmWorld?.clearAllFieldBales();
+        setCruiseState(false, false);
+        fpRig?.equip(store.state.equippedToolId);
+        fpRig?.setCarriedBales(store.state.carriedBales || 0);
+        if (store.state.fieldBitmask) {
+          wheatField?.applyBitmask(store.state.fieldBitmask, store.state.fieldCount);
+        }
+        syncWorldProgressionVisuals();
+        store.saveToBrowser();
+        const inp = document.getElementById('save-code-input');
+        if (inp) inp.value = '';
+        ui.showToast('Сохранение по коду загружено!', 'gold');
+      } else {
+        ui.showToast('Не удалось прочитать код сохранения', 'warn');
       }
     }
   });
@@ -1912,19 +2026,287 @@ async function boot() {
       persistFullSave();
     }
   };
+  let hoopStreak = 0;
+  let photoModeActive = false;
+  let obsLoreTimer = null;
+
+  const obsCanvas = document.getElementById('observatory-canvas');
+  const obsCoordsEl = document.getElementById('observatory-coords');
+  const obsProgressEl = document.getElementById('observatory-progress-pill');
+  const obsZoomEl = document.getElementById('observatory-zoom-label');
+  const obsAtlasPanel = document.getElementById('observatory-atlas-panel');
+  const obsAtlasList = document.getElementById('observatory-atlas-list');
+  const obsLoreCard = document.getElementById('observatory-lore-card');
+  const obsLoreTitle = document.getElementById('observatory-lore-title');
+  const obsLoreLatin = document.getElementById('observatory-lore-latin');
+  const obsLoreText = document.getElementById('observatory-lore-text');
+
+  function resizeObservatoryCanvas() {
+    if (!obsCanvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    obsCanvas.width = Math.max(320, Math.floor(window.innerWidth * dpr));
+    obsCanvas.height = Math.max(240, Math.floor(window.innerHeight * dpr));
+  }
+
+  function renderObservatoryAtlas() {
+    const discovered = store.state.observatory?.discoveredConstellations || [];
+    if (obsProgressEl) obsProgressEl.textContent = `Атлас: ${discovered.length} / ${CONSTELLATIONS.length}`;
+    if (!obsAtlasList) return;
+    obsAtlasList.innerHTML = CONSTELLATIONS.map((c) => {
+      const has = discovered.includes(c.id);
+      if (has) {
+        return `<div class="atlas-item discovered"><div class="atlas-item-name">${c.name} (${c.latin})</div><div class="atlas-item-sub">${c.lore}</div></div>`;
+      }
+      return `<div class="atlas-item"><div class="atlas-item-name">Неизвестное созвездие</div><div class="atlas-item-sub">Ориентир: азимут ~${c.azimuthDeg}° · высота ~${c.elevationDeg}°</div></div>`;
+    }).join('');
+  }
+
+  function showObservatoryLore(c) {
+    if (!obsLoreCard || !c) return;
+    if (obsLoreTitle) obsLoreTitle.textContent = `Открыто созвездие: ${c.name}`;
+    if (obsLoreLatin) obsLoreLatin.textContent = c.latin;
+    if (obsLoreText) obsLoreText.textContent = c.lore;
+    obsLoreCard.classList.remove('hidden');
+    if (obsLoreTimer) clearTimeout(obsLoreTimer);
+    obsLoreTimer = setTimeout(() => obsLoreCard.classList.add('hidden'), 5200);
+  }
+
+  const observatory = new ObservatorySystem({
+    onDiscover: (c) => {
+      const res = store.recordConstellationDiscovery(c.id);
+      if (res.ok && res.isNew) {
+        farmWorld?.setObservatoryTier(res.tierSpec.tier);
+        sound.play(res.tierUp ? 'level_up' : 'artifact_found', { volume: 0.85 });
+        triggerHaptic([18, 28, 22]);
+        showObservatoryLore(c);
+        renderObservatoryAtlas();
+        if (res.tierUp) {
+          ui.showToast(`Обсерватория улучшена: ${res.tierSpec.title}!`, 'gold', 'obs_tier');
+        }
+        runAchievementCheck();
+        persistFullSave();
+      }
+    },
+    onShootingStar: () => {
+      const count = store.recordShootingStarSpotted();
+      sound.play('oven_ready', { volume: 0.8, pitch: 1.32 });
+      triggerHaptic([14, 22]);
+      ui.showToast(`Поймана падающая звезда! (${count})`, 'gold', 'obs_meteor');
+      runAchievementCheck();
+      persistFullSave();
+    },
+    onTick: (p) => {
+      sound.play('slot_tick', { volume: 0.44, pitch: 0.92 + p * 0.48 });
+    },
+    onAimChange: (az, el) => {
+      farmWorld?.setObservatoryAim(az, el);
+      if (obsCoordsEl) {
+        obsCoordsEl.textContent = `Азимут ${String(Math.round(az)).padStart(3, '0')}° · Высота ${Math.round(el)}°`;
+      }
+    }
+  });
+  observatory.attachCanvas(obsCanvas);
+
+  function openObservatory() {
+    if (screenState !== 'playing' || finaleCin.active) return;
+    if (photoModeActive) setPhotoMode(false);
+    cancelBaleCharge();
+    screenState = 'observatory';
+    playerCtrl?.setEnabled(false);
+    if (document.pointerLockElement && document.exitPointerLock) {
+      try { document.exitPointerLock(); } catch (_) {}
+    }
+    store.recordObservatorySession();
+    resizeObservatoryCanvas();
+    observatory.open(store.state.observatory?.discoveredConstellations || []);
+    if (obsZoomEl) obsZoomEl.textContent = `${observatory.zoom.toFixed(1)}×`;
+    obsAtlasPanel?.classList.add('hidden');
+    obsLoreCard?.classList.add('hidden');
+    renderObservatoryAtlas();
+    ui.setScreen('observatory');
+    sound.play('ui_menu_open', { volume: 0.72 });
+  }
+
+  function closeObservatory() {
+    if (!observatory.isActive()) return;
+    if (obsLoreTimer) { clearTimeout(obsLoreTimer); obsLoreTimer = null; }
+    observatory.close();
+    farmWorld?.clearObservatoryAim();
+    obsAtlasPanel?.classList.add('hidden');
+    obsLoreCard?.classList.add('hidden');
+    screenState = 'playing';
+    resumeOverlayActive = false;
+    ui.setResumeOverlayVisible(false);
+    ui.setScreen('playing');
+    playerCtrl?.setEnabled(true);
+    if (!isTouchDevice) playerCtrl?.requestPointerLock();
+    sound.play('ui_menu_close', { volume: 0.68 });
+  }
+
+  document.getElementById('btn-close-observatory')?.addEventListener('click', () => closeObservatory());
+  document.getElementById('btn-observatory-atlas')?.addEventListener('click', () => {
+    sound.play('ui_wood_click', { volume: 0.6 });
+    renderObservatoryAtlas();
+    obsAtlasPanel?.classList.toggle('hidden');
+  });
+  document.getElementById('btn-close-atlas')?.addEventListener('click', () => {
+    sound.play('ui_wood_click', { volume: 0.6 });
+    obsAtlasPanel?.classList.add('hidden');
+  });
+  document.getElementById('btn-obs-zoom-in')?.addEventListener('click', () => {
+    const z = observatory.adjustZoom(0.25);
+    if (obsZoomEl) obsZoomEl.textContent = `${z.toFixed(1)}×`;
+    sound.play('slot_tick', { volume: 0.5, pitch: 1.1 });
+  });
+  document.getElementById('btn-obs-zoom-out')?.addEventListener('click', () => {
+    const z = observatory.adjustZoom(-0.25);
+    if (obsZoomEl) obsZoomEl.textContent = `${z.toFixed(1)}×`;
+    sound.play('slot_tick', { volume: 0.5, pitch: 0.92 });
+  });
+
+  obsCanvas?.addEventListener('pointerdown', (e) => {
+    if (!observatory.isActive()) return;
+    obsCanvas.setPointerCapture?.(e.pointerId);
+    observatory.handlePointerDown(e.clientX, e.clientY);
+  });
+  obsCanvas?.addEventListener('pointermove', (e) => {
+    if (!observatory.isActive()) return;
+    observatory.handlePointerMove(e.clientX, e.clientY);
+  });
+  obsCanvas?.addEventListener('pointerup', () => {
+    if (!observatory.isActive()) return;
+    observatory.handlePointerUp();
+  });
+  obsCanvas?.addEventListener('pointercancel', () => {
+    if (!observatory.isActive()) return;
+    observatory.cancelInputs();
+  });
+  obsCanvas?.addEventListener('lostpointercapture', () => {
+    if (!observatory.isActive()) return;
+    observatory.cancelInputs();
+  });
+  obsCanvas?.addEventListener('wheel', (e) => {
+    if (!observatory.isActive()) return;
+    e.preventDefault();
+    const z = observatory.adjustZoom(e.deltaY < 0 ? 0.15 : -0.15);
+    if (obsZoomEl) obsZoomEl.textContent = `${z.toFixed(1)}×`;
+  }, { passive: false });
+
+  window.addEventListener('blur', () => {
+    if (observatory.isActive()) observatory.cancelInputs();
+  });
+  window.addEventListener('resize', () => {
+    if (observatory.isActive()) resizeObservatoryCanvas();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (!observatory.isActive()) return;
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (obsAtlasPanel && !obsAtlasPanel.classList.contains('hidden')) {
+        obsAtlasPanel.classList.add('hidden');
+        sound.play('ui_wood_click', { volume: 0.6 });
+      } else {
+        closeObservatory();
+      }
+      return;
+    }
+    if (e.code === 'Space') {
+      if (e.repeat) return;
+      e.preventDefault();
+      observatory.trySpotMeteor();
+      return;
+    }
+    if (e.code === 'KeyE') {
+      if (e.repeat) return;
+      e.preventDefault();
+      closeObservatory();
+      return;
+    }
+    observatory.setKey(e.code, true);
+  });
+  window.addEventListener('keyup', (e) => {
+    if (!observatory.isActive()) return;
+    observatory.setKey(e.code, false);
+  });
+
+  function setPhotoMode(active) {
+    photoModeActive = Boolean(active);
+    ui.setPhotoMode(photoModeActive);
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyH' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (screenState !== 'playing' || finaleCin.active || drumKitActive || galleryActive || fishing.isActive()) return;
+    e.preventDefault();
+    setPhotoMode(!photoModeActive);
+    sound.play('ui_wood_click', { volume: 0.6 });
+  });
+
+  function broadcastAmpStateIfBuiltin(ampState) {
+    if (!coopSession?.connected || !ampState) return;
+    const tracks = sound.getAmpTracks();
+    const curTr = tracks[ampState.trackIndex];
+    if (curTr && curTr.isCustom) return;
+    coopSession.sendAmpState({
+      isPlaying: Boolean(ampState.isPlaying),
+      trackIndex: Math.max(0, Math.floor(Number(ampState.trackIndex) || 0))
+    });
+  }
+
   farmWorld.onBaleBasketballScore = (bale, score, rimPos) => {
     const rx = rimPos ? rimPos.x : 1.6;
     const ry = rimPos ? rimPos.y : 2.95;
     const rz = rimPos ? rimPos.z : 15.6;
-    particles?.spawnStarBurst?.(rx, ry, rz, 26);
+    const throwDist = (Number.isFinite(bale?.throwOriginX) && Number.isFinite(bale?.throwOriginZ))
+      ? Math.hypot(rx - bale.throwOriginX, rz - bale.throwOriginZ)
+      : 0;
+    const isLongShot = throwDist >= 8.0;
+    const localId = coopSession?.connected ? coopSession.playerId : 'local';
+    const isMine = !bale?.thrownBy || bale.thrownBy === localId || bale.thrownBy === 'local';
+
+    particles?.spawnStarBurst?.(rx, ry, rz, isLongShot ? 36 : 26);
     particles?.spawnSteamPuff?.(rx, ry - 0.15, rz);
-    sound.play('harvest_pop', { volume: 0.78, pitch: 1.08 });
-    sound.play('order_complete', { volume: 0.72, pitch: 1.04 });
+    sound.play('harvest_pop', { volume: 0.78, pitch: isLongShot ? 1.16 : 1.08 });
+    sound.play('order_complete', { volume: 0.72, pitch: isLongShot ? 1.12 : 1.04 });
+
     const scoreStr = String(score % 100).padStart(2, '0');
-    const msg = score === 0
-      ? 'Счётчик «Колос-310» обнулился: 00!'
-      : `Точно в кольцо! На телике «Колос-310»: ${scoreStr}`;
-    ui.showToast(msg, 'gold', 'basketball_hoop');
+    if (isMine) {
+      hoopStreak += 1;
+      farmWorld.tvScoreboard?.setStreak?.(hoopStreak);
+      store.recordHoopScore({ isLongShot, streak: hoopStreak });
+      triggerHaptic(isLongShot ? [20, 26, 28] : [16, 22]);
+      if (isLongShot) {
+        ui.spawnFloatingNumber('3-ОЧКОВЫЙ!', true);
+      } else if (hoopStreak >= 2) {
+        ui.spawnFloatingNumber(`СЕРИЯ ×${hoopStreak}!`, true);
+      }
+      const streakPart = hoopStreak >= 2 ? ` · Серия ×${hoopStreak}` : '';
+      const msg = isLongShot
+        ? `Трёхочковый с ${throwDist.toFixed(1)} м!${streakPart} (ТВ: ${scoreStr})`
+        : (score === 0
+          ? `Счётчик «Колос-310» обнулился: 00!${streakPart}`
+          : `Точно в кольцо!${streakPart} (ТВ: ${scoreStr})`);
+      ui.showToast(msg, 'gold', 'basketball_hoop');
+      runAchievementCheck();
+      persistFullSave();
+    } else {
+      const msg = score === 0
+        ? 'Счётчик «Колос-310» обнулился: 00!'
+        : `Друг забросил в кольцо! На телике «Колос-310»: ${scoreStr}`;
+      ui.showToast(msg, 'gold', 'basketball_hoop');
+    }
+  };
+
+  farmWorld.onBaleBasketballMiss = (bale) => {
+    const localId = coopSession?.connected ? coopSession.playerId : 'local';
+    const isMine = !bale?.thrownBy || bale.thrownBy === localId || bale.thrownBy === 'local';
+    if (isMine && hoopStreak > 0) {
+      hoopStreak = 0;
+      farmWorld.tvScoreboard?.setStreak?.(0);
+    }
   };
   wheatField = new WheatField(
     scene,
@@ -1997,6 +2379,8 @@ async function boot() {
       if (fishing.isActive()) { exitFishing(); return; }
       if (drumKitActive) { exitDrumKit(); return; }
       if (galleryActive) { exitShootingGallery(false); return; }
+      if (observatory?.isActive()) { closeObservatory(); return; }
+      if (photoModeActive && screenState === 'playing') { setPhotoMode(false); sound.play('ui_wood_click', { volume: 0.6 }); return; }
       if (screenState === 'playing') ui.cb.onOpenPause();
       else if (screenState === 'pause' || screenState === 'shop' || screenState === 'achievements' || screenState === 'barn' || screenState === 'radio' || screenState === 'amp' || screenState === 'shooting_gallery') ui.cb.onResumeGame();
       else if (screenState === 'settings') ui.cb.onCloseSettings();
@@ -2643,6 +3027,10 @@ async function boot() {
     const hitsNow = store.recordDrumHit();
     if (hitsNow === 8 || hitsNow % 25 === 0) runAchievementCheck();
     sound.playDrum(piece);
+    triggerHaptic(piece === 'kick' ? 22 : (piece === 'hat' || piece === 'ride' ? 8 : 14));
+    if (coopSession?.connected) {
+      coopSession.sendDrumHit(piece);
+    }
     ui.flashDrumPad(piece);
     if (piece === 'kick') {
       drumKickPunch = 1.0;
@@ -2698,6 +3086,7 @@ async function boot() {
           store.recordAmpPlay();
           runAchievementCheck();
         }
+        broadcastAmpStateIfBuiltin(next);
         syncDrumAmp();
       },
       onAmpNext: () => {
@@ -2705,10 +3094,11 @@ async function boot() {
         if (!tracks.length) return;
         const cur = sound.getAmpState();
         const nextIdx = ((Number(cur?.trackIndex) || 0) + 1) % tracks.length;
-        sound.selectAmpTrack(nextIdx, true);
+        const next = sound.selectAmpTrack(nextIdx, true);
         sound.play('slot_tick');
         store.recordAmpPlay();
         runAchievementCheck();
+        broadcastAmpStateIfBuiltin(next);
         syncDrumAmp();
       }
     });
@@ -3105,14 +3495,17 @@ async function boot() {
           persistFullSave();
           if (res.ok && res.harvested) {
             sound.play('ui_success');
+            triggerHaptic([16, 26, 20]);
             ui.spawnFloatingNumber('+1 мёд!', true);
             ui.showToast(`Собрана 1 банка мёда! (В запасе: ${res.totalHoney})`, 'gold');
             if (res.orderRes?.urgentCompleted) {
               sound.play('order_complete');
+              triggerHaptic([22, 32, 28]);
               ui.showToast(`Срочный заказ на мёд выполнен! +${res.orderRes.urgentReward} монет`, 'gold');
             }
           } else {
             sound.play('ui_failure');
+            triggerHaptic([32, 24, 32]);
             ui.showToast('Пчёлы разволновались! Улей закрылся на 90 сек.', 'warn');
           }
         });
@@ -3132,6 +3525,23 @@ async function boot() {
       ui.setScreen('radio');
       ui.renderRadioModal(sound.getRadioState(), sound.getRadioTracks());
       sound.play('ui_menu_open');
+      return;
+    }
+    if (nearStation === 'observatory') {
+      openObservatory();
+      return;
+    }
+    if (nearStation === 'hub_clock') {
+      const nextColorId = store.cycleHubClockColor();
+      farmWorld?.setHubClockColor(nextColorId);
+      farmWorld?.triggerHubClockRing(1.1);
+      const colorMeta = getHubClockColorById(nextColorId);
+      const timeStr = formatGameClock(gameHour);
+      sound.play('slot_tick', { volume: 0.72, pitch: 1.05 });
+      sound.play('oven_ready', { volume: 0.42, pitch: 1.28 });
+      triggerHaptic([12, 18]);
+      ui.showToast(`Будильник «Колос» (${timeStr}) — цвет: ${colorMeta.name}`, 'gold', 'hub_clock');
+      persistFullSave();
       return;
     }
     if (heldBale) {
@@ -3978,6 +4388,15 @@ async function boot() {
         const rd = Math.hypot(playerCtrl.position.x - HUB_STATIONS.radio.interactPos.x, playerCtrl.position.z - HUB_STATIONS.radio.interactPos.z);
         if (rd <= HUB_STATIONS.radio.interactRadius) nearStation = 'radio';
       }
+      if (!nearStation && !tool.isVehicle) {
+        const hcd = Math.hypot(playerCtrl.position.x - HUB_STATIONS.hubClock.interactPos.x, playerCtrl.position.z - HUB_STATIONS.hubClock.interactPos.z);
+        if (hcd <= HUB_STATIONS.hubClock.interactRadius) nearStation = 'hub_clock';
+      }
+      if (!nearStation && !tool.isVehicle) {
+        const obPos = HUB_STATIONS.observatory.interactPos;
+        const obd = Math.hypot(playerCtrl.position.x - obPos.x, playerCtrl.position.z - obPos.z);
+        if (obd <= HUB_STATIONS.observatory.interactRadius) nearStation = 'observatory';
+      }
       if (!nearStation && !tool.isVehicle && !galleryActive) {
         const sgPos = HUB_STATIONS.shootingGallery.interactPos;
         const sgd = Math.hypot(playerCtrl.position.x - sgPos.x, playerCtrl.position.z - sgPos.z);
@@ -4188,6 +4607,7 @@ async function boot() {
         artifactsCount: (store.state.foundArtifacts || []).length,
         artifactsBonusText: `+${yB}% урожай · +${bB}% выпечка`,
         achCount: (store.state.unlockedAchievements || []).length,
+        achTotal: ACHIEVEMENTS.length,
         clockText: formatGameClock(gameHour)
       });
     }
@@ -4204,6 +4624,9 @@ async function boot() {
     }
 
     farmWorld.updateRadio(dt, sound.getRadioState());
+    farmWorld.updateHubClock(dt, gameHour);
+    farmWorld.updateObservatory(dt, gameHour);
+    if (observatory.isActive()) observatory.update(dt, gameHour);
     farmWorld.updateAmpVisuals(dt, sound.getAmpVisualState(dt));
 
     if (screenState === 'playing' && heldBale && playerCtrl) {

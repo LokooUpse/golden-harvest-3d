@@ -272,7 +272,7 @@ export class SoundManager {
     for (const k of keys) this._loadBuffer(k);
   }
 
-  playDrum(piece) {
+  _getDrumConfig(piece) {
     const map = {
       kick:     { key: 'drum_kick',       pan:  0.00, vol: 1.0 },
       snare:    { key: 'drum_snare',      pan: -0.16, vol: 1.0 },
@@ -283,9 +283,23 @@ export class SoundManager {
       tom_low:  { key: 'drum_tom_low',    pan:  0.30, vol: 1.0 },
       ride:     { key: 'drum_ride',       pan:  0.36, vol: 0.94 }
     };
-    const cfg = map[piece];
+    return map[piece] || null;
+  }
+
+  playDrum(piece) {
+    const cfg = this._getDrumConfig(piece);
     if (!cfg) return;
     this.play(cfg.key, { volume: cfg.vol, pan: cfg.pan });
+  }
+
+  playDrumAt(piece, wx, wz, lx, lz, listenerYaw = 0) {
+    const cfg = this._getDrumConfig(piece);
+    if (!cfg) return;
+    this.playAt(cfg.key, wx, wz, lx, lz, {
+      volume: cfg.vol * 0.92,
+      maxDist: 42,
+      listenerYaw
+    });
   }
 
   preloadCore() {

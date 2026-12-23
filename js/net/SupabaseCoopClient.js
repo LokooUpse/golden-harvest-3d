@@ -509,6 +509,24 @@ export class CoopSession {
     });
   }
 
+  sendAmpState({ isPlaying, trackIndex }) {
+    this.publish({
+      k: this.isHost ? 'amp_state' : 'intent_amp_state',
+      on: isPlaying ? 1 : 0,
+      idx: Math.max(0, Math.floor(Number(trackIndex) || 0)),
+      from: this.playerId
+    });
+  }
+
+  sendDrumHit(piece) {
+    if (!piece) return;
+    this.publish({
+      k: this.isHost ? 'drum_hit' : 'intent_drum_hit',
+      pc: String(piece).slice(0, 16),
+      from: this.playerId
+    });
+  }
+
   sendGalleryScore({ score = 0, bestScore = 0, tierId = '', name = '' } = {}) {
     const cleanScore = Math.max(0, Math.floor(Number(score) || 0));
     const cleanBest = Math.max(cleanScore, Math.floor(Number(bestScore) || 0));
@@ -846,6 +864,20 @@ export class CoopSession {
         return;
       }
 
+      if (msg.k === 'intent_amp_state') {
+        const idx = Math.max(0, Math.floor(Number(msg.idx) || 0));
+        this.handlers.onRemoteAmpState?.({ isPlaying: Boolean(msg.on), trackIndex: idx, from: pid });
+        this.publish({ k: 'amp_state', on: msg.on ? 1 : 0, idx, from: pid });
+        return;
+      }
+
+      if (msg.k === 'intent_drum_hit' && msg.pc) {
+        const piece = String(msg.pc).slice(0, 16);
+        this.handlers.onRemoteDrumHit?.({ piece, from: pid });
+        this.publish({ k: 'drum_hit', pc: piece, from: pid });
+        return;
+      }
+
       if (msg.k === 'intent_gallery_score') {
         const payload = {
           score: Math.max(0, Math.floor(Number(msg.sc) || 0)),
@@ -937,7 +969,7 @@ export class CoopSession {
     }
 
     // --- Гость принимает авторитетные коммиты от Хоста ---
-    if (!this.hostId && ['host_hello', 'full_snap', 'world_delta', 'field_cut', 'veh_lock', 'bale_spawn', 'bale_hold', 'bale_throw', 'bale_catch', 'radio_state', 'season_reset'].includes(msg.k)) {
+    if (!this.hostId && ['host_hello', 'full_snap', 'world_delta', 'field_cut', 'veh_lock', 'bale_spawn', 'bale_hold', 'bale_throw', 'bale_catch', 'radio_state', 'amp_state', 'drum_hit', 'season_reset'].includes(msg.k)) {
       this.hostId = pid;
     }
     if (msg.k === 'host_hello') {
@@ -1034,6 +1066,16 @@ export class CoopSession {
 
     if (msg.k === 'radio_state' && msg.from !== this.playerId) {
       this.handlers.onRemoteRadioState?.({ isOn: Boolean(msg.on), trackIndex: msg.idx || 0, from: msg.from || pid });
+      return;
+    }
+
+    if (msg.k === 'amp_state' && msg.from !== this.playerId) {
+      this.handlers.onRemoteAmpState?.({ isPlaying: Boolean(msg.on), trackIndex: Math.max(0, Math.floor(Number(msg.idx) || 0)), from: msg.from || pid });
+      return;
+    }
+
+    if (msg.k === 'drum_hit' && msg.from !== this.playerId && msg.pc) {
+      this.handlers.onRemoteDrumHit?.({ piece: String(msg.pc).slice(0, 16), from: msg.from || pid });
       return;
     }
 

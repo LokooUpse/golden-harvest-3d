@@ -1,6 +1,7 @@
 // Состояние игры v1.4.0: безопасные сохранения (localStorage + IndexedDB),
 // динамическая цена хлеба (рыночный спрос), тюки от комбайна, находки и доска достижений.
 
+import { CONSTELLATIONS, getObservatoryTierForCount } from '../config/observatoryConfig.js';
 import {
   CURRENT_SCHEMA_VERSION,
   TOOLS,
@@ -134,6 +135,7 @@ export function createInitialGameState() {
       vehiclePaint: 'classic_red',
       fenceStyle: 'classic_ranch',
       farmerOutfit: 'classic',
+      hubClockColor: 'red',
       ownedPaints: ['classic_red'],
       ownedOutfits: ['classic'],
       ownedDecor: []
@@ -159,7 +161,10 @@ export function createInitialGameState() {
       totalHoneyCollected: 0,
       fishPiesBaked: 0,
       drumHits: 0,
-      ampTracksPlayed: 0
+      ampTracksPlayed: 0,
+      hoopShotsTotal: 0,
+      bestHoopStreak: 0,
+      hoopLongShots: 0
     },
     onboarding: {
       harvestedFirstWheat: false,
@@ -180,6 +185,11 @@ export function createInitialGameState() {
       bestStreak: 0,
       bestAccuracy: 0,
       rifleLevel: 0
+    },
+    observatory: {
+      discoveredConstellations: [],
+      shootingStarsSpotted: 0,
+      sessionsCount: 0
     },
     materials: {
       timber: 0,
@@ -300,7 +310,10 @@ export function migrateSaveData(raw) {
       totalHoneyCollected: Math.max(0, Math.floor(Number(raw.stats?.totalHoneyCollected) || 0)),
       fishPiesBaked: Math.max(0, Math.floor(Number(raw.stats?.fishPiesBaked) || 0)),
       drumHits: Math.max(0, Math.floor(Number(raw.stats?.drumHits) || 0)),
-      ampTracksPlayed: Math.max(0, Math.floor(Number(raw.stats?.ampTracksPlayed) || 0))
+      ampTracksPlayed: Math.max(0, Math.floor(Number(raw.stats?.ampTracksPlayed) || 0)),
+      hoopShotsTotal: Math.max(0, Math.floor(Number(raw.stats?.hoopShotsTotal) || 0)),
+      bestHoopStreak: Math.max(0, Math.floor(Number(raw.stats?.bestHoopStreak) || 0)),
+      hoopLongShots: Math.max(0, Math.floor(Number(raw.stats?.hoopLongShots) || 0))
     },
     onboarding: {
       harvestedFirstWheat: Boolean(raw.onboarding?.harvestedFirstWheat),
@@ -428,6 +441,7 @@ export function migrateSaveData(raw) {
       vehiclePaint: VEHICLE_PAINTS.some((p) => p.id === raw.cosmetics?.vehiclePaint) ? raw.cosmetics.vehiclePaint : 'classic_red',
       fenceStyle: FENCE_STYLES.some((f) => f.id === raw.cosmetics?.fenceStyle) ? raw.cosmetics.fenceStyle : 'classic_ranch',
       farmerOutfit: FARMER_OUTFITS.some((o) => o.id === raw.cosmetics?.farmerOutfit) ? raw.cosmetics.farmerOutfit : 'classic',
+      hubClockColor: ['red', 'mint', 'ochre', 'blue'].includes(raw.cosmetics?.hubClockColor) ? raw.cosmetics.hubClockColor : 'red',
       ownedPaints: Array.isArray(raw.cosmetics?.ownedPaints)
         ? Array.from(new Set(['classic_red', ...raw.cosmetics.ownedPaints.filter((id) => VEHICLE_PAINTS.some((p) => p.id === id))]))
         : ['classic_red'],
@@ -438,7 +452,7 @@ export function migrateSaveData(raw) {
         ? Array.from(new Set(raw.cosmetics.ownedDecor.filter((id) => HUB_DECOR_ITEMS.some((d) => d.id === id))))
         : []
     },
-    urgentOrder: raw.urgentOrder && typeof raw.urgentOrder === 'object' && raw.urgentOrder.timeLeft > 0 ? raw.urgentOrder : null,
+    urgentOrder: raw.urgentOrder && typeof raw.urgentOrder === 'object' && raw.urgentOrder.timeLeft > 0 && raw.urgentOrder.type !== 'hoop_shots' ? raw.urgentOrder : null,
     urgentOrderCooldown: raw.urgentOrderCooldown !== undefined && Number.isFinite(Number(raw.urgentOrderCooldown)) ? Math.max(0, Number(raw.urgentOrderCooldown)) : 120,
     orderStreak: Math.max(0, Math.floor(Number(raw.orderStreak) || 0)),
     activeOrder,
@@ -456,6 +470,13 @@ export function migrateSaveData(raw) {
       bestStreak: Math.max(0, Math.floor(Number(raw.shootingGallery?.bestStreak) || 0)),
       bestAccuracy: Math.max(0, Math.min(100, Math.floor(Number(raw.shootingGallery?.bestAccuracy) || 0))),
       rifleLevel: Math.max(0, Math.min(3, Math.floor(Number(raw.shootingGallery?.rifleLevel) || 0)))
+    },
+    observatory: {
+      discoveredConstellations: Array.isArray(raw.observatory?.discoveredConstellations)
+        ? Array.from(new Set(raw.observatory.discoveredConstellations.filter((id) => CONSTELLATIONS.some((c) => c.id === id))))
+        : [],
+      shootingStarsSpotted: Math.max(0, Math.floor(Number(raw.observatory?.shootingStarsSpotted) || 0)),
+      sessionsCount: Math.max(0, Math.floor(Number(raw.observatory?.sessionsCount) || 0))
     },
     materials: {
       timber: Math.max(0, Math.floor(Number(raw.materials?.timber) || 0)),
@@ -1195,6 +1216,81 @@ export class GameStateStore {
     return this.state.stats.ampTracksPlayed;
   }
 
+  recordHoopScore({ isLongShot = false, streak = 1 } = {}) {
+    if (!this.state.stats) this.state.stats = {};
+    const cleanStreak = Math.max(1, Math.floor(Number(streak) || 1));
+    this.state.stats.hoopShotsTotal = (this.state.stats.hoopShotsTotal || 0) + 1;
+    this.state.stats.bestHoopStreak = Math.max(this.state.stats.bestHoopStreak || 0, cleanStreak);
+    if (isLongShot) {
+      this.state.stats.hoopLongShots = (this.state.stats.hoopLongShots || 0) + 1;
+    }
+    return { coinsEarned: 0, streak: cleanStreak, isLongShot: Boolean(isLongShot), orderRes: { completed: false } };
+  }
+
+  setHubClockColor(colorId) {
+    const valid = ['red', 'mint', 'ochre', 'blue'];
+    const clean = valid.includes(colorId) ? colorId : 'red';
+    if (!this.state.cosmetics) this.state.cosmetics = {};
+    this.state.cosmetics.hubClockColor = clean;
+    return clean;
+  }
+
+  cycleHubClockColor() {
+    const valid = ['red', 'mint', 'ochre', 'blue'];
+    const cur = this.state.cosmetics?.hubClockColor || 'red';
+    const idx = valid.indexOf(cur);
+    const next = valid[(idx + 1) % valid.length];
+    return this.setHubClockColor(next);
+  }
+
+  _ensureObservatoryState() {
+    if (!this.state.observatory || typeof this.state.observatory !== 'object') {
+      this.state.observatory = { discoveredConstellations: [], shootingStarsSpotted: 0, sessionsCount: 0 };
+    }
+    if (!Array.isArray(this.state.observatory.discoveredConstellations)) {
+      this.state.observatory.discoveredConstellations = [];
+    }
+    return this.state.observatory;
+  }
+
+  recordObservatorySession() {
+    const obs = this._ensureObservatoryState();
+    obs.sessionsCount = (obs.sessionsCount || 0) + 1;
+    return obs.sessionsCount;
+  }
+
+  recordConstellationDiscovery(constellationId) {
+    const valid = CONSTELLATIONS.find((c) => c.id === constellationId);
+    if (!valid) return { ok: false, isNew: false };
+    const obs = this._ensureObservatoryState();
+    const prevTier = getObservatoryTierForCount(obs.discoveredConstellations.length).tier;
+    const isNew = !obs.discoveredConstellations.includes(constellationId);
+    if (isNew) {
+      obs.discoveredConstellations.push(constellationId);
+    }
+    const newTierSpec = getObservatoryTierForCount(obs.discoveredConstellations.length);
+    return {
+      ok: true,
+      isNew,
+      constellation: valid,
+      totalDiscovered: obs.discoveredConstellations.length,
+      totalAvailable: CONSTELLATIONS.length,
+      tierUp: newTierSpec.tier > prevTier,
+      tierSpec: newTierSpec
+    };
+  }
+
+  recordShootingStarSpotted() {
+    const obs = this._ensureObservatoryState();
+    obs.shootingStarsSpotted = (obs.shootingStarsSpotted || 0) + 1;
+    return obs.shootingStarsSpotted;
+  }
+
+  getObservatoryTier() {
+    const obs = this._ensureObservatoryState();
+    return getObservatoryTierForCount(obs.discoveredConstellations.length);
+  }
+
   setFieldSnapshot(bitmask, count) {
     this.state.fieldBitmask = bitmask || null;
     this.state.fieldCount = count || 0;
@@ -1495,6 +1591,49 @@ export class GameStateStore {
       return { ok: true, state: this.state };
     } catch (e) {
       return { ok: false, reason: 'parse_error', error: e.message };
+    }
+  }
+
+  exportSaveCode() {
+    this.state.savedAt = Date.now();
+    const compact = JSON.stringify(this.state);
+    let b64 = '';
+    if (typeof TextEncoder !== 'undefined' && typeof btoa === 'function') {
+      const bytes = new TextEncoder().encode(compact);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      b64 = btoa(bin);
+    } else if (typeof Buffer !== 'undefined') {
+      b64 = Buffer.from(compact, 'utf8').toString('base64');
+    } else {
+      b64 = btoa(unescape(encodeURIComponent(compact)));
+    }
+    return `GH3D:${b64}`;
+  }
+
+  importSaveCode(rawCode) {
+    const trimmed = String(rawCode || '').trim();
+    if (!trimmed) return { ok: false, reason: 'empty_code' };
+    if (trimmed.startsWith('{')) {
+      return this.importJSON(trimmed);
+    }
+    const cleanB64 = trimmed.replace(/^GH3D:/i, '').replace(/\s+/g, '');
+    if (!cleanB64) return { ok: false, reason: 'empty_code' };
+    try {
+      let jsonStr = '';
+      if (typeof TextDecoder !== 'undefined' && typeof atob === 'function') {
+        const bin = atob(cleanB64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        jsonStr = new TextDecoder().decode(bytes);
+      } else if (typeof Buffer !== 'undefined') {
+        jsonStr = Buffer.from(cleanB64, 'base64').toString('utf8');
+      } else {
+        jsonStr = decodeURIComponent(escape(atob(cleanB64)));
+      }
+      return this.importJSON(jsonStr);
+    } catch (e) {
+      return { ok: false, reason: 'decode_error', error: e.message };
     }
   }
 

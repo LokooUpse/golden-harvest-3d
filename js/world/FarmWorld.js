@@ -14,6 +14,9 @@ import { buildTrophyBooth370, buildRemasteredWindmill370, buildHubLantern370 } f
 import { buildFieldChest370, buildFieldHayBale370, buildDestructibleSandcastle370, buildFieldCrow370, buildButterfly370 } from './FieldModels370.js';
 import { buildBeachAndLake350 } from './BeachLake350.js';
 import { buildBasketballHoop360, createTvScoreboard360 } from './BasketballHoop360.js';
+import { buildHubClock452 } from './HubClock452.js';
+import { buildObservatory460 } from './Observatory460.js';
+import { OBSERVATORY_ZONE } from '../config/observatoryConfig.js';
 import { mergeStaticGroupByMaterial, freezeStaticMatrices } from '../render/StaticBatcher.js';
 import {
   createHubDecorTextures395,
@@ -75,8 +78,10 @@ export const FIELD_ISLANDS = [
   { id: 'fishing_lake', x: 56, z: 48, clearRadius: 15.8, collisionRadius: 0 },
   { id: 'basketball_hoop', x: 1.6, z: 15.6, clearRadius: 2.8, collisionRadius: 0.72 },
   { id: 'apiary_meadow', x: -60, z: -50, clearRadius: 8.2, collisionRadius: 0 },
-  { id: 'shooting_gallery', x: -15.4, z: 13.8, clearRadius: 6.6, collisionRadius: 0 }
+  { id: 'shooting_gallery', x: -15.4, z: 13.8, clearRadius: 6.6, collisionRadius: 0 },
+  { id: 'observatory_hill', x: OBSERVATORY_ZONE.x, z: OBSERVATORY_ZONE.z, clearRadius: OBSERVATORY_ZONE.clearRadius, collisionRadius: 0 }
 ];
+export { OBSERVATORY_ZONE };
 
 export const APIARY_ZONE = {
   x: -60,
@@ -171,6 +176,22 @@ export const HUB_STATIONS = {
     pos: new THREE.Vector3(-11.7, 0, -3.7),
     interactPos: new THREE.Vector3(-10.8, 0, -2.1),
     interactRadius: 3.1
+  },
+  hubClock: {
+    id: 'hub_clock',
+    name: 'Уличный будильник «Колос»',
+    pos: new THREE.Vector3(3.1, 0, -8.3),
+    interactPos: new THREE.Vector3(2.5, 0, -6.9),
+    interactRadius: 2.9,
+    rotY: -0.35
+  },
+  observatory: {
+    id: 'observatory',
+    name: 'Обсерватория «Звёздный Колос»',
+    pos: new THREE.Vector3(OBSERVATORY_ZONE.x, 0, OBSERVATORY_ZONE.z),
+    interactPos: new THREE.Vector3(OBSERVATORY_ZONE.interactPos.x, 0, OBSERVATORY_ZONE.interactPos.z),
+    interactRadius: OBSERVATORY_ZONE.interactRadius,
+    rotY: OBSERVATORY_ZONE.rotY
   },
   shootingGallery: {
     id: 'shooting_gallery',
@@ -1840,6 +1861,47 @@ export class FarmWorld {
     this.radioRing.userData.noShadow = true;
     this.root.add(this.radioRing);
 
+    // 5. Уличный будильник «Колос» на дубовой бочке в хабе (показывает игровое время и меняет цвет корпуса)
+    const clockBuilt = buildHubClock452(
+      (opts) => this._mat(opts),
+      this.outlineMgr,
+      HUB_STATIONS.hubClock.pos,
+      HUB_STATIONS.hubClock.rotY,
+      'red'
+    );
+    this.root.add(clockBuilt.group);
+    this._hubClockObj = clockBuilt;
+    this.obstacles.push({ x: HUB_STATIONS.hubClock.pos.x, z: HUB_STATIONS.hubClock.pos.z, r: 0.62 });
+
+    const cRingGeo = new THREE.RingGeometry(0.62, 0.80, 24);
+    const cRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffd166,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false
+    });
+    this.hubClockRing = new THREE.Mesh(cRingGeo, cRingMat);
+    this.hubClockRing.rotation.x = -Math.PI / 2;
+    this.hubClockRing.position.set(HUB_STATIONS.hubClock.interactPos.x, 0.045, HUB_STATIONS.hubClock.interactPos.z);
+    this.hubClockRing.userData.noOutline = true;
+    this.hubClockRing.userData.noShadow = true;
+    this.root.add(this.hubClockRing);
+
+    // 6. Новая 3D-локация v4.6.0 (Итерация 2.1 блокаут)
+    const obsBuilt = buildObservatory460(
+      (opts) => this._mat(opts),
+      this.outlineMgr,
+      HUB_STATIONS.observatory.pos,
+      HUB_STATIONS.observatory.rotY,
+      0
+    );
+    this.root.add(obsBuilt.group);
+    this._observatoryObj = obsBuilt;
+    for (const ob of obsBuilt.obstacles) {
+      this.obstacles.push(ob);
+    }
+
     // 3D-дуга прицеливания броска тюка (скрыта, пока игрок не целится тюком)
     this._initThrowArcPreview();
   }
@@ -3430,6 +3492,9 @@ export class FarmWorld {
     slot.throwSeq = seq | 0;
     slot.flightTime = 0;
     slot._hoopScored = false;
+    slot._bakeryDunked = false;
+    slot.throwOriginX = x;
+    slot.throwOriginZ = z;
     slot._prevHoopX = x;
     slot._prevHoopY = Math.max(slot.radius, y);
     slot._prevHoopZ = z;
@@ -3468,6 +3533,49 @@ export class FarmWorld {
   updateRadio(dt, radioState) {
     if (this._radioObj) {
       this._radioObj.updateRadioVisuals(dt, radioState);
+    }
+  }
+
+  updateHubClock(dt, gameHour) {
+    if (this._hubClockObj) {
+      this._hubClockObj.update(dt, gameHour, this._eveningLevel || 0);
+    }
+  }
+
+  setHubClockColor(colorId) {
+    if (this._hubClockObj) {
+      return this._hubClockObj.setColor(colorId);
+    }
+    return null;
+  }
+
+  triggerHubClockRing(duration = 1.2) {
+    if (this._hubClockObj) {
+      this._hubClockObj.triggerRing(duration);
+    }
+  }
+
+  updateObservatory(dt, gameHour) {
+    if (this._observatoryObj) {
+      this._observatoryObj.update(dt, gameHour, this._eveningLevel || 0);
+    }
+  }
+
+  setObservatoryTier(tier) {
+    if (this._observatoryObj) {
+      this._observatoryObj.setTier(tier);
+    }
+  }
+
+  setObservatoryAim(azDeg, elDeg) {
+    if (this._observatoryObj) {
+      this._observatoryObj.setManualAim(azDeg, elDeg);
+    }
+  }
+
+  clearObservatoryAim() {
+    if (this._observatoryObj) {
+      this._observatoryObj.clearManualAim();
     }
   }
 
@@ -4000,7 +4108,7 @@ export class FarmWorld {
           payload = { title: 'ВИТРИНА КОЛЛЕКЦИОНЕРА', line1, line2, accent: '#ffe178' };
         }
       } else if (sign.id === 'achievements') {
-        const line1 = `Достижения: ${info.achCount || 0} / 8`;
+        const line1 = `Достижения: ${info.achCount || 0} / ${info.achTotal || 21}`;
         const line2 = `Время на ферме: ${info.clockText || '12:00'} · [J] Дневник`;
         const key = `${line1}|${line2}`;
         if (key !== sign.lastKey) {
@@ -4679,6 +4787,7 @@ export class FarmWorld {
           const bdx = b.x - HUB_STATIONS.bakery.interactPos.x;
           const bdz = b.z - HUB_STATIONS.bakery.interactPos.z;
           if (bdx * bdx + bdz * bdz <= BALE_PHYSICS.BAKERY_DUNK_RADIUS * BALE_PHYSICS.BAKERY_DUNK_RADIUS && b.y <= 3.2) {
+            b._bakeryDunked = true;
             this.onBaleBakeryDunk(b);
           }
         }
@@ -4689,6 +4798,17 @@ export class FarmWorld {
           const newScore = this.tvScoreboard ? this.tvScoreboard.incrementScore() : 1;
           if (this.onBaleBasketballScore) {
             this.onBaleBasketballScore(b, newScore, hoop.rimWorldPos);
+          }
+        }
+        // Сброс серии попаданий в кольцо, если бросок в сторону кольца приземлился без гола
+        if (b.landed && b.active && b.thrownBy && !b._hoopScored && !b._bakeryDunked && this.basketballHoop && this.onBaleBasketballMiss) {
+          const rim = this.basketballHoop.rimWorldPos;
+          const landDist = Math.hypot(b.x - rim.x, b.z - rim.z);
+          const origDist = (Number.isFinite(b.throwOriginX) && Number.isFinite(b.throwOriginZ))
+            ? Math.hypot(b.throwOriginX - rim.x, b.throwOriginZ - rim.z)
+            : 99;
+          if (landDist <= 11.0 && origDist <= 18.0) {
+            this.onBaleBasketballMiss(b);
           }
         }
       }

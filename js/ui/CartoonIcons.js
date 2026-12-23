@@ -123,6 +123,29 @@ export const ICONS = {
     <path d="M9.5 24l1.5-12h6l1.5 12z" fill="#efe3c8" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
     <path d="M14 11L6 4M14 11l8-7M14 11l8 7M14 11l-8 7" stroke="#8d5b32" stroke-width="2.4" stroke-linecap="round"/>
     <circle cx="14" cy="11" r="2.2" fill="#e2b13c" stroke="${INK}" stroke-width="1.6"/>
+  </svg>`,
+
+  radio: `<svg viewBox="0 0 28 28" class="svg-ico" aria-hidden="true">
+    <path d="M7 10L19 4" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/>
+    <rect x="4" y="10" width="20" height="13" rx="3" fill="#b86b3a" stroke="${INK}" stroke-width="2.2"/>
+    <circle cx="10.5" cy="16.5" r="3.6" fill="#3a2a1d" stroke="${INK}" stroke-width="1.8"/>
+    <rect x="16.5" y="13" width="5" height="2.4" rx="1" fill="#ffe082" stroke="${INK}" stroke-width="1.4"/>
+    <circle cx="19" cy="18.8" r="1.7" fill="#ffd23f" stroke="${INK}" stroke-width="1.4"/>
+  </svg>`,
+
+  clock: `<svg viewBox="0 0 28 28" class="svg-ico" aria-hidden="true">
+    <circle cx="8" cy="6.5" r="3" fill="#e2b13c" stroke="${INK}" stroke-width="2"/>
+    <circle cx="20" cy="6.5" r="3" fill="#e2b13c" stroke="${INK}" stroke-width="2"/>
+    <rect x="5" y="7.5" width="18" height="15" rx="4.5" fill="#c63527" stroke="${INK}" stroke-width="2.2"/>
+    <rect x="8" y="10.5" width="12" height="9" rx="2.2" fill="#f7edd6" stroke="${INK}" stroke-width="1.8"/>
+    <path d="M14 15v-3M14 15l2.6 1.5" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>
+  </svg>`,
+
+  telescope: `<svg viewBox="0 0 28 28" class="svg-ico" aria-hidden="true">
+    <path d="M13 15l-4.5 9M13 15l4.5 9M13 15v8.5" stroke="#6b4326" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M5 13.5l14.5-6.5 2.5 5.2-14.5 6.5z" fill="#dca83e" stroke="${INK}" stroke-width="2.1" stroke-linejoin="round"/>
+    <path d="M19 6.5l3.5-1.5 2.5 5.4-3.5 1.5z" fill="#438e80" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
+    <circle cx="7" cy="6.5" r="2.2" fill="#ffe678" stroke="${INK}" stroke-width="1.5"/>
   </svg>`
 };
 

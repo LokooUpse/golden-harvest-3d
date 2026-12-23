@@ -198,6 +198,8 @@ export class UIManager {
     document.getElementById('btn-resume')?.addEventListener('click', () => this.cb.onResumeGame?.());
     document.getElementById('btn-pause-shop')?.addEventListener('click', () => this.cb.onOpenShop?.());
     document.getElementById('btn-pause-achievements')?.addEventListener('click', () => this.cb.onOpenAchievements?.());
+    document.getElementById('btn-photo-mode')?.addEventListener('click', () => this.cb.onTogglePhotoMode?.(true));
+    document.getElementById('btn-exit-photo-mode')?.addEventListener('click', () => this.cb.onTogglePhotoMode?.(false));
     document.getElementById('btn-pause-settings')?.addEventListener('click', () => this.cb.onOpenSettings?.('pause'));
     document.getElementById('btn-pause-replant')?.addEventListener('click', () => this.cb.onManualReplantField?.());
     document.getElementById('btn-to-main-menu')?.addEventListener('click', () => this.cb.onReturnMainMenu?.());
@@ -304,6 +306,19 @@ export class UIManager {
     this.el.btnApplyReload?.addEventListener('click', () => window.location.reload());
 
     document.getElementById('btn-export-save')?.addEventListener('click', () => this.cb.onExportSave?.());
+    document.getElementById('btn-copy-save-code')?.addEventListener('click', () => this.cb.onCopySaveCode?.());
+    document.getElementById('btn-load-save-code')?.addEventListener('click', () => {
+      const inp = document.getElementById('save-code-input');
+      const raw = String(inp?.value || '').trim();
+      if (!raw) {
+        this.showToast('Сначала вставь код сохранения в поле', 'warn');
+        return;
+      }
+      if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        if (!window.confirm('Загрузить сохранение по коду? Текущий прогресс будет заменён.')) return;
+      }
+      this.cb.onImportSaveCode?.(raw);
+    });
     const fileInput = document.getElementById('import-save-file');
     document.getElementById('btn-import-save')?.addEventListener('click', () => {
       if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
@@ -326,6 +341,14 @@ export class UIManager {
     });
 
     window.addEventListener('resize', () => this.updateOrientationHint());
+  }
+
+  setPhotoMode(active) {
+    const on = Boolean(active);
+    if (typeof document !== 'undefined') {
+      document.body?.classList.toggle('photo-mode', on);
+      document.getElementById('btn-exit-photo-mode')?.classList.toggle('hidden', !on);
+    }
   }
 
   _handleResetClick() {
@@ -357,6 +380,7 @@ export class UIManager {
   }
 
   setScreen(screen) {
+    if (screen !== 'playing') this.setPhotoMode(false);
     this.el.mainMenu?.classList.toggle('hidden', screen !== 'menu');
     this.el.pauseMenu?.classList.toggle('hidden', screen !== 'pause');
     this.el.shopModal?.classList.toggle('hidden', screen !== 'shop');
@@ -368,7 +392,8 @@ export class UIManager {
     this.el.radioModal?.classList.toggle('hidden', screen !== 'radio');
     this.el.ampModal?.classList.toggle('hidden', screen !== 'amp');
     this.el.galleryModal?.classList.toggle('hidden', screen !== 'shooting_gallery');
-    this.el.hud?.classList.toggle('hidden', screen === 'menu' || screen === 'coop');
+    document.getElementById('observatory-overlay')?.classList.toggle('hidden', screen !== 'observatory');
+    this.el.hud?.classList.toggle('hidden', screen === 'menu' || screen === 'coop' || screen === 'observatory');
     if (screen !== 'playing') this.el.speedlines?.classList.add('hidden');
     this.updateMobileVisibility(screen === 'playing');
   }
@@ -793,7 +818,13 @@ export class UIManager {
       }
     } else if (nearStation === 'radio') {
       desktopPrompt = '[E] Радио «Колос-FM» — волны, громкость, вкл/выкл';
-      mobileBtnHtml = `<span>Радио FM</span>`;
+      mobileBtnHtml = `${iconSlot('radio')}<span>Радио FM</span>`;
+    } else if (nearStation === 'hub_clock') {
+      desktopPrompt = '[E] Будильник «Колос» — сменить цвет корпуса';
+      mobileBtnHtml = `${iconSlot('clock')}<span>Цвет часов</span>`;
+    } else if (nearStation === 'observatory') {
+      desktopPrompt = '[E] Обсерватория «Звёздный Колос» — заглянуть в телескоп';
+      mobileBtnHtml = `${iconSlot('telescope')}<span>Телескоп</span>`;
     } else if (nearStation === 'parked_tractor') {
       desktopPrompt = '[E] Сесть в Мини-трактор';
       mobileBtnHtml = `${iconSlot('mini_tractor')}<span>Сесть в трактор</span>`;
