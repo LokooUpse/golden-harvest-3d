@@ -275,7 +275,9 @@ export class SupabaseRealtimeTransport {
 
   _sendFrame(frame) {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(frame));
+      try {
+        this.ws.send(JSON.stringify(frame));
+      } catch (_) {}
     }
   }
 
@@ -514,6 +516,14 @@ export class CoopSession {
       k: this.isHost ? 'amp_state' : 'intent_amp_state',
       on: isPlaying ? 1 : 0,
       idx: Math.max(0, Math.floor(Number(trackIndex) || 0)),
+      from: this.playerId
+    });
+  }
+
+  sendMailboxState(isOpen) {
+    this.publish({
+      k: this.isHost ? 'mailbox_state' : 'intent_mailbox_state',
+      open: isOpen ? 1 : 0,
       from: this.playerId
     });
   }
@@ -871,6 +881,13 @@ export class CoopSession {
         return;
       }
 
+      if (msg.k === 'intent_mailbox_state') {
+        const open = Boolean(msg.open);
+        this.handlers.onRemoteMailboxState?.({ isOpen: open, from: pid });
+        this.publish({ k: 'mailbox_state', open: open ? 1 : 0, from: pid });
+        return;
+      }
+
       if (msg.k === 'intent_drum_hit' && msg.pc) {
         const piece = String(msg.pc).slice(0, 16);
         this.handlers.onRemoteDrumHit?.({ piece, from: pid });
@@ -969,7 +986,7 @@ export class CoopSession {
     }
 
     // --- Гость принимает авторитетные коммиты от Хоста ---
-    if (!this.hostId && ['host_hello', 'full_snap', 'world_delta', 'field_cut', 'veh_lock', 'bale_spawn', 'bale_hold', 'bale_throw', 'bale_catch', 'radio_state', 'amp_state', 'drum_hit', 'season_reset'].includes(msg.k)) {
+    if (!this.hostId && ['host_hello', 'full_snap', 'world_delta', 'field_cut', 'veh_lock', 'bale_spawn', 'bale_hold', 'bale_throw', 'bale_catch', 'radio_state', 'amp_state', 'mailbox_state', 'drum_hit', 'season_reset'].includes(msg.k)) {
       this.hostId = pid;
     }
     if (msg.k === 'host_hello') {
@@ -1071,6 +1088,11 @@ export class CoopSession {
 
     if (msg.k === 'amp_state' && msg.from !== this.playerId) {
       this.handlers.onRemoteAmpState?.({ isPlaying: Boolean(msg.on), trackIndex: Math.max(0, Math.floor(Number(msg.idx) || 0)), from: msg.from || pid });
+      return;
+    }
+
+    if (msg.k === 'mailbox_state' && msg.from !== this.playerId) {
+      this.handlers.onRemoteMailboxState?.({ isOpen: Boolean(msg.open), from: msg.from || pid });
       return;
     }
 

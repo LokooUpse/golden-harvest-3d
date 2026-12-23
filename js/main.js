@@ -96,7 +96,7 @@ if ('serviceWorker' in navigator) {
   if (isLocal) {
     navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
   } else {
-    navigator.serviceWorker.register('./sw.js?v=4.6.1').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=4.6.4').catch(() => {});
   }
 }
 
@@ -138,6 +138,26 @@ async function boot() {
   let coopConfig = loadSavedCoopConfig();
   let coopTransport = null;
   let coopSession = null;
+  const remoteMailboxOpenPeers = new Set();
+  let mailboxArrivalAccum = 0;
+  function syncMailboxDoorState(instant = false) {
+    const open = (screenState === 'mailbox') || remoteMailboxOpenPeers.size > 0;
+    farmWorld?.setMailboxOpen(open, instant);
+  }
+  function closeMailboxIfOpen() {
+    if (screenState === 'mailbox') {
+      screenState = 'playing';
+      syncMailboxDoorState();
+      coopSession?.sendMailboxState(false);
+    }
+  }
+  function checkMailboxArrivals() {
+    const newLetters = store.syncMailboxArrivals();
+    if (newLetters.length > 0) {
+      farmWorld?.setMailboxHasUnread(true);
+      ui.showToast(`Новое письмо в почтовом ящике: «${newLetters[0].subject}»`, 'gold', 'mail');
+    }
+  }
   const coopGalleryScores = new Map();
   function getCoopGalleryLeaderboard() {
     if (!coopSession?.connected) return null;
@@ -253,7 +273,7 @@ async function boot() {
     farmWorld.setFinaleState(true, store.state.season || 1, true);
     fireworksSystem?.startCelebration({ x: 0, y: 0, z: -22 }, 11.5);
     playerCtrl?.setEnabled(false);
-    if (document.pointerLockElement) document.exitPointerLock?.();
+    if (document.pointerLockElement) { try { document.exitPointerLock?.(); } catch (_) {} }
     sound.play('level_up');
     ui.showToast('Золотой триумф! Кубок установлен во дворе', 'gold');
   }
@@ -293,6 +313,7 @@ async function boot() {
     farmWorld.setFoundArtifacts(store.state.foundArtifacts || []);
     farmWorld.setHubDecor(store.state.cosmetics?.ownedDecor || []);
     farmWorld.setHubClockColor(store.state.cosmetics?.hubClockColor || 'red');
+    farmWorld.setMailboxHasUnread(store.getUnreadMailboxCount() > 0);
     farmWorld.setObservatoryTier(store.getObservatoryTier().tier);
     farmWorld.setBarnState(store.state.barn?.stage || 0, store.state.barn?.modules || []);
   farmWorld.syncShootingGalleryTrophy(store.state.shootingGallery?.bestTier);
@@ -314,8 +335,8 @@ async function boot() {
     });
   }
 
-  function exitVehicle() {
-    if (screenState !== 'playing' || !playerCtrl) return;
+  function exitVehicle(force = false) {
+    if ((!force && screenState !== 'playing') || !playerCtrl) return;
     const curTool = getToolById(store.state.equippedToolId);
     if (!curTool.isVehicle) return;
 
@@ -627,6 +648,8 @@ async function boot() {
     }
     const wasGuest = Boolean(coopSession && !coopSession.isHost);
     coopSession = null;
+    remoteMailboxOpenPeers.clear();
+    syncMailboxDoorState();
     pendingHostFieldCount = 0;
     pendingHostFieldTargetCount = 0;
     remotePlayers?.clearAll();
@@ -696,6 +719,9 @@ async function boot() {
               name: cleanName
             });
           }
+          if (screenState === 'mailbox') {
+            session.sendMailboxState(true);
+          }
           if (isHost) {
             const ampSt = sound.getAmpState();
             const ampTracks = sound.getAmpTracks();
@@ -713,6 +739,7 @@ async function boot() {
         },
         onPeerLeft: (pid, name) => {
           remotePlayers?.removePeer(pid);
+          if (remoteMailboxOpenPeers.delete(pid)) syncMailboxDoorState();
           syncWorldProgressionVisuals();
           refreshCoopBanner();
           ui.showToast(`${name} покинул ферму`);
@@ -831,6 +858,12 @@ async function boot() {
           if (screenState === 'radio') {
             ui.renderRadioModal(sound.getRadioState(), sound.getRadioTracks());
           }
+        },
+        onRemoteMailboxState: ({ isOpen, from }) => {
+          if (!from) return;
+          if (isOpen) remoteMailboxOpenPeers.add(from);
+          else remoteMailboxOpenPeers.delete(from);
+          syncMailboxDoorState();
         },
         onRemoteAmpState: ({ isPlaying, trackIndex }) => {
           const tracks = sound.getAmpTracks();
@@ -1153,6 +1186,7 @@ async function boot() {
       particles?.spawnStarBurst(playerCtrl.position.x, playerCtrl.position.y + 0.3, playerCtrl.position.z - 1.2, 16);
       persistFullSave();
     }
+    checkMailboxArrivals();
   }
 
   const artifactViewer = new ArtifactViewer3D();
@@ -1191,6 +1225,7 @@ async function boot() {
       if (!isTouchDevice) playerCtrl?.requestPointerLock();
     },
     onResumeGame: () => {
+      closeMailboxIfOpen();
       sound.play('ui_unpause');
       screenState = 'playing';
       resumeOverlayActive = false;
@@ -1225,6 +1260,7 @@ async function boot() {
       }
     },
     onReturnMainMenu: () => {
+      closeMailboxIfOpen();
       if (photoModeActive) setPhotoMode(false);
       clearHeldBale({ dropToGround: false });
       sound.play('ui_cancel');
@@ -1236,6 +1272,7 @@ async function boot() {
     },
     onOpenShop: () => {
       if (finaleCin.active || screenState === 'finale') return;
+      closeMailboxIfOpen();
       if (photoModeActive) setPhotoMode(false);
       if (screenState === 'shop') {
         sound.play('ui_menu_close');
@@ -1259,6 +1296,7 @@ async function boot() {
     },
     onOpenAchievements: (tab = 'summary') => {
       if (finaleCin.active || screenState === 'finale') return;
+      closeMailboxIfOpen();
       if (photoModeActive) setPhotoMode(false);
       sound.play('journal_open');
       screenState = 'achievements';
@@ -1288,6 +1326,7 @@ async function boot() {
     },
     onRefreshShop: () => ui.renderShop(store.state),
     onCloseModals: () => {
+      closeMailboxIfOpen();
       sound.play('ui_menu_close');
       screenState = 'playing';
       resumeOverlayActive = false;
@@ -1816,17 +1855,30 @@ async function boot() {
       ui.showToast('Поле засеяно заново (без бонуса Нового сезона)');
     },
     onResetSave: () => {
+      if (artifactViewer?.isOpen()) artifactViewer.close();
       if (typeof observatory !== 'undefined' && observatory?.isActive()) closeObservatory();
+      if (ui.isApiaryMinigameActive()) ui.closeApiaryMinigame(true);
+      if (fishing.isActive()) exitFishing();
+      if (drumKitActive) exitDrumKit();
+      if (galleryActive) exitShootingGallery(false);
       finaleCin.active = false;
       finaleCin.timer = 0;
       fireworksSystem?.setQuality('off');
       fireworksSystem?.setQuality(settings.particles);
       if (coopSession) disconnectCoop(true);
       soloFarmBackup = null;
+      remoteMailboxOpenPeers.clear();
+      if (ui) ui._mailboxSelectedId = null;
+      farmWorld?.setMailboxOpen(false, true);
       store.reset();
+      hoopStreak = 0;
+      farmWorld?.tvScoreboard?.setStreak?.(0);
       vehicleBaleAccum.mini_tractor = 0;
       vehicleBaleAccum.combine_harvester = 0;
       pendingSwingCut = null;
+      heldBale = null;
+      cancelBaleCharge();
+      fpRig?.setHeldBale({ visible: false });
       setCruiseState(false, false);
       farmWorld?.clearAllFieldBales();
       wheatField?.replantAll();
@@ -1854,19 +1906,35 @@ async function boot() {
       ui.showToast('Сохранение экспортировано');
     },
     onImportSave: (jsonStr) => {
+      if (artifactViewer?.isOpen()) artifactViewer.close();
       if (typeof observatory !== 'undefined' && observatory?.isActive()) closeObservatory();
+      if (ui.isApiaryMinigameActive()) ui.closeApiaryMinigame(true);
+      if (fishing.isActive()) exitFishing();
+      if (drumKitActive) exitDrumKit();
+      if (galleryActive) exitShootingGallery(false);
       if (coopSession) disconnectCoop(true);
       soloFarmBackup = null;
+      remoteMailboxOpenPeers.clear();
+      if (ui) ui._mailboxSelectedId = null;
+      farmWorld?.setMailboxOpen(false, true);
       const res = store.importJSON(jsonStr);
       if (res.ok) {
         hoopStreak = 0;
         farmWorld?.tvScoreboard?.setStreak?.(0);
+        vehicleBaleAccum.mini_tractor = 0;
+        vehicleBaleAccum.combine_harvester = 0;
+        pendingSwingCut = null;
+        heldBale = null;
+        cancelBaleCharge();
+        fpRig?.setHeldBale({ visible: false });
         farmWorld?.clearAllFieldBales();
         setCruiseState(false, false);
         fpRig?.equip(store.state.equippedToolId);
         fpRig?.setCarriedBales(store.state.carriedBales || 0);
         if (store.state.fieldBitmask) {
           wheatField?.applyBitmask(store.state.fieldBitmask, store.state.fieldCount);
+        } else {
+          wheatField?.replantAll();
         }
         syncWorldProgressionVisuals();
         store.saveToBrowser();
@@ -1897,19 +1965,35 @@ async function boot() {
       }
     },
     onImportSaveCode: (rawCode) => {
+      if (artifactViewer?.isOpen()) artifactViewer.close();
       if (typeof observatory !== 'undefined' && observatory?.isActive()) closeObservatory();
+      if (ui.isApiaryMinigameActive()) ui.closeApiaryMinigame(true);
+      if (fishing.isActive()) exitFishing();
+      if (drumKitActive) exitDrumKit();
+      if (galleryActive) exitShootingGallery(false);
       if (coopSession) disconnectCoop(true);
       soloFarmBackup = null;
+      remoteMailboxOpenPeers.clear();
+      if (ui) ui._mailboxSelectedId = null;
+      farmWorld?.setMailboxOpen(false, true);
       const res = store.importSaveCode(rawCode);
       if (res.ok) {
         hoopStreak = 0;
         farmWorld?.tvScoreboard?.setStreak?.(0);
+        vehicleBaleAccum.mini_tractor = 0;
+        vehicleBaleAccum.combine_harvester = 0;
+        pendingSwingCut = null;
+        heldBale = null;
+        cancelBaleCharge();
+        fpRig?.setHeldBale({ visible: false });
         farmWorld?.clearAllFieldBales();
         setCruiseState(false, false);
         fpRig?.equip(store.state.equippedToolId);
         fpRig?.setCarriedBales(store.state.carriedBales || 0);
         if (store.state.fieldBitmask) {
           wheatField?.applyBitmask(store.state.fieldBitmask, store.state.fieldCount);
+        } else {
+          wheatField?.replantAll();
         }
         syncWorldProgressionVisuals();
         store.saveToBrowser();
@@ -2107,10 +2191,13 @@ async function boot() {
   });
   observatory.attachCanvas(obsCanvas);
 
+  let obsActivePointerId = null;
   function openObservatory() {
-    if (screenState !== 'playing' || finaleCin.active) return;
+    if (screenState !== 'playing' || finaleCin.active || fishing.isActive() || drumKitActive || galleryActive || ui.isApiaryMinigameActive()) return;
     if (photoModeActive) setPhotoMode(false);
+    setCruiseState(false, false);
     cancelBaleCharge();
+    obsActivePointerId = null;
     screenState = 'observatory';
     playerCtrl?.setEnabled(false);
     if (document.pointerLockElement && document.exitPointerLock) {
@@ -2129,6 +2216,7 @@ async function boot() {
 
   function closeObservatory() {
     if (!observatory.isActive()) return;
+    obsActivePointerId = null;
     if (obsLoreTimer) { clearTimeout(obsLoreTimer); obsLoreTimer = null; }
     observatory.close();
     farmWorld?.clearObservatoryAim();
@@ -2165,23 +2253,27 @@ async function boot() {
   });
 
   obsCanvas?.addEventListener('pointerdown', (e) => {
-    if (!observatory.isActive()) return;
+    if (!observatory.isActive() || obsActivePointerId !== null) return;
+    obsActivePointerId = e.pointerId;
     obsCanvas.setPointerCapture?.(e.pointerId);
     observatory.handlePointerDown(e.clientX, e.clientY);
   });
   obsCanvas?.addEventListener('pointermove', (e) => {
-    if (!observatory.isActive()) return;
+    if (!observatory.isActive() || e.pointerId !== obsActivePointerId) return;
     observatory.handlePointerMove(e.clientX, e.clientY);
   });
-  obsCanvas?.addEventListener('pointerup', () => {
-    if (!observatory.isActive()) return;
+  obsCanvas?.addEventListener('pointerup', (e) => {
+    if (!observatory.isActive() || e.pointerId !== obsActivePointerId) return;
+    obsActivePointerId = null;
     observatory.handlePointerUp();
   });
-  obsCanvas?.addEventListener('pointercancel', () => {
+  obsCanvas?.addEventListener('pointercancel', (e) => {
+    if (e.pointerId === obsActivePointerId) obsActivePointerId = null;
     if (!observatory.isActive()) return;
     observatory.cancelInputs();
   });
-  obsCanvas?.addEventListener('lostpointercapture', () => {
+  obsCanvas?.addEventListener('lostpointercapture', (e) => {
+    if (e.pointerId === obsActivePointerId) obsActivePointerId = null;
     if (!observatory.isActive()) return;
     observatory.cancelInputs();
   });
@@ -2193,7 +2285,10 @@ async function boot() {
   }, { passive: false });
 
   window.addEventListener('blur', () => {
+    obsActivePointerId = null;
     if (observatory.isActive()) observatory.cancelInputs();
+    fishingHoldActive = false;
+    cancelBaleCharge();
   });
   window.addEventListener('resize', () => {
     if (observatory.isActive()) resizeObservatoryCanvas();
@@ -2376,13 +2471,15 @@ async function boot() {
     },
     onTogglePause: () => {
       if (finaleCin.active || screenState === 'finale') return;
+      if (artifactViewer?.isOpen()) { artifactViewer.close(); return; }
       if (fishing.isActive()) { exitFishing(); return; }
       if (drumKitActive) { exitDrumKit(); return; }
       if (galleryActive) { exitShootingGallery(false); return; }
       if (observatory?.isActive()) { closeObservatory(); return; }
+      if (ui.isApiaryMinigameActive()) { ui.closeApiaryMinigame(); return; }
       if (photoModeActive && screenState === 'playing') { setPhotoMode(false); sound.play('ui_wood_click', { volume: 0.6 }); return; }
       if (screenState === 'playing') ui.cb.onOpenPause();
-      else if (screenState === 'pause' || screenState === 'shop' || screenState === 'achievements' || screenState === 'barn' || screenState === 'radio' || screenState === 'amp' || screenState === 'shooting_gallery') ui.cb.onResumeGame();
+      else if (screenState === 'pause' || screenState === 'shop' || screenState === 'achievements' || screenState === 'barn' || screenState === 'radio' || screenState === 'amp' || screenState === 'mailbox' || screenState === 'shooting_gallery') ui.cb.onResumeGame();
       else if (screenState === 'settings') ui.cb.onCloseSettings();
       else if (screenState === 'coop') ui.cb.onCloseCoop();
     }
@@ -2958,7 +3055,7 @@ async function boot() {
   let fishingHoldActive = false;
 
   function enterFishing(seatIndex = 0) {
-    if (fishing.isActive()) return;
+    if (fishing.isActive() || drumKitActive || galleryActive || observatory.isActive() || ui.isApiaryMinigameActive()) return;
     if (!store.state.fishing?.rodOwned) {
       ui.showToast('Сначала купи «Удочку рыбака» в Магазине (вкладка «Рыбалка»)!', 'warn');
       sound.play('ui_failure');
@@ -3220,9 +3317,9 @@ async function boot() {
   }
 
   function startShootingGalleryRound() {
-    if (galleryActive || drumKitActive || fishing.isActive()) return;
+    if (galleryActive || drumKitActive || fishing.isActive() || observatory.isActive() || ui.isApiaryMinigameActive()) return;
     const curTool = getToolById(store.state.equippedToolId);
-    if (curTool.isVehicle) exitVehicle();
+    if (curTool.isVehicle) exitVehicle(true);
     setCruiseState(false, false);
     if (heldBale) {
       cancelBaleCharge();
@@ -3479,9 +3576,11 @@ async function boot() {
       }
       const readyIdx = (ap.hives || []).findIndex((h) => h && h.ready);
       if (readyIdx >= 0) {
+        setCruiseState(false, false);
         playerCtrl?.setEnabled(false);
         ui.openApiaryMinigame(readyIdx, (hIdx, success) => {
           playerCtrl?.setEnabled(screenState === 'playing');
+          if (!isTouchDevice && screenState === 'playing') playerCtrl?.requestPointerLock();
           if (coopSession && !coopSession.isHost) {
             if (!coopSession.connected) {
               ui.showToast('Переподключение к комнате... попробуй ещё раз через секунду', 'warn');
@@ -3508,6 +3607,9 @@ async function boot() {
             triggerHaptic([32, 24, 32]);
             ui.showToast('Пчёлы разволновались! Улей закрылся на 90 сек.', 'warn');
           }
+        }, () => {
+          playerCtrl?.setEnabled(screenState === 'playing');
+          if (!isTouchDevice && screenState === 'playing') playerCtrl?.requestPointerLock();
         });
       } else {
         let minLeft = 90;
@@ -3529,6 +3631,24 @@ async function boot() {
     }
     if (nearStation === 'observatory') {
       openObservatory();
+      return;
+    }
+    if (nearStation === 'mailbox' && !drumKitActive && !fishing.isActive() && !galleryActive) {
+      cancelBaleCharge();
+      store.syncMailboxArrivals();
+      screenState = 'mailbox';
+      playerCtrl?.setEnabled(false);
+      syncMailboxDoorState();
+      coopSession?.sendMailboxState(true);
+      ui.setScreen('mailbox');
+      const letters = store.getUnlockedMailboxLetters();
+      const readIds = store.state.mailbox?.readIds || [];
+      ui.renderMailboxModal(letters, readIds, (letterId) => {
+        store.markMailboxLetterRead(letterId);
+        farmWorld?.setMailboxHasUnread(store.getUnreadMailboxCount() > 0);
+      });
+      farmWorld?.setMailboxHasUnread(store.getUnreadMailboxCount() > 0);
+      sound.play('ui_menu_open');
       return;
     }
     if (nearStation === 'hub_clock') {
@@ -3586,10 +3706,12 @@ async function boot() {
       return;
     }
     if (nearStation === 'barn_drum_kit') {
+      store.markMailboxMusicPlayed();
       enterDrumKit();
       return;
     }
     if (nearStation === 'barn_amp') {
+      store.markMailboxMusicPlayed();
       screenState = 'amp';
       playerCtrl?.setEnabled(false);
       ui.setScreen('amp');
@@ -3868,7 +3990,13 @@ async function boot() {
   window.addEventListener('beforeunload', handleAppExit);
   window.addEventListener('pagehide', handleAppExit);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') persistFullSave();
+    if (document.visibilityState === 'hidden') {
+      obsActivePointerId = null;
+      if (observatory.isActive()) observatory.cancelInputs();
+      fishingHoldActive = false;
+      cancelBaleCharge();
+      persistFullSave();
+    }
   });
 
   rendererCtx.setAnimationLoop((nowMs) => {
@@ -4389,6 +4517,11 @@ async function boot() {
         if (rd <= HUB_STATIONS.radio.interactRadius) nearStation = 'radio';
       }
       if (!nearStation && !tool.isVehicle) {
+        const mbPos = HUB_STATIONS.mailbox.interactPos;
+        const mbd = Math.hypot(playerCtrl.position.x - mbPos.x, playerCtrl.position.z - mbPos.z);
+        if (mbd <= HUB_STATIONS.mailbox.interactRadius) nearStation = 'mailbox';
+      }
+      if (!nearStation && !tool.isVehicle) {
         const hcd = Math.hypot(playerCtrl.position.x - HUB_STATIONS.hubClock.interactPos.x, playerCtrl.position.z - HUB_STATIONS.hubClock.interactPos.z);
         if (hcd <= HUB_STATIONS.hubClock.interactRadius) nearStation = 'hub_clock';
       }
@@ -4500,7 +4633,8 @@ async function boot() {
         goldenSector,
         fps: fpsSmooth,
         backendLabel: rendererCtx.backendLabel,
-        showFps: settings.showFps
+        showFps: settings.showFps,
+        mailboxUnreadCount: store.getUnreadMailboxCount()
       });
 
       achCheckTimer += rawDt;
@@ -4625,6 +4759,14 @@ async function boot() {
 
     farmWorld.updateRadio(dt, sound.getRadioState());
     farmWorld.updateHubClock(dt, gameHour);
+    farmWorld.updateMailbox(dt);
+    if (screenState === 'playing') {
+      mailboxArrivalAccum += dt;
+      if (mailboxArrivalAccum >= 2.5) {
+        mailboxArrivalAccum = 0;
+        checkMailboxArrivals();
+      }
+    }
     farmWorld.updateObservatory(dt, gameHour);
     if (observatory.isActive()) observatory.update(dt, gameHour);
     farmWorld.updateAmpVisuals(dt, sound.getAmpVisualState(dt));

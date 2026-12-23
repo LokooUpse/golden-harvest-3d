@@ -3,6 +3,15 @@
 
 import * as THREE from 'three';
 
+function safeRoundRect(ctx, x, y, w, h, r) {
+  if (typeof ctx.roundRect === 'function') {
+    safeRoundRect(ctx, x, y, w, h, r);
+  } else {
+    ctx.rect(x, y, w, h);
+  }
+}
+
+
 function makeCanvas(w, h) {
   const canvas = document.createElement('canvas');
   canvas.width = w;
@@ -110,19 +119,19 @@ function createCobbleTexture(anisotropy) {
 
       ctx.fillStyle = fill;
       ctx.beginPath();
-      ctx.roundRect(x, y, w, h, 20);
+      safeRoundRect(ctx, x, y, w, h, 20);
       ctx.fill();
 
       // Верхний солнечный блик фаски
       ctx.fillStyle = 'rgba(255, 250, 236, 0.24)';
       ctx.beginPath();
-      ctx.roundRect(x + 8, y + 7, w - 16, h * 0.30, 12);
+      safeRoundRect(ctx, x + 8, y + 7, w - 16, h * 0.30, 12);
       ctx.fill();
 
       // Нижняя теневая кромка камня
       ctx.fillStyle = 'rgba(72, 52, 34, 0.22)';
       ctx.beginPath();
-      ctx.roundRect(x + 8, y + h * 0.72, w - 16, h * 0.20, 10);
+      safeRoundRect(ctx, x + 8, y + h * 0.72, w - 16, h * 0.20, 10);
       ctx.fill();
 
       // Лёгкая трещинка на некоторых камнях
@@ -140,7 +149,7 @@ function createCobbleTexture(anisotropy) {
       ctx.strokeStyle = '#33251b';
       ctx.lineWidth = 6.5;
       ctx.beginPath();
-      ctx.roundRect(x, y, w, h, 20);
+      safeRoundRect(ctx, x, y, w, h, 20);
       ctx.stroke();
     }
   }
@@ -286,7 +295,7 @@ function createStoneWallTexture(anisotropy) {
     const h = 32 + (i % 16);
     ctx.fillStyle = i % 2 === 0 ? '#d8c5a1' : '#cab38b';
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, 8);
+    safeRoundRect(ctx, x, y, w, h, 8);
     ctx.fill();
 
     ctx.fillStyle = 'rgba(255, 252, 240, 0.35)';
@@ -295,7 +304,7 @@ function createStoneWallTexture(anisotropy) {
     ctx.strokeStyle = '#5a432d';
     ctx.lineWidth = 4.5;
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, 8);
+    safeRoundRect(ctx, x, y, w, h, 8);
     ctx.stroke();
   }
 
@@ -977,10 +986,10 @@ function createBarnUltraTextures(anisotropy) {
     ctx.strokeRect(9, 9, 1006, 238);
     ctx.strokeStyle = '#f4c648';
     ctx.lineWidth = 8;
-    ctx.beginPath(); ctx.roundRect(24, 22, 976, 212, 18); ctx.stroke();
+    ctx.beginPath(); safeRoundRect(ctx, 24, 22, 976, 212, 18); ctx.stroke();
     ctx.strokeStyle = '#a87222';
     ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.roundRect(38, 36, 948, 184, 12); ctx.stroke();
+    ctx.beginPath(); safeRoundRect(ctx, 38, 36, 948, 184, 12); ctx.stroke();
     for (const bx of [58, 966]) {
       for (const by of [56, 200]) {
         ctx.fillStyle = '#eebe3e';
@@ -1063,7 +1072,7 @@ function createBarnUltraTextures(anisotropy) {
         const x0 = ci * cw + off + 4, y0 = r * rh + 4;
         const sh = ((r * 31 + ci * 17) % 24) - 12;
         ctx.fillStyle = `rgb(${176 + sh},${170 + sh},${158 + sh})`;
-        ctx.beginPath(); ctx.roundRect(x0, y0, cw - 8, rh - 8, 12); ctx.fill();
+        ctx.beginPath(); safeRoundRect(ctx, x0, y0, cw - 8, rh - 8, 12); ctx.fill();
         ctx.strokeStyle = '#524c44'; ctx.lineWidth = 3; ctx.stroke();
       }
     }

@@ -1,11 +1,11 @@
-const CACHE_VERSION = 'golden-harvest-v4.6.1';
-const VENDOR_CACHE = 'golden-harvest-vendor-v4.6.1';
+const CACHE_VERSION = 'golden-harvest-v4.7.2';
+const VENDOR_CACHE = 'golden-harvest-vendor-v4.7.2';
 
 const PRECACHE_URLS = [
   './',
   './index.html',
-  './css/style.css?v=4.6.1',
-  './js/main.js?v=4.6.1',
+  './css/style.css?v=4.7.2',
+  './js/main.js?v=4.7.2',
   './js/config/balance.js',
   './js/config/graphics.js',
   './js/state/GameState.js',
@@ -29,6 +29,9 @@ const PRECACHE_URLS = [
   './js/config/observatoryConfig.js',
   './js/render/ObservatoryTextures460.js',
   './js/world/Observatory460.js',
+  './js/config/mailboxLetters.js',
+  './js/render/MailboxTextures470.js',
+  './js/world/Mailbox470.js',
   './js/systems/ObservatorySystem.js',
   './js/world/FarmWorld.js',
   './js/world/RemotePlayerManager.js'

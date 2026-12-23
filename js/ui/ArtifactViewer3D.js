@@ -183,7 +183,7 @@ export class ArtifactViewer3D {
       if (this._activePointers.size === 2) {
         const pts = Array.from(this._activePointers.values());
         const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-        if (this._pinchStartDist > 5) {
+        if (this._pinchStartDist > 5 && d > 5) {
           this._zoom = Math.max(0.65, Math.min(1.65, this._pinchStartZoom * (this._pinchStartDist / d)));
         }
         return;

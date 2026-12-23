@@ -26,7 +26,8 @@ function createNameTagSprite(name) {
   ctx.strokeStyle = '#1c120b';
   ctx.lineWidth = 6;
   ctx.beginPath();
-  ctx.roundRect(10, 10, 236, 44, 18);
+  if (typeof ctx.roundRect === 'function') ctx.roundRect(10, 10, 236, 44, 18);
+  else ctx.rect(10, 10, 236, 44);
   ctx.fill();
   ctx.stroke();
 
@@ -257,6 +258,11 @@ export class RemotePlayerManager {
   removePeer(pid) {
     const rec = this.avatars.get(pid);
     if (!rec) return;
+    this.outlineMgr?.removeOutlinesInGroup?.(rec.root);
+    if (rec.nameTag?.material) {
+      rec.nameTag.material.map?.dispose?.();
+      rec.nameTag.material.dispose?.();
+    }
     this.scene.remove(rec.root);
     this.avatars.delete(pid);
   }

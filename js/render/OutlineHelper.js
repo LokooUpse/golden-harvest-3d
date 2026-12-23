@@ -132,6 +132,18 @@ export class OutlineManager {
     }
   }
 
+  removeOutlinesInGroup(group) {
+    if (!group || this.outlineMeshes.length === 0) return;
+    const toRemove = new Set();
+    group.traverse((child) => {
+      if (child && child.name && child.name.endsWith('_outline')) {
+        toRemove.add(child);
+      }
+    });
+    if (toRemove.size === 0) return;
+    this.outlineMeshes = this.outlineMeshes.filter((m) => !toRemove.has(m));
+  }
+
   setConfig({ enabled, thickness }) {
     if (typeof enabled === 'boolean') {
       this.enabled = enabled;

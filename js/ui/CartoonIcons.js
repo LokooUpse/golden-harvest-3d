@@ -125,6 +125,11 @@ export const ICONS = {
     <circle cx="14" cy="11" r="2.2" fill="#e2b13c" stroke="${INK}" stroke-width="1.6"/>
   </svg>`,
 
+  mail: `<svg viewBox="0 0 28 28" class="svg-ico" aria-hidden="true">
+    <rect x="3" y="6" width="22" height="16" rx="3.2" fill="#fff6df" stroke="#1c120b" stroke-width="2.4"/>
+    <path d="M4.2 8 L14 15.5 L23.8 8" fill="none" stroke="#1c120b" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="14" cy="15.2" r="2.7" fill="#d9382e" stroke="#1c120b" stroke-width="1.5"/>
+  </svg>`,
   radio: `<svg viewBox="0 0 28 28" class="svg-ico" aria-hidden="true">
     <path d="M7 10L19 4" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/>
     <rect x="4" y="10" width="20" height="13" rx="3" fill="#b86b3a" stroke="${INK}" stroke-width="2.2"/>

@@ -26,6 +26,14 @@ function makeRng(seed0) {
   };
 }
 
+function safeRoundRect(ctx, x, y, w, h, r) {
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, r);
+  } else {
+    ctx.rect(x, y, w, h);
+  }
+}
+
 function makeCanvasTex(w, h, fallbackHex, drawFn, repeatX = 1, repeatY = 1, name = '') {
   if (typeof document === 'undefined' || !document.createElement) {
     const fb = makeFallbackTex(fallbackHex);
@@ -96,7 +104,7 @@ export function createObservatoryTextures460() {
         drawWrappedRect(ctx, w, h, x, y, bw, bh, 7, (dx, dy, dw, dh, rad) => {
           ctx.fillStyle = baseCol;
           ctx.beginPath();
-          ctx.roundRect(dx, dy, dw, dh, rad);
+          safeRoundRect(ctx, dx, dy, dw, dh, rad);
           ctx.fill();
 
           const g = ctx.createLinearGradient(dx, dy, dx, dy + dh);
@@ -106,7 +114,7 @@ export function createObservatoryTextures460() {
           g.addColorStop(1, 'rgba(48, 38, 26, 0.24)');
           ctx.fillStyle = g;
           ctx.beginPath();
-          ctx.roundRect(dx, dy, dw, dh, rad);
+          safeRoundRect(ctx, dx, dy, dw, dh, rad);
           ctx.fill();
 
           ctx.fillStyle = 'rgba(255, 250, 236, 0.28)';
@@ -133,7 +141,7 @@ export function createObservatoryTextures460() {
           ctx.strokeStyle = 'rgba(48, 39, 28, 0.42)';
           ctx.lineWidth = 2.0;
           ctx.beginPath();
-          ctx.roundRect(dx, dy, dw, dh, rad);
+          safeRoundRect(ctx, dx, dy, dw, dh, rad);
           ctx.stroke();
 
           if (mossSeed > 0.80) {
@@ -233,12 +241,12 @@ export function createObservatoryTextures460() {
         drawWrappedRect(ctx, w, h, x, y, bw, bh, 15, (dx, dy, dw, dh, rad) => {
           ctx.fillStyle = 'rgba(42, 34, 24, 0.28)';
           ctx.beginPath();
-          ctx.roundRect(dx + 2, dy + 3, dw, dh, rad);
+          safeRoundRect(ctx, dx + 2, dy + 3, dw, dh, rad);
           ctx.fill();
 
           ctx.fillStyle = tone;
           ctx.beginPath();
-          ctx.roundRect(dx, dy, dw, dh, rad);
+          safeRoundRect(ctx, dx, dy, dw, dh, rad);
           ctx.fill();
 
           const g = ctx.createRadialGradient(dx + dw * 0.35, dy + dh * 0.3, 2, dx + dw * 0.5, dy + dh * 0.5, dw * 0.65);
@@ -247,7 +255,7 @@ export function createObservatoryTextures460() {
           g.addColorStop(1, 'rgba(54, 44, 30, 0.20)');
           ctx.fillStyle = g;
           ctx.beginPath();
-          ctx.roundRect(dx, dy, dw, dh, rad);
+          safeRoundRect(ctx, dx, dy, dw, dh, rad);
           ctx.fill();
 
           for (const [sx, sy, sr] of spots) {
@@ -260,7 +268,7 @@ export function createObservatoryTextures460() {
           ctx.strokeStyle = 'rgba(48, 39, 28, 0.42)';
           ctx.lineWidth = 2.0;
           ctx.beginPath();
-          ctx.roundRect(dx, dy, dw, dh, rad);
+          safeRoundRect(ctx, dx, dy, dw, dh, rad);
           ctx.stroke();
 
           if (hasMoss) {

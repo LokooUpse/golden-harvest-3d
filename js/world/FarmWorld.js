@@ -15,6 +15,7 @@ import { buildFieldChest370, buildFieldHayBale370, buildDestructibleSandcastle37
 import { buildBeachAndLake350 } from './BeachLake350.js';
 import { buildBasketballHoop360, createTvScoreboard360 } from './BasketballHoop360.js';
 import { buildHubClock452 } from './HubClock452.js';
+import { buildMailbox470 } from './Mailbox470.js';
 import { buildObservatory460 } from './Observatory460.js';
 import { OBSERVATORY_ZONE } from '../config/observatoryConfig.js';
 import { mergeStaticGroupByMaterial, freezeStaticMatrices } from '../render/StaticBatcher.js';
@@ -184,6 +185,14 @@ export const HUB_STATIONS = {
     interactPos: new THREE.Vector3(2.5, 0, -6.9),
     interactRadius: 2.9,
     rotY: -0.35
+  },
+  mailbox: {
+    id: 'mailbox',
+    name: 'Почтовый ящик',
+    pos: new THREE.Vector3(-3.2, 0, 4.4),
+    interactPos: new THREE.Vector3(-2.55, 0, 5.35),
+    interactRadius: 2.9,
+    rotY: 0.56
   },
   observatory: {
     id: 'observatory',
@@ -1888,6 +1897,37 @@ export class FarmWorld {
     this.hubClockRing.userData.noShadow = true;
     this.root.add(this.hubClockRing);
 
+    // 5b. Синий почтовый ящик v4.7.0 с анимацией дверцы и флажка (прямо у тропы спавна)
+    const mailboxBuilt = buildMailbox470((opts) => this._mat(opts), this.outlineMgr, {
+      initialOpen: false,
+      initialHasUnread: true,
+      batchStatic: true
+    });
+    mailboxBuilt.group.position.copy(HUB_STATIONS.mailbox.pos);
+    mailboxBuilt.group.rotation.y = HUB_STATIONS.mailbox.rotY;
+    this.root.add(mailboxBuilt.group);
+    this._mailboxObj = mailboxBuilt;
+    this.obstacles.push({
+      x: HUB_STATIONS.mailbox.pos.x,
+      z: HUB_STATIONS.mailbox.pos.z,
+      r: mailboxBuilt.collisionRadius || 0.52
+    });
+
+    const mRingGeo = new THREE.RingGeometry(0.58, 0.76, 24);
+    const mRingMat = new THREE.MeshBasicMaterial({
+      color: 0x4da3ff,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false
+    });
+    this.mailboxRing = new THREE.Mesh(mRingGeo, mRingMat);
+    this.mailboxRing.rotation.x = -Math.PI / 2;
+    this.mailboxRing.position.set(HUB_STATIONS.mailbox.interactPos.x, 0.045, HUB_STATIONS.mailbox.interactPos.z);
+    this.mailboxRing.userData.noOutline = true;
+    this.mailboxRing.userData.noShadow = true;
+    this.root.add(this.mailboxRing);
+
     // 6. Новая 3D-локация v4.6.0 (Итерация 2.1 блокаут)
     const obsBuilt = buildObservatory460(
       (opts) => this._mat(opts),
@@ -3555,6 +3595,24 @@ export class FarmWorld {
     }
   }
 
+  updateMailbox(dt) {
+    if (this._mailboxObj) {
+      this._mailboxObj.update(dt);
+    }
+  }
+
+  setMailboxOpen(open, instant = false) {
+    if (this._mailboxObj) {
+      this._mailboxObj.setOpen(open, instant);
+    }
+  }
+
+  setMailboxHasUnread(hasUnread, instant = false) {
+    if (this._mailboxObj) {
+      this._mailboxObj.setHasUnread(hasUnread, instant);
+    }
+  }
+
   updateObservatory(dt, gameHour) {
     if (this._observatoryObj) {
       this._observatoryObj.update(dt, gameHour, this._eveningLevel || 0);
@@ -4820,6 +4878,7 @@ export class FarmWorld {
     if (this.achievementsRing) this.achievementsRing.scale.set(ringScale, ringScale, 1);
     if (this.barnRing) this.barnRing.scale.set(ringScale, ringScale, 1);
     if (this.radioRing) this.radioRing.scale.set(ringScale, ringScale, 1);
+    if (this.mailboxRing) this.mailboxRing.scale.set(ringScale, ringScale, 1);
 
     if (this.cloudsGroup.visible && this._cloudInstSets) {
       const m = this._cloudTmpMat;

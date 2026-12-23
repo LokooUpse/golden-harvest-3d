@@ -80,9 +80,12 @@ export class PlayerController {
       this.isActionHeld = false;
       this.joyMoveX = 0;
       this.joyMoveY = 0;
+      this._joyTouchId = null;
+      this._lookTouchId = null;
       this._dragLookActive = false;
+      if (this._joyKnob) this._joyKnob.style.transform = 'translate(0px, 0px)';
       if (document.pointerLockElement === this.domElement) {
-        document.exitPointerLock?.();
+        try { document.exitPointerLock?.(); } catch (_) {}
       }
     }
   }
@@ -98,10 +101,12 @@ export class PlayerController {
   _bindKeyboardAndMouse() {
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Escape') {
+        if (e.repeat) return;
         this.onTogglePause?.();
         return;
       }
       if (e.code === 'KeyM') {
+        if (e.repeat) return;
         const tag = document.activeElement?.tagName;
         if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
           this.onToggleMute?.();
@@ -117,17 +122,18 @@ export class PlayerController {
         this.isActionHeld = true;
         this.onActionTrigger?.();
       } else if (e.code === 'KeyE') {
-        this.onInteract?.();
+        if (!e.repeat) this.onInteract?.();
       } else if (e.code === 'KeyF') {
-        this.onExitVehicle?.();
+        if (!e.repeat) this.onExitVehicle?.();
       } else if (e.code === 'KeyB' || e.code === 'Tab') {
         e.preventDefault();
-        this.onToggleShop?.();
+        if (!e.repeat) this.onToggleShop?.();
       } else if (e.code === 'KeyJ') {
-        this.onToggleJournal?.();
+        if (!e.repeat) this.onToggleJournal?.();
       } else if (e.code === 'KeyC') {
-        this.onToggleCruise?.();
+        if (!e.repeat) this.onToggleCruise?.();
       } else if (e.code.startsWith('Digit')) {
+        if (e.repeat) return;
         const idx = parseInt(e.code.slice(5), 10) - 1;
         if (idx >= 0 && idx <= 5) this.onSelectToolIndex?.(idx);
       }
@@ -240,7 +246,7 @@ export class PlayerController {
       }, { passive: false });
 
       window.addEventListener('touchmove', (e) => {
-        if (this._joyTouchId === null) return;
+        if (!this.enabled || this._joyTouchId === null) return;
         for (const t of e.changedTouches) {
           if (t.identifier === this._joyTouchId) {
             updateKnob(t.clientX, t.clientY);

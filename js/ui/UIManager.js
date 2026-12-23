@@ -391,6 +391,7 @@ export class UIManager {
     this.el.coopModal?.classList.toggle('hidden', screen !== 'coop');
     this.el.radioModal?.classList.toggle('hidden', screen !== 'radio');
     this.el.ampModal?.classList.toggle('hidden', screen !== 'amp');
+    this.el.mailboxModal?.classList.toggle('hidden', screen !== 'mailbox');
     this.el.galleryModal?.classList.toggle('hidden', screen !== 'shooting_gallery');
     document.getElementById('observatory-overlay')?.classList.toggle('hidden', screen !== 'observatory');
     this.el.hud?.classList.toggle('hidden', screen === 'menu' || screen === 'coop' || screen === 'observatory');
@@ -572,7 +573,8 @@ export class UIManager {
     goldenSector = null,
     fps,
     backendLabel,
-    showFps
+    showFps,
+    mailboxUnreadCount = 0
   }) {
     const cap = getBackpackCapacity(state.upgrades, state.equippedToolId);
     const wheatFloor = Math.floor(state.wheatInBackpack);
@@ -822,6 +824,14 @@ export class UIManager {
     } else if (nearStation === 'hub_clock') {
       desktopPrompt = '[E] Будильник «Колос» — сменить цвет корпуса';
       mobileBtnHtml = `${iconSlot('clock')}<span>Цвет часов</span>`;
+    } else if (nearStation === 'mailbox') {
+      const unreadCnt = Number(mailboxUnreadCount || 0);
+      desktopPrompt = unreadCnt > 0
+        ? `[E] Почтовый ящик — новые письма (${unreadCnt})`
+        : '[E] Почтовый ящик — прочитать письма';
+      mobileBtnHtml = unreadCnt > 0
+        ? `${iconSlot('mail')}<span>Почта (${unreadCnt})</span>`
+        : `${iconSlot('mail')}<span>Почта</span>`;
     } else if (nearStation === 'observatory') {
       desktopPrompt = '[E] Обсерватория «Звёздный Колос» — заглянуть в телескоп';
       mobileBtnHtml = `${iconSlot('telescope')}<span>Телескоп</span>`;
@@ -2203,6 +2213,43 @@ export class UIManager {
         if (e.target === modal) this.cb.onCloseModals?.();
       });
       modal.querySelector('#btn-close-radio')?.addEventListener('click', () => this.cb.onCloseModals?.());
+    }
+
+    // Почтовый ящик v4.7.0 (2 колонки: список слева + пергамент справа, без иконки и номера)
+    if (!document.getElementById('mailbox-modal')) {
+      const mb = document.createElement('div');
+      mb.id = 'mailbox-modal';
+      mb.className = 'modal-backdrop hidden';
+      mb.innerHTML = `
+        <div class="mailbox-card" role="dialog" aria-label="Почта">
+          <div class="mailbox-header">
+            <h2>Почта</h2>
+            <div class="mailbox-head-right">
+              <span id="mailbox-unread-pill" class="mailbox-unread-pill">Новых: 0</span>
+              <button id="btn-close-mailbox" class="icon-btn close-btn" type="button" aria-label="Закрыть">✕</button>
+            </div>
+          </div>
+          <div class="mailbox-body">
+            <aside class="mailbox-list-col">
+              <div id="mailbox-list" class="mailbox-list"></div>
+            </aside>
+            <section class="mailbox-reader-col">
+              <div class="mailbox-parchment">
+                <div class="mailbox-airmail"></div>
+                <div id="mailbox-reader" class="mailbox-letter-scroll"></div>
+                <div class="mailbox-airmail bottom"></div>
+              </div>
+            </section>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(mb);
+      this.el.mailboxModal = mb;
+      this._mailboxSelectedId = null;
+      mb.addEventListener('click', (e) => {
+        if (e.target === mb) this.cb.onCloseModals?.();
+      });
+      mb.querySelector('#btn-close-mailbox')?.addEventListener('click', () => this.cb.onCloseModals?.());
       modal.querySelector('#btn-radio-power')?.addEventListener('click', () => this.cb.onRadioTogglePower?.());
       modal.querySelector('#radio-vol-slider')?.addEventListener('input', (e) => {
         const val = Math.max(0, Math.min(100, Number(e.target.value) || 0));
@@ -2693,6 +2740,138 @@ export class UIManager {
     }
   }
 
+  renderMailboxModal(letters = [], readIds = [], onReadLetter = null) {
+    const modal = this.el.mailboxModal;
+    if (!modal) return;
+    const listEl = modal.querySelector('#mailbox-list');
+    const readerEl = modal.querySelector('#mailbox-reader');
+    const pillEl = modal.querySelector('#mailbox-unread-pill');
+    if (!listEl || !readerEl) return;
+
+    const readSet = new Set(Array.isArray(readIds) ? readIds : []);
+    if (!this._mailboxSelectedId || !letters.some((l) => l.id === this._mailboxSelectedId)) {
+      const firstUnread = letters.find((l) => !readSet.has(l.id));
+      this._mailboxSelectedId = (firstUnread || letters[0])?.id || null;
+    }
+
+    const activeLetter = letters.find((l) => l.id === this._mailboxSelectedId) || letters[0] || null;
+    if (activeLetter && !readSet.has(activeLetter.id)) {
+      readSet.add(activeLetter.id);
+      if (typeof onReadLetter === 'function') onReadLetter(activeLetter.id);
+    }
+
+    const unreadCount = letters.filter((l) => !readSet.has(l.id)).length;
+    if (pillEl) {
+      pillEl.textContent = unreadCount > 0 ? `Новых: ${unreadCount}` : 'Всё прочитано';
+      pillEl.classList.toggle('zero', unreadCount === 0);
+    }
+
+    listEl.innerHTML = '';
+    for (const l of letters) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `mailbox-item${l.id === this._mailboxSelectedId ? ' active' : ''}`;
+
+      const top = document.createElement('div');
+      top.className = 'mailbox-item-top';
+      const tag = document.createElement('span');
+      tag.className = `mailbox-item-tag${l.category === 'story' ? ' story' : ''}`;
+      tag.textContent = l.tag || 'Письмо';
+      top.appendChild(tag);
+      if (!readSet.has(l.id)) {
+        const dot = document.createElement('span');
+        dot.className = 'mailbox-unread-dot';
+        top.appendChild(dot);
+      }
+
+      const subj = document.createElement('div');
+      subj.className = 'mailbox-item-subject';
+      subj.textContent = l.subject || '';
+
+      const snd = document.createElement('div');
+      snd.className = 'mailbox-item-sender';
+      snd.textContent = l.role ? `${l.sender} · ${l.role}` : (l.sender || '');
+
+      btn.appendChild(top);
+      btn.appendChild(subj);
+      btn.appendChild(snd);
+
+      btn.addEventListener('click', () => {
+        if (this._mailboxSelectedId === l.id) return;
+        this._mailboxSelectedId = l.id;
+        const nextRead = new Set(readSet);
+        if (!nextRead.has(l.id)) {
+          nextRead.add(l.id);
+          if (typeof onReadLetter === 'function') onReadLetter(l.id);
+        }
+        this.renderMailboxModal(letters, Array.from(nextRead), onReadLetter);
+      });
+      listEl.appendChild(btn);
+    }
+
+    readerEl.innerHTML = '';
+    readerEl.scrollTop = 0;
+    if (!activeLetter) {
+      const empty = document.createElement('p');
+      empty.textContent = 'Пока писем нет — загляни попозже!';
+      readerEl.appendChild(empty);
+      return;
+    }
+
+    const head = document.createElement('div');
+    head.className = 'mailbox-letter-head';
+    const meta = document.createElement('div');
+    const h3 = document.createElement('h3');
+    h3.className = 'mailbox-letter-subject';
+    h3.textContent = activeLetter.subject || '';
+    const from = document.createElement('div');
+    from.className = 'mailbox-letter-from';
+    from.textContent = activeLetter.role
+      ? `От кого: ${activeLetter.sender} · ${activeLetter.role}`
+      : `От кого: ${activeLetter.sender || ''}`;
+    meta.appendChild(h3);
+    meta.appendChild(from);
+    head.appendChild(meta);
+
+    const stamp = document.createElement('div');
+    stamp.className = 'mailbox-stamp';
+    stamp.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#d99a1e" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V7"/><path d="M12 11c-2.5 0-4.5-1.8-4.5-4.2C9.8 6.8 12 8.5 12 11z" fill="#f6c744"/><path d="M12 14c2.5 0 4.5-1.8 4.5-4.2-2.3 0-4.5 1.7-4.5 4.2z" fill="#f6c744"/></svg>`;
+    const price = document.createElement('span');
+    price.className = 'mailbox-stamp-price';
+    price.textContent = activeLetter.stamp || '10 к.';
+    stamp.appendChild(price);
+    head.appendChild(stamp);
+    readerEl.appendChild(head);
+
+    const bodyWrap = document.createElement('div');
+    bodyWrap.className = 'mailbox-letter-text';
+    for (const para of (activeLetter.body || [])) {
+      const p = document.createElement('p');
+      p.textContent = para;
+      bodyWrap.appendChild(p);
+    }
+    readerEl.appendChild(bodyWrap);
+
+    if (activeLetter.tip) {
+      const tip = document.createElement('div');
+      tip.className = 'mailbox-letter-tip';
+      tip.textContent = activeLetter.tip;
+      readerEl.appendChild(tip);
+    }
+
+    const foot = document.createElement('div');
+    foot.className = 'mailbox-letter-foot';
+    const sig = document.createElement('span');
+    sig.className = 'mailbox-letter-sign';
+    sig.textContent = `— ${activeLetter.sender || ''}`;
+    const seal = document.createElement('div');
+    seal.className = 'mailbox-wax-seal';
+    seal.innerHTML = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#ffd973" stroke-width="2.2" stroke-linecap="round"><path d="M12 4v16M8 8l4-3 4 3M8 14l4-3 4 3"/></svg>`;
+    foot.appendChild(sig);
+    foot.appendChild(seal);
+    readerEl.appendChild(foot);
+  }
+
   renderRadioModal(radioState, tracks = []) {
     const modal = this.el.radioModal;
     if (!modal || !radioState) return;
@@ -2724,7 +2903,11 @@ export class UIManager {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = `radio-station-btn${isOn && tr.index === idx ? ' active' : ''}`;
-        btn.innerHTML = `<span>${tr.name}</span><span>${isOn && tr.index === idx ? 'ИГРАЕТ' : 'Выбрать'}</span>`;
+        const spName = document.createElement('span');
+        spName.textContent = String(tr.name || '');
+        const spTag = document.createElement('span');
+        spTag.textContent = isOn && tr.index === idx ? 'ИГРАЕТ' : 'Выбрать';
+        btn.append(spName, spTag);
         btn.addEventListener('click', () => this.cb.onRadioSelectTrack?.(tr.index));
         list.appendChild(btn);
       }
@@ -2778,13 +2961,22 @@ export class UIManager {
         btn.type = 'button';
         btn.className = `amp-track-btn${isCur ? ' active' : ''}`;
         const tag = isCur ? (isPlaying ? 'ИГРАЕТ' : 'ВЫБРАН') : 'Выбрать';
-        btn.innerHTML = `
-          <div style="min-width:0;">
-            <span class="amp-track-name">${tr.name}</span>
-            ${tr.subtitle ? `<span class="amp-track-sub">${tr.subtitle}</span>` : ''}
-          </div>
-          <span class="amp-track-tag">${tag}</span>
-        `;
+        const infoWrap = document.createElement('div');
+        infoWrap.style.minWidth = '0';
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'amp-track-name';
+        nameSpan.textContent = String(tr.name || '');
+        infoWrap.appendChild(nameSpan);
+        if (tr.subtitle) {
+          const subSpan = document.createElement('span');
+          subSpan.className = 'amp-track-sub';
+          subSpan.textContent = String(tr.subtitle);
+          infoWrap.appendChild(subSpan);
+        }
+        const tagSpan = document.createElement('span');
+        tagSpan.className = 'amp-track-tag';
+        tagSpan.textContent = tag;
+        btn.append(infoWrap, tagSpan);
         btn.addEventListener('click', () => this.cb.onAmpSelectTrack?.(tr.index));
         list.appendChild(btn);
       }
@@ -3636,13 +3828,17 @@ export class UIManager {
     ae.actionBtn.addEventListener('pointerdown', startHold);
     window.addEventListener('pointerup', endHold);
     window.addEventListener('pointercancel', endHold);
+    window.addEventListener('blur', endHold);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') endHold();
+    });
   }
 
   isApiaryMinigameActive() {
     return Boolean(this._apiaryMg?.active);
   }
 
-  openApiaryMinigame(hiveIdx, onResult) {
+  openApiaryMinigame(hiveIdx, onResult, onCancel = null) {
     const ae = this._apiaryEl;
     if (!ae?.overlay) return;
     this._apiaryMg = {
@@ -3662,7 +3858,8 @@ export class UIManager {
       dir: 1,
       speed: 148,
       elapsed: 0,
-      onResult
+      onResult,
+      onCancel
     };
     ae.title.textContent = `Улей №${hiveIdx + 1} — Сбор мёда`;
     ae.step.textContent = 'Шаг 1/3: Удержи дым в зелёной зоне (0%)';
@@ -3679,12 +3876,18 @@ export class UIManager {
     ae.overlay.classList.remove('hidden');
   }
 
-  closeApiaryMinigame() {
+  closeApiaryMinigame(completed = false) {
+    const wasActive = Boolean(this._apiaryMg?.active);
+    const onCancel = this._apiaryMg?.onCancel;
     if (this._apiaryMg) {
       this._apiaryMg.active = false;
       this._apiaryMg.smoking = false;
+      this._apiaryMg.onCancel = null;
     }
     this._apiaryEl?.overlay?.classList.add('hidden');
+    if (wasActive && !completed && typeof onCancel === 'function') {
+      onCancel();
+    }
   }
 
   _setupApiaryFrameStage(stageNum) {
@@ -3739,7 +3942,7 @@ export class UIManager {
     }
     const hiveIdx = mg.hiveIdx;
     const cb = mg.onResult;
-    this.closeApiaryMinigame();
+    this.closeApiaryMinigame(true);
     if (typeof cb === 'function') cb(hiveIdx, hit);
   }
 

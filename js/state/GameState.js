@@ -2,6 +2,7 @@
 // динамическая цена хлеба (рыночный спрос), тюки от комбайна, находки и доска достижений.
 
 import { CONSTELLATIONS, getObservatoryTierForCount } from '../config/observatoryConfig.js';
+import { MAILBOX_LETTERS, getUnlockedMailboxLetters, getUnreadMailboxCount } from '../config/mailboxLetters.js';
 import {
   CURRENT_SCHEMA_VERSION,
   TOOLS,
@@ -190,6 +191,12 @@ export function createInitialGameState() {
       discoveredConstellations: [],
       shootingStarsSpotted: 0,
       sessionsCount: 0
+    },
+    mailbox: {
+      readIds: [],
+      noticedIds: ['tut_welcome'],
+      visitedObservatory: false,
+      playedMusic: false
     },
     materials: {
       timber: 0,
@@ -477,6 +484,16 @@ export function migrateSaveData(raw) {
         : [],
       shootingStarsSpotted: Math.max(0, Math.floor(Number(raw.observatory?.shootingStarsSpotted) || 0)),
       sessionsCount: Math.max(0, Math.floor(Number(raw.observatory?.sessionsCount) || 0))
+    },
+    mailbox: {
+      readIds: Array.isArray(raw.mailbox?.readIds)
+        ? Array.from(new Set(raw.mailbox.readIds.filter((id) => MAILBOX_LETTERS.some((l) => l.id === id))))
+        : [],
+      noticedIds: Array.isArray(raw.mailbox?.noticedIds)
+        ? Array.from(new Set(raw.mailbox.noticedIds.filter((id) => MAILBOX_LETTERS.some((l) => l.id === id))))
+        : ['tut_welcome'],
+      visitedObservatory: Boolean(raw.mailbox?.visitedObservatory || (raw.observatory?.sessionsCount || 0) > 0),
+      playedMusic: Boolean(raw.mailbox?.playedMusic)
     },
     materials: {
       timber: Math.max(0, Math.floor(Number(raw.materials?.timber) || 0)),
@@ -1256,7 +1273,67 @@ export class GameStateStore {
   recordObservatorySession() {
     const obs = this._ensureObservatoryState();
     obs.sessionsCount = (obs.sessionsCount || 0) + 1;
+    const mb = this._ensureMailboxState();
+    mb.visitedObservatory = true;
     return obs.sessionsCount;
+  }
+
+  _ensureMailboxState() {
+    if (!this.state.mailbox || typeof this.state.mailbox !== 'object') {
+      this.state.mailbox = { readIds: [], noticedIds: ['tut_welcome'], visitedObservatory: false, playedMusic: false };
+    }
+    if (!Array.isArray(this.state.mailbox.readIds)) this.state.mailbox.readIds = [];
+    if (!Array.isArray(this.state.mailbox.noticedIds)) this.state.mailbox.noticedIds = ['tut_welcome'];
+    return this.state.mailbox;
+  }
+
+  getUnlockedMailboxLetters() {
+    this._ensureMailboxState();
+    return getUnlockedMailboxLetters(this.state);
+  }
+
+  getUnreadMailboxCount() {
+    this._ensureMailboxState();
+    return getUnreadMailboxCount(this.state);
+  }
+
+  markMailboxLetterRead(letterId) {
+    const mb = this._ensureMailboxState();
+    if (!MAILBOX_LETTERS.some((l) => l.id === letterId)) return false;
+    let changed = false;
+    if (!mb.readIds.includes(letterId)) {
+      mb.readIds.push(letterId);
+      changed = true;
+    }
+    if (!mb.noticedIds.includes(letterId)) {
+      mb.noticedIds.push(letterId);
+    }
+    if (changed) this.save();
+    return changed;
+  }
+
+  markMailboxMusicPlayed() {
+    const mb = this._ensureMailboxState();
+    if (!mb.playedMusic) {
+      mb.playedMusic = true;
+      this.save();
+      return true;
+    }
+    return false;
+  }
+
+  syncMailboxArrivals() {
+    const mb = this._ensureMailboxState();
+    const unlocked = getUnlockedMailboxLetters(this.state);
+    const newlyArrived = [];
+    for (const letter of unlocked) {
+      if (!mb.noticedIds.includes(letter.id)) {
+        mb.noticedIds.push(letter.id);
+        newlyArrived.push(letter);
+      }
+    }
+    if (newlyArrived.length > 0) this.save();
+    return newlyArrived;
   }
 
   recordConstellationDiscovery(constellationId) {

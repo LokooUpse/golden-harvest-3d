@@ -247,6 +247,17 @@ export class SoundManager {
         this._musicEl.play().then(() => { this._musicStarted = true; }).catch(() => {});
       }
     }
+
+    if (this._ampEl) {
+      if (!this._ampSource) {
+        this._ampEl.volume = this.muted ? 0 : this._ampVolume;
+      }
+      if (this.muted || !this._ampPlaying || this._ampVolume <= 0.005) {
+        this._ampEl.pause();
+      } else if (!document.hidden) {
+        this._ampEl.play().catch(() => {});
+      }
+    }
   }
 
   _applyGains() {
@@ -677,8 +688,8 @@ export class SoundManager {
 
   playAmp() {
     if (this._ampTracks.length === 0) return this.getAmpState();
-    this.unlock();
     this._stopRadioForAmp();
+    this.unlock();
     this._ampPlaying = true;
     const el = this._ensureAmpElement();
     const tr = this._ampTracks[this._ampIndex];
