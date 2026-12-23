@@ -158,6 +158,202 @@ async function boot() {
       ui.showToast(`Новое письмо в почтовом ящике: «${newLetters[0].subject}»`, 'gold', 'mail');
     }
   }
+
+  // Бесшовный кинематографический перелёт камеры v4.8.1:
+  // адаптивная дуга над постройками/внутрь амбара, лёгкий крен в вираже, живой фокус меню,
+  // плавное приглушение/нарастание звука мира, мягкая «посадка» в тело и ускорение 3x по вводу
+  const _menuLookVec = new THREE.Vector3();
+  const _menuTmpPos = new THREE.Vector3();
+  const _menuTmpMat = new THREE.Matrix4();
+  const _menuTmpUp = new THREE.Vector3(0, 1, 0);
+  const _menuTmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const _menuBankQuat = new THREE.Quaternion();
+  const _menuZAxis = new THREE.Vector3(0, 0, 1);
+  const _menuStartFwd = new THREE.Vector3();
+  const _menuFlightDir = new THREE.Vector3();
+  let landingBounceTime = 0;
+  const LANDING_BOUNCE_DUR = 0.34;
+
+  const menuTransition = {
+    active: false,
+    dir: 'in', // 'in' = меню -> игра, 'out' = игра -> меню
+    elapsed: 0,
+    duration: 1.15,
+    speedMult: 1.0,
+    bankAngle: 0,
+    startPos: new THREE.Vector3(),
+    midPos: new THREE.Vector3(),
+    endPos: new THREE.Vector3(),
+    startQuat: new THREE.Quaternion(),
+    endQuat: new THREE.Quaternion(),
+    hudRevealed: false,
+    menuShown: false
+  };
+
+  function computeMenuCameraPose(tSec, outPos, outLook) {
+    const sway = Math.sin(tSec * 0.16) * 0.28;
+    const hasUnreadMail = store.getUnreadMailboxCount() > 0;
+    const hasHeavyMachinery = Boolean(
+      store.state.ownedTools?.includes?.('combine_harvester') ||
+      store.state.ownedTools?.includes?.('mini_tractor')
+    );
+    const hasObservatory = (store.state.observatory?.discoveredConstellations?.length || 0) > 0;
+
+    if (hasUnreadMail) {
+      // Акцент на синем почтовом ящике с поднятым флажком на фоне пекарни и площади
+      outPos.set(
+        -7.2 + Math.sin(sway) * 4.4,
+        5.5 + Math.sin(tSec * 0.34) * 0.42,
+        14.8 + Math.cos(sway) * 2.1
+      );
+      outLook.set(-3.3, 1.85, 0.9);
+    } else if (hasHeavyMachinery) {
+      // Панорама площади с техникой, пекарней и мельницей
+      outPos.set(
+        -9.4 + Math.sin(sway) * 6.0,
+        7.3 + Math.sin(tSec * 0.32) * 0.55,
+        18.6 + Math.cos(sway) * 2.6
+      );
+      outLook.set(-2.6, 2.3, -1.8);
+    } else if (hasObservatory) {
+      // Чуть выше ракурс — видно мельницу, хутор и купол обсерватории на холме
+      outPos.set(
+        -8.8 + Math.sin(sway) * 5.8,
+        7.8 + Math.sin(tSec * 0.30) * 0.55,
+        18.2 + Math.cos(sway) * 2.5
+      );
+      outLook.set(-3.8, 2.9, -4.2);
+    } else {
+      outPos.set(
+        -8.5 + Math.sin(sway) * 5.6,
+        6.9 + Math.sin(tSec * 0.34) * 0.55,
+        17.4 + Math.cos(sway) * 2.5
+      );
+      outLook.set(-3.4, 2.35, -3.2);
+    }
+  }
+
+  function computeAdaptiveArcMid(startPos, endPos, outMid) {
+    const distXZ = Math.hypot(endPos.x - startPos.x, endPos.z - startPos.z);
+    // Если игрок сохранился внутри амбара (z < -18, |x| < 9.5) — проводим камеру через ворота, а не сквозь крышу
+    const insideBarn = (endPos.z < -18.0 && Math.abs(endPos.x) < 9.5) || (startPos.z < -18.0 && Math.abs(startPos.x) < 9.5);
+    if (insideBarn) {
+      outMid.set(0.0, 3.15, -14.2);
+      return distXZ;
+    }
+    outMid.lerpVectors(startPos, endPos, 0.48);
+    const adaptiveLift = Math.min(11.5, 1.85 + distXZ * 0.16);
+    outMid.y = Math.max(outMid.y + adaptiveLift, Math.max(startPos.y, endPos.y) * 0.80);
+    return distXZ;
+  }
+
+  function computeBankAngle(startQuat, startPos, endPos) {
+    _menuStartFwd.set(0, 0, -1).applyQuaternion(startQuat);
+    _menuFlightDir.subVectors(endPos, startPos);
+    _menuFlightDir.y = 0;
+    if (_menuFlightDir.lengthSq() < 0.01) return 0;
+    _menuFlightDir.normalize();
+    // Поперечная составляющая задаёт мягкий кинематографический крен ~2.5° в сторону поворота
+    const crossY = _menuStartFwd.x * _menuFlightDir.z - _menuStartFwd.z * _menuFlightDir.x;
+    return Math.max(-0.048, Math.min(0.048, crossY * 0.052));
+  }
+
+  function accelerateMenuTransitionIfActive() {
+    if (menuTransition.active && menuTransition.dir === 'in' && menuTransition.elapsed > 0.16) {
+      menuTransition.speedMult = 3.2;
+    }
+  }
+
+  function cancelMenuTransition() {
+    menuTransition.active = false;
+    menuTransition.elapsed = 0;
+    menuTransition.speedMult = 1.0;
+    menuTransition.bankAngle = 0;
+    menuTransition.hudRevealed = false;
+    menuTransition.menuShown = false;
+  }
+
+  function startMenuToGameTransition() {
+    if (menuTransition.active && menuTransition.dir === 'in') return;
+    if (!playerCtrl || !camera || !fpRig || !farmWorld) {
+      screenState = 'playing';
+      ui.setScreen('playing');
+      sound.setMenuDucking?.(0);
+      playerCtrl?.setEnabled(true);
+      if (!isTouchDevice) playerCtrl?.requestPointerLock();
+      return;
+    }
+
+    // Запрашиваем Pointer Lock сразу внутри клика пользователя (требование браузеров),
+    // а управление включим ровно в момент приземления камеры в глаза игрока
+    if (!isTouchDevice) playerCtrl.requestPointerLock();
+
+    const tool = getToolById(store.state.equippedToolId);
+    const curFloorY = Math.max(0, playerCtrl.position.y - fpRig.getEyeHeight());
+    const floorY = farmWorld.getFloorHeightAt(playerCtrl.position.x, playerCtrl.position.z, tool.isVehicle, curFloorY);
+    const targetY = fpRig.getEyeHeight() + floorY;
+    playerCtrl.position.y = targetY;
+    if (typeof playerCtrl._smoothYaw === 'number') playerCtrl._smoothYaw = playerCtrl.yaw;
+
+    menuTransition.active = true;
+    menuTransition.dir = 'in';
+    menuTransition.elapsed = 0;
+    menuTransition.speedMult = 1.0;
+    menuTransition.hudRevealed = false;
+    menuTransition.menuShown = false;
+
+    menuTransition.startPos.copy(camera.position);
+    menuTransition.startQuat.copy(camera.quaternion);
+    menuTransition.endPos.set(playerCtrl.position.x, targetY, playerCtrl.position.z);
+    _menuTmpEuler.set(playerCtrl.pitch, playerCtrl.yaw, 0, 'YXZ');
+    menuTransition.endQuat.setFromEuler(_menuTmpEuler);
+
+    const distXZ = computeAdaptiveArcMid(menuTransition.startPos, menuTransition.endPos, menuTransition.midPos);
+    menuTransition.duration = Math.max(1.08, Math.min(1.55, 1.02 + distXZ * 0.012));
+    menuTransition.bankAngle = computeBankAngle(menuTransition.startQuat, menuTransition.startPos, menuTransition.endPos);
+
+    screenState = 'menu_transition';
+    playerCtrl.setEnabled(false);
+    if (fpRig.root) {
+      fpRig.root.visible = false;
+      fpRig.root.position.set(0, -0.45, 0);
+    }
+    ui.startMenuExitTransition();
+  }
+
+  function startGameToMenuTransition() {
+    if (!camera || !playerCtrl) {
+      screenState = 'menu';
+      sound.setMenuDucking?.(1);
+      ui.setReady({ backendLabel: rendererCtx?.backendLabel || '3D', hasSave: true });
+      ui.setScreen('menu');
+      return;
+    }
+
+    menuTransition.active = true;
+    menuTransition.dir = 'out';
+    menuTransition.elapsed = 0;
+    menuTransition.speedMult = 1.0;
+    menuTransition.hudRevealed = false;
+    menuTransition.menuShown = false;
+
+    menuTransition.startPos.copy(camera.position);
+    menuTransition.startQuat.copy(camera.quaternion);
+    computeMenuCameraPose(elapsed + 0.85, menuTransition.endPos, _menuLookVec);
+    const distXZ = computeAdaptiveArcMid(menuTransition.startPos, menuTransition.endPos, menuTransition.midPos);
+    menuTransition.duration = Math.max(0.80, Math.min(1.15, 0.78 + distXZ * 0.008));
+    // Пересчитываем точную точку и ориентацию панорамы на финальный момент прилёта (0 рывка)
+    computeMenuCameraPose(elapsed + menuTransition.duration, menuTransition.endPos, _menuLookVec);
+    computeAdaptiveArcMid(menuTransition.startPos, menuTransition.endPos, menuTransition.midPos);
+    _menuTmpMat.lookAt(menuTransition.endPos, _menuLookVec, _menuTmpUp);
+    menuTransition.endQuat.setFromRotationMatrix(_menuTmpMat);
+    menuTransition.bankAngle = computeBankAngle(menuTransition.startQuat, menuTransition.startPos, menuTransition.endPos);
+
+    screenState = 'menu_transition';
+    playerCtrl.setEnabled(false);
+    ui.setReady({ backendLabel: rendererCtx?.backendLabel || '3D', hasSave: true });
+    ui.setScreen('menu_transition');
+  }
   const coopGalleryScores = new Map();
   function getCoopGalleryLeaderboard() {
     if (!coopSession?.connected) return null;
@@ -1196,10 +1392,7 @@ async function boot() {
     onStartGame: () => {
       sound.unlock();
       sound.play('ui_confirm');
-      screenState = 'playing';
-      ui.setScreen('playing');
-      playerCtrl?.setEnabled(true);
-      if (!isTouchDevice) playerCtrl?.requestPointerLock();
+      startMenuToGameTransition();
     },
     onFinaleNextSeason: () => {
       if (coopSession?.connected && !coopSession.isHost) {
@@ -1226,6 +1419,10 @@ async function boot() {
     },
     onResumeGame: () => {
       closeMailboxIfOpen();
+      sound.setMenuDucking?.(0);
+      if (fpRig?.root && !drumKitActive && !fishing.isActive() && !galleryActive) {
+        fpRig.root.visible = !heldBale;
+      }
       sound.play('ui_unpause');
       screenState = 'playing';
       resumeOverlayActive = false;
@@ -1265,10 +1462,7 @@ async function boot() {
       clearHeldBale({ dropToGround: false });
       sound.play('ui_cancel');
       persistFullSave();
-      screenState = 'menu';
-      playerCtrl?.setEnabled(false);
-      ui.setReady({ backendLabel: rendererCtx?.backendLabel || '3D', hasSave: true });
-      ui.setScreen('menu');
+      startGameToMenuTransition();
     },
     onOpenShop: () => {
       if (finaleCin.active || screenState === 'finale') return;
@@ -1867,6 +2061,7 @@ async function boot() {
       fireworksSystem?.setQuality(settings.particles);
       if (coopSession) disconnectCoop(true);
       soloFarmBackup = null;
+      cancelMenuTransition();
       remoteMailboxOpenPeers.clear();
       if (ui) ui._mailboxSelectedId = null;
       farmWorld?.setMailboxOpen(false, true);
@@ -1889,6 +2084,7 @@ async function boot() {
       playerCtrl?.position.set(0, 1.72, 7.2);
       if (playerCtrl) {
         playerCtrl.yaw = 0;
+        if (typeof playerCtrl._smoothYaw === 'number') playerCtrl._smoothYaw = 0;
         playerCtrl.pitch = -0.06;
       }
       ui.setReady({ backendLabel: rendererCtx?.backendLabel || '3D', hasSave: false });
@@ -1914,6 +2110,7 @@ async function boot() {
       if (galleryActive) exitShootingGallery(false);
       if (coopSession) disconnectCoop(true);
       soloFarmBackup = null;
+      cancelMenuTransition();
       remoteMailboxOpenPeers.clear();
       if (ui) ui._mailboxSelectedId = null;
       farmWorld?.setMailboxOpen(false, true);
@@ -1973,6 +2170,7 @@ async function boot() {
       if (galleryActive) exitShootingGallery(false);
       if (coopSession) disconnectCoop(true);
       soloFarmBackup = null;
+      cancelMenuTransition();
       remoteMailboxOpenPeers.clear();
       if (ui) ui._mailboxSelectedId = null;
       farmWorld?.setMailboxOpen(false, true);
@@ -2293,7 +2491,16 @@ async function boot() {
   window.addEventListener('resize', () => {
     if (observatory.isActive()) resizeObservatoryCanvas();
   });
+  window.addEventListener('pointerdown', () => {
+    if (screenState === 'menu_transition') accelerateMenuTransitionIfActive();
+  }, { passive: true });
   window.addEventListener('keydown', (e) => {
+    if (screenState === 'menu_transition') {
+      if (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape' || e.code === 'KeyW' || e.code === 'KeyA' || e.code === 'KeyS' || e.code === 'KeyD') {
+        accelerateMenuTransitionIfActive();
+      }
+      return;
+    }
     if (!observatory.isActive()) return;
     if (e.code === 'Escape') {
       e.preventDefault();
@@ -4156,16 +4363,118 @@ async function boot() {
 
     updateGoldenSectorEvent(rawDt);
 
-    if (screenState === 'menu' || screenState === 'coop') {
-      const sway = Math.sin(elapsed * 0.16) * 0.24;
+    if (screenState === 'menu_transition' && menuTransition.active) {
+      menuTransition.elapsed += rawDt * (menuTransition.speedMult || 1.0);
+      const t = Math.min(1, menuTransition.elapsed / Math.max(0.05, menuTransition.duration));
+      // Плавный квинтический ease-in-out (smootherstep)
+      const ease = t * t * t * (t * (t * 6 - 15) + 10);
+      const inv = 1 - ease;
+
+      // Квадратичная кривая Безье для плавной воздушной дуги
       camera.position.set(
-        -8.5 + Math.sin(sway) * 5.2,
-        6.8 + Math.sin(elapsed * 0.35) * 0.55,
-        17.5 + Math.cos(sway) * 2.4
+        inv * inv * menuTransition.startPos.x + 2 * inv * ease * menuTransition.midPos.x + ease * ease * menuTransition.endPos.x,
+        inv * inv * menuTransition.startPos.y + 2 * inv * ease * menuTransition.midPos.y + ease * ease * menuTransition.endPos.y,
+        inv * inv * menuTransition.startPos.z + 2 * inv * ease * menuTransition.midPos.z + ease * ease * menuTransition.endPos.z
       );
-      // Смещаем точку взгляда чуть влево от центра хаба, чтобы Пекарня, Магазин и Колодец
-      // красиво располагались справа от левой панели стартового меню
-      camera.lookAt(-3.6, 2.4, -3.5);
+      camera.quaternion.copy(menuTransition.startQuat).slerp(menuTransition.endQuat, ease);
+
+      // Лёгкий кинематографический крен в сторону виража (строго 0° на старте и финише)
+      if (settings.cameraShake !== false && Math.abs(menuTransition.bankAngle) > 0.0005) {
+        const roll = Math.sin(t * Math.PI) * menuTransition.bankAngle;
+        _menuBankQuat.setFromAxisAngle(_menuZAxis, roll);
+        camera.quaternion.multiply(_menuBankQuat);
+      }
+
+      // Плавное «ныряние» в звук мира (42% в меню -> 100% в игре и обратно)
+      sound.setMenuDucking?.(menuTransition.dir === 'in' ? (1 - ease) : ease);
+
+      // Лёгкое кинематографическое «дыхание» FOV на пике пролёта
+      const breathFov = settings.fov + Math.sin(t * Math.PI) * (menuTransition.dir === 'in' ? 4.5 : 3.0);
+      if (Math.abs(breathFov - lastAppliedFov) > 0.05) {
+        camera.fov = breathFov;
+        lastAppliedFov = breathFov;
+        camera.updateProjectionMatrix();
+      }
+
+      if (menuTransition.dir === 'in') {
+        // Плавный подъём инструмента в руки на последней трети подлёта
+        if (fpRig?.root) {
+          if (t >= 0.65 && !heldBale) {
+            const rt = Math.min(1, (t - 0.65) / 0.35);
+            const rEase = 1 - Math.pow(1 - rt, 3);
+            fpRig.root.visible = true;
+            fpRig.root.position.set(0, -0.45 * (1 - rEase), 0);
+          } else {
+            fpRig.root.visible = false;
+          }
+        }
+        if (!menuTransition.hudRevealed && t >= 0.72) {
+          menuTransition.hudRevealed = true;
+          ui.revealHudSmooth();
+        }
+      } else {
+        // При возврате в меню инструмент мягко опускается вниз, а меню плавно выезжает
+        if (fpRig?.root) {
+          if (t < 0.28 && !heldBale) {
+            const dtOut = Math.min(1, t / 0.28);
+            fpRig.root.visible = true;
+            fpRig.root.position.set(0, -0.45 * dtOut * dtOut, 0);
+          } else {
+            fpRig.root.visible = false;
+          }
+        }
+        if (!menuTransition.menuShown && t >= 0.50) {
+          menuTransition.menuShown = true;
+          ui.startMenuEnterTransition();
+        }
+      }
+
+      updateSunShadowTransform(false);
+      fpRig.updateCutArcIndicator(false);
+
+      if (t >= 1) {
+        const finishedDir = menuTransition.dir;
+        cancelMenuTransition();
+        if (Math.abs(settings.fov - lastAppliedFov) > 0.05) {
+          camera.fov = settings.fov;
+          lastAppliedFov = settings.fov;
+          camera.updateProjectionMatrix();
+        }
+        if (finishedDir === 'in') {
+          camera.position.copy(playerCtrl.position);
+          camera.rotation.order = 'YXZ';
+          camera.rotation.set(playerCtrl.pitch, playerCtrl.yaw, 0, 'YXZ');
+          if (fpRig?.root) {
+            fpRig.root.position.set(0, 0, 0);
+            fpRig.root.visible = !heldBale;
+          }
+          sound.setMenuDucking?.(0);
+          // Мягкий эффект «посадки в тело»: лёгкий упругий кивок + тихий шаг на землю
+          landingBounceTime = LANDING_BOUNCE_DUR;
+          const distHub = Math.hypot(playerCtrl.position.x, playerCtrl.position.z);
+          sound.play(distHub > HUB_CLEAR_RADIUS + 1.2 ? 'step_grass_1' : 'step_dirt_1', { volume: 0.26 });
+          screenState = 'playing';
+          resumeOverlayActive = false;
+          ui.setResumeOverlayVisible(false);
+          ui.setScreen('playing');
+          playerCtrl?.setEnabled(true);
+        } else {
+          sound.setMenuDucking?.(1);
+          screenState = 'menu';
+          if (fpRig?.root) fpRig.root.visible = false;
+          ui.setScreen('menu');
+        }
+      }
+    } else if (
+      screenState === 'menu' ||
+      (screenState === 'coop' && coopReturnTarget === 'menu') ||
+      (screenState === 'settings' && settingsReturnTarget === 'menu')
+    ) {
+      sound.setMenuDucking?.(1);
+      computeMenuCameraPose(elapsed, _menuTmpPos, _menuLookVec);
+      camera.position.copy(_menuTmpPos);
+      camera.lookAt(_menuLookVec);
+      if (fpRig?.root) fpRig.root.visible = false;
       fpRig.updateCutArcIndicator(false);
     } else if (finaleCin.active) {
       finaleCin.timer += rawDt;
@@ -4275,18 +4584,28 @@ async function boot() {
       }
       ui.updateFishingHud(fishing.getHudSnapshot(), store.state.fishInventory || 0);
     } else {
+      if (screenState === 'playing') sound.setMenuDucking?.(0);
       const tool = getToolById(store.state.equippedToolId);
       const artSpeedMult = 1 + getArtifactBonus(store.state.foundArtifacts, 'speed');
       const lightStepMult = (tool.id === 'rusty_scythe' && swingCooldownTimer > 0) ? 1.06 : 1.0;
       const speed = getMoveSpeed(store.state.upgrades, tool.id) * artSpeedMult * lightStepMult * (feverActive ? 1.25 : 1.0);
       const curFloorY = Math.max(0, playerCtrl.position.y - fpRig.getEyeHeight());
       const floorY = farmWorld.getFloorHeightAt(playerCtrl.position.x, playerCtrl.position.z, tool.isVehicle, curFloorY);
+      let bounceY = 0;
+      let bouncePitch = 0;
+      if (landingBounceTime > 0) {
+        landingBounceTime = Math.max(0, landingBounceTime - rawDt);
+        const p = 1 - (landingBounceTime / LANDING_BOUNCE_DUR);
+        const env = Math.sin(p * Math.PI) * (1 - p * 0.45);
+        bounceY = -0.048 * env;
+        bouncePitch = -0.019 * env;
+      }
       const moveState = playerCtrl.update(
         dt,
         speed,
-        fpRig.getEyeHeight() + floorY,
+        fpRig.getEyeHeight() + floorY + bounceY,
         (pos) => farmWorld.resolvePlayerCollision(pos, tool.isVehicle ? 1.35 : 0.72),
-        { isVehicle: tool.isVehicle, extraRoll: lastRollKick, extraPitch: lastPitchKick }
+        { isVehicle: tool.isVehicle, extraRoll: lastRollKick, extraPitch: lastPitchKick + bouncePitch }
       );
 
       // Культиватор-борона (v2.7.0): рыхлит скошенную почву за трактором для быстрого золотого отрастания

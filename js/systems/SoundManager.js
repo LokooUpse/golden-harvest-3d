@@ -260,17 +260,25 @@ export class SoundManager {
     }
   }
 
+  setMenuDucking(amount) {
+    const next = Math.max(0, Math.min(1, Number(amount) || 0));
+    if (Math.abs(next - (this._menuDuck || 0)) < 0.004) return;
+    this._menuDuck = next;
+    this._applyGains();
+  }
+
   _applyGains() {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
+    const worldScale = 1 - (this._menuDuck || 0) * 0.58;
     this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 1, now, 0.02);
     this.sfxGain.gain.setTargetAtTime(this.sfxVolume, now, 0.02);
-    this.musicGain.gain.setTargetAtTime(this.musicVolume, now, 0.04);
+    this.musicGain.gain.setTargetAtTime(this.musicVolume * worldScale, now, 0.08);
     if (this.ampGain) {
-      this.ampGain.gain.setTargetAtTime(this._ampVolume, now, 0.03);
+      this.ampGain.gain.setTargetAtTime(this._ampVolume * worldScale, now, 0.08);
     }
     if (this._ampEl && !this._ampSource) {
-      this._ampEl.volume = this.muted ? 0 : this._ampVolume;
+      this._ampEl.volume = this.muted ? 0 : Math.max(0, Math.min(1, this._ampVolume * worldScale));
     }
   }
 

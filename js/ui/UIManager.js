@@ -381,7 +381,17 @@ export class UIManager {
 
   setScreen(screen) {
     if (screen !== 'playing') this.setPhotoMode(false);
-    this.el.mainMenu?.classList.toggle('hidden', screen !== 'menu');
+    if (this._menuExitTimer) {
+      clearTimeout(this._menuExitTimer);
+      this._menuExitTimer = null;
+    }
+    if (screen === 'menu') {
+      this.el.mainMenu?.classList.remove('menu-exiting');
+      this.el.mainMenu?.classList.remove('hidden');
+    } else if (screen !== 'menu_transition') {
+      this.el.mainMenu?.classList.remove('menu-exiting', 'menu-entering');
+      this.el.mainMenu?.classList.add('hidden');
+    }
     this.el.pauseMenu?.classList.toggle('hidden', screen !== 'pause');
     this.el.shopModal?.classList.toggle('hidden', screen !== 'shop');
     this.el.barnModal?.classList.toggle('hidden', screen !== 'barn');
@@ -394,9 +404,47 @@ export class UIManager {
     this.el.mailboxModal?.classList.toggle('hidden', screen !== 'mailbox');
     this.el.galleryModal?.classList.toggle('hidden', screen !== 'shooting_gallery');
     document.getElementById('observatory-overlay')?.classList.toggle('hidden', screen !== 'observatory');
-    this.el.hud?.classList.toggle('hidden', screen === 'menu' || screen === 'coop' || screen === 'observatory');
+    this.el.hud?.classList.toggle('hidden', screen === 'menu' || screen === 'menu_transition' || screen === 'coop' || screen === 'observatory');
     if (screen !== 'playing') this.el.speedlines?.classList.add('hidden');
     this.updateMobileVisibility(screen === 'playing');
+  }
+
+  startMenuExitTransition() {
+    this.setScreen('menu_transition');
+    const mm = this.el.mainMenu;
+    if (mm) {
+      mm.classList.remove('hidden', 'menu-entering');
+      void mm.offsetWidth;
+      mm.classList.add('menu-exiting');
+      this._menuExitTimer = setTimeout(() => {
+        this._menuExitTimer = null;
+        mm.classList.add('hidden');
+        mm.classList.remove('menu-exiting');
+      }, 480);
+    }
+  }
+
+  startMenuEnterTransition() {
+    if (this._menuExitTimer) {
+      clearTimeout(this._menuExitTimer);
+      this._menuExitTimer = null;
+    }
+    const mm = this.el.mainMenu;
+    if (mm) {
+      mm.classList.remove('hidden', 'menu-exiting', 'menu-entering');
+      void mm.offsetWidth;
+      mm.classList.add('menu-entering');
+    }
+  }
+
+  revealHudSmooth() {
+    const hud = this.el.hud;
+    if (hud) {
+      hud.classList.remove('hidden', 'hud-fade-in');
+      void hud.offsetWidth;
+      hud.classList.add('hud-fade-in');
+    }
+    this.updateMobileVisibility(true);
   }
 
   setMobileMode(enabled) {

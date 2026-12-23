@@ -1188,6 +1188,46 @@ html, body {
   padding-left: max(clamp(16px, 4vw, 44px), env(safe-area-inset-left));
   background: linear-gradient(90deg, rgba(255, 246, 223, 0.72) 0%, rgba(255, 246, 223, 0.34) 26%, rgba(255, 246, 223, 0.0) 52%);
   pointer-events: none;
+  opacity: 1;
+  transition: opacity 0.46s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.main-menu-showcase.menu-exiting {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.main-menu-showcase.menu-exiting .menu-left-panel {
+  transform: translateX(-56px) scale(0.97);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.main-menu-showcase.menu-entering {
+  animation: menuBackdropIn 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.main-menu-showcase.menu-entering .menu-left-panel {
+  animation: menuPanelIn 0.50s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes menuBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes menuPanelIn {
+  from { opacity: 0; transform: translateX(-44px) scale(0.97); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+#hud.hud-fade-in {
+  animation: hudFadeIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes hudFadeIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .menu-left-panel {
@@ -1199,6 +1239,7 @@ html, body {
   flex-direction: column;
   gap: 14px;
   text-align: left;
+  transition: transform 0.46s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.38s ease;
 }
 
 .menu-brand {
