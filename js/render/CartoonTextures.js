@@ -5,7 +5,7 @@ import * as THREE from 'three';
 
 function safeRoundRect(ctx, x, y, w, h, r) {
   if (typeof ctx.roundRect === 'function') {
-    safeRoundRect(ctx, x, y, w, h, r);
+    ctx.roundRect(x, y, w, h, r);
   } else {
     ctx.rect(x, y, w, h);
   }
